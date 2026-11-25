@@ -253,12 +253,22 @@ The number of changes needed to reach a topology from the starting one. *Physica
 - **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
 
+<a id="topology-strategy"></a>
 ### Topology / strategy
 
 A *topology* is the set of actions for one timestep: action indices, disconnections and PST setpoints.
 A *strategy* is one topology per timestep. The *topo-vect* format is an alternative flat boolean encoding of branch assignments.
 
 - **Code:** `Topology`, `Strategy` (optimizer messages), `ACStrategy`; `ActionIndexComputations`, `TopoVectBranchComputations`, `convert_branch_topo_vect`.
+
+### Node-breaker update
+
+The raw grid changes that realize a [topology](#topology-strategy) on a node-breaker grid: the switches that change their
+open state and the PSTs that are set to a tap. It does not refer to the action set and does not say whether a switch
+belongs to a split or a disconnection. Exports such as the ORAO summary are written from it.
+
+- **Code:** `NodeBreakerUpdate` with `SwitchUpdateSchema` and `PSTUpdateSchema`; `get_node_breaker_updates_from_action_set`.
+- **Variants in use:** *switch updates* for the switch part only.
 
 ## Solver
 

@@ -5,11 +5,12 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
-"""High-level switch update export entrypoints.
+"""High-level node-breaker update export entrypoints.
 
-The main function to use is ``get_changing_switches_from_action_set``, which translates directly from the stored action set
-representation to the switch update schema format. For more fine-grained control, the underlying functions can be used to
-translate from target topologies or lists of changed stations and disconnections.
+The main function to use is ``get_node_breaker_updates_from_action_set``, which translates a topology in stored action set
+terms to the switch and PST changes of a node-breaker update. For more fine-grained control, the underlying functions can
+be used to translate only the switches or only the PST taps, or to translate from lists of changed bus groups and
+disconnections.
 """
 
 import pandas as pd
@@ -26,8 +27,8 @@ from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGro
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.nminus1_definition import GridElement
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate, PSTUpdateSchema, SwitchUpdateSchema
 from toop_engine_interfaces.stored_action_set import ActionSet
-from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 
 logger = structlog.get_logger(__name__)
 
@@ -203,4 +204,93 @@ def get_changing_switches_from_action_set(
         simplified_starting_bus_groups=action_set.simplified_starting_bus_groups,
         disconnections=disconnected_branches,
         full_starting_bus_groups=action_set.starting_bus_groups,
+    )
+
+
+@pa.check_types
+def get_pst_updates_from_setpoints(
+    action_set: ActionSet,
+    pst_setpoints: list[int] | None,
+) -> pat.DataFrame[PSTUpdateSchema]:
+    """Get PST tap updates from the PST setpoints of a topology.
+
+    Parameters
+    ----------
+    action_set : ActionSet
+        Stored action set containing the controllable PSTs.
+    pst_setpoints : list[int] | None
+        Absolute tap positions in ``action_set.pst_ranges`` order, as stored in a topology. If None or empty, the PST
+        taps are not part of the topology and no updates are returned.
+
+    Returns
+    -------
+    pat.DataFrame[PSTUpdateSchema]
+        One row per controllable PST with the tap it is set to.
+
+    Raises
+    ------
+    ValueError
+        If the number of setpoints differs from the number of controllable PSTs, or a setpoint is outside the tap range
+        of its PST.
+    """
+    if not pst_setpoints:
+        return get_empty_dataframe_from_model(PSTUpdateSchema)
+
+    if len(pst_setpoints) != len(action_set.pst_ranges):
+        raise ValueError(
+            "Number of PST setpoints must match number of controllable PSTs, "
+            f"got {pst_setpoints} setpoints for {[pst.id for pst in action_set.pst_ranges]} PSTs"
+        )
+    for pst_range, pst_setpoint in zip(action_set.pst_ranges, pst_setpoints, strict=True):
+        if not pst_range.low_tap <= pst_setpoint <= pst_range.high_tap:
+            raise ValueError(
+                f"PST setpoint out of tap range: {pst_setpoint} for {pst_range.id}, "
+                f"expected between {pst_range.low_tap} and {pst_range.high_tap}"
+            )
+
+    return pd.DataFrame(
+        {
+            "grid_model_id": [pst_range.id for pst_range in action_set.pst_ranges],
+            "tap": list(pst_setpoints),
+        }
+    ).astype({"grid_model_id": str, "tap": int})
+
+
+def get_node_breaker_updates_from_action_set(
+    action_set: ActionSet,
+    actions: list[int],
+    disconnections: list[int] | None = None,
+    pst_setpoints: list[int] | None = None,
+) -> NodeBreakerUpdate:
+    """Get the node-breaker update of a topology given in stored ActionSet terms.
+
+    Parameters
+    ----------
+    action_set : ActionSet
+        Stored action set containing the starting bus groups, local actions, disconnectable branches and controllable
+        PSTs.
+    actions : list[int]
+        Indices into ``action_set.local_actions`` describing the selected bus-group actions.
+    disconnections : list[int] | None, optional
+        Indices into ``action_set.disconnectable_branches`` describing explicit branch disconnections.
+    pst_setpoints : list[int] | None, optional
+        Absolute PST tap positions in ``action_set.pst_ranges`` order. If None, the PST taps are not changed.
+
+    Returns
+    -------
+    NodeBreakerUpdate
+        The switch and PST tap changes that realize the topology.
+
+    Raises
+    ------
+    ValueError
+        If an action or disconnection index is out of bounds, or the PST setpoints do not fit the controllable PSTs.
+    """
+    return NodeBreakerUpdate(
+        switch_updates=get_changing_switches_from_action_set(
+            action_set=action_set,
+            actions=actions,
+            disconnections=disconnections,
+        ),
+        pst_updates=get_pst_updates_from_setpoints(action_set=action_set, pst_setpoints=pst_setpoints),
     )

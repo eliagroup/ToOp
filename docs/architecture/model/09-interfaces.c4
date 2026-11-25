@@ -201,11 +201,12 @@ model {
         '
       }
 
-      switchUpdate = schema 'Switch updates' {
-        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.switch_update_schema 'switch_update_schema'
+      switchUpdate = schema 'Node-breaker updates' {
+        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.node_breaker_update 'node_breaker_update'
         description '
-          A flat list of grid model switch ids and their new open/closed state.
-          The lowest common denominator every export format is built from.
+          A flat list of grid model switch ids with their new open/closed state,
+          plus PST ids with the tap they are set to. The lowest common
+          denominator every export format is built from.
         '
       }
     }

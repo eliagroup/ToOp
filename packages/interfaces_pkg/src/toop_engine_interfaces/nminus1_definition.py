@@ -125,6 +125,7 @@ class LoadingConstraint(Enum):
     - ``HOLD``: the element is not healed, but its loading must not rise.
     - ``RELIEVE_HOLD``: the element is healed down to its physical limit when it exceeds it;
     otherwise it is behaves like ``HOLD``
+    - ``CAP``: the element is not healed. Below its limit its loading may rise up to the limit, above it must not rise.
     - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
       the optimization neither heals nor limits it.
     """
@@ -132,6 +133,7 @@ class LoadingConstraint(Enum):
     RELIEVE = "relieve"
     HOLD = "hold"
     RELIEVE_HOLD = "relieve_hold"
+    CAP = "cap"
     UNCONSTRAINED = "unconstrained"
 
 
@@ -142,9 +144,17 @@ RELIEVE_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.RE
 HOLD_CONSTRAINTS = frozenset({LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
 
 # The loading constraints of branches the DC solver monitors, i.e. reports in its loadflow results.
-MONITORED_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
+MONITORED_CONSTRAINTS = frozenset(
+    {
+        LoadingConstraint.RELIEVE,
+        LoadingConstraint.HOLD,
+        LoadingConstraint.RELIEVE_HOLD,
+        LoadingConstraint.CAP,
+    }
+)
 
-# The loading constraint of an element by its entries in the relieve and the hold mask, in that order.
+# The loading constraint of an element by its entries in the relieve and the hold mask, in that order. The masks
+# cannot express CAP.
 CONSTRAINT_BY_MASKS = {
     (True, False): LoadingConstraint.RELIEVE,
     (False, True): LoadingConstraint.HOLD,

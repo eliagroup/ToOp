@@ -115,7 +115,7 @@ class SwitchMonitoringScope(str, Enum):
     PROTECTION = "protection"
 
 
-class LoadingConstraint(str, Enum):
+class LoadingConstraint(Enum):
     """How the optimization may treat the loading of a monitored element.
 
     The loading constraint decides the artificial limit of a monitored branch, the solver does not read it directly.

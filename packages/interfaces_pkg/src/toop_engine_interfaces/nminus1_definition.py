@@ -115,7 +115,7 @@ class SwitchMonitoringScope(str, Enum):
     PROTECTION = "protection"
 
 
-class LoadingConstraint(str, Enum):
+class LoadingConstraint(Enum):
     """How the optimization may treat the loading of a monitored element.
 
     The loading constraint decides the artificial limit of a monitored branch, the solver does not read it directly.
@@ -128,10 +128,10 @@ class LoadingConstraint(str, Enum):
       neither heals nor limits it.
     """
 
-    OPTIMIZED = "optimized"
-    NON_WORSENING = "non_worsening"
-    OPTIMIZED_AND_NON_WORSENING = "optimized_and_non_worsening"
-    UNCONSTRAINED = "unconstrained"
+    OPTIMIZED = "OPTIMIZED"
+    NON_WORSENING = "NON_WORSENING"
+    OPTIMIZED_AND_NON_WORSENING = "OPTIMIZED_AND_NON_WORSENING"
+    UNCONSTRAINED = "UNCONSTRAINED"
 
 
 # The loading constraints of elements that are healed when they exceed their limit.

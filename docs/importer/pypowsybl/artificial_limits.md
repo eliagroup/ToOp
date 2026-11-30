@@ -33,20 +33,20 @@ The artificial limit depends on the `loading_constraint` of the branch ([`Loadin
 
 | Branch | Loading constraint | Worst current | Artificial limit | Effect |
 |---|---|---|---|---|
-| A | `optimized` | 500 A | 800 A | Below the lower limit: `lower` times the physical limit. May be loaded up to the lower limit. |
-| B | `optimized` | 850 A | 850 A | Between limits: loading must not get worse. |
-| C | `optimized` | 1100 A | 900 A | Above the upper limit: `upper` times the physical limit. The current must be reduced to the upper limit. |
-| D | `optimized_and_non_worsening` | 1100 A | 1000 A | Overloaded: the physical limit. `lower` and `upper` are ignored. |
-| E | `optimized_and_non_worsening` | 700 A | 707 A | Not overloaded: `lower` and `upper` are ignored. The worst current plus `non_worsening_margin`. |
-| F | `optimized_and_non_worsening` | 200 A | 400 A | Not overloaded: the minimum non-worsening limit is the lowest limit, loading is allowed to increase to this `minimum_lower_physical_non_worsening_limit`. |
-| G | `non_worsening` | 1800 A | 1818 A | Overloaded and non-worsening: loading must not be increased. |
-| H | `non_worsening` | 500 A | 505 A | Not overloaded and non-worsening: loading must not be increased beyond the margin. |
-| I | `non_worsening` | 200 A | 400 A | Not overloaded, non-worsening and below min lower physical limit: loading may increase to `minimum_lower_physical_non_worsening_limit`. |
-| J | `unconstrained` | 700 A | none | Monitored without a limit. |
+| A | `OPTIMIZED` | 500 A | 800 A | Below the lower limit: `lower` times the physical limit. May be loaded up to the lower limit. |
+| B | `OPTIMIZED` | 850 A | 850 A | Between limits: loading must not get worse. |
+| C | `OPTIMIZED` | 1100 A | 900 A | Above the upper limit: `upper` times the physical limit. The current must be reduced to the upper limit. |
+| D | `OPTIMIZED_AND_NON_WORSENING` | 1100 A | 1000 A | Overloaded: the physical limit. `lower` and `upper` are ignored. |
+| E | `OPTIMIZED_AND_NON_WORSENING` | 700 A | 707 A | Not overloaded: `lower` and `upper` are ignored. The worst current plus `non_worsening_margin`. |
+| F | `OPTIMIZED_AND_NON_WORSENING` | 200 A | 400 A | Not overloaded: the minimum non-worsening limit is the lowest limit, loading is allowed to increase to this `minimum_lower_physical_non_worsening_limit`. |
+| G | `NON_WORSENING` | 1800 A | 1818 A | Overloaded and non-worsening: loading must not be increased. |
+| H | `NON_WORSENING` | 500 A | 505 A | Not overloaded and non-worsening: loading must not be increased beyond the margin. |
+| I | `NON_WORSENING` | 200 A | 400 A | Not overloaded, non-worsening and below min lower physical limit: loading may increase to `minimum_lower_physical_non_worsening_limit`. |
+| J | `UNCONSTRAINED` | 700 A | none | Monitored without a limit. |
 
 ![Artificial limit by loading constraint](images/artificial_limits.png){width=800}
 
-Branches without a worst current or a physical limit get no artificial limit. The importer masks never produce the loading constraint `optimized_and_non_worsening`; only an input N-1 definition can set it (branches D, E and F). A branch that is not monitored gets no artificial limit either.
+Branches without a worst current or a physical limit get no artificial limit. The importer masks never produce the loading constraint `OPTIMIZED_AND_NON_WORSENING`; only an input N-1 definition can set it (branches D, E and F). A branch that is not monitored gets no artificial limit either.
 
 ## Written limits
 

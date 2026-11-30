@@ -18,6 +18,7 @@ import pytest
 from polars.testing import assert_frame_equal
 from toop_engine_contingency_analysis.ac_loadflow_service.ac_loadflow_service import get_security_analysis_results
 from toop_engine_contingency_analysis.pypowsybl import (
+    PowsyblAnalysisOptions,
     contingency_analysis_powsybl,
     get_full_nminus1_definition_powsybl,
     get_monitored_branch_limits_polars,
@@ -165,7 +166,7 @@ def test_security_analysis_params_are_not_modified_and_default_to_the_method_loa
     assert security_params.provider_parameters == {"threadCount": "2", "contingencyPropagation": "true"}
 
 
-def test_run_powsybl_analysis_reports_contingency_voltage_levels(
+def test_run_powsybl_analysis_reports_bus_voltage_levels_by_contingency(
     powsybl_bus_breaker_net: pypowsybl.network.Network,
 ) -> None:
     nminus1_definition = get_full_nminus1_definition_powsybl(powsybl_bus_breaker_net)
@@ -187,7 +188,7 @@ def test_run_powsybl_analysis_reports_contingency_voltage_levels(
     )
 
     pow_n1_def.monitored_elements["voltage_levels"] = common
-    pow_n1_def.contingency_voltage_levels = {chosen: [extra], "BASECASE": [extra], "unknown": [extra]}
+    pow_n1_def.bus_voltage_levels_by_contingency = {chosen: [extra], "BASECASE": [extra], "unknown": [extra]}
     result, _ = run_powsybl_analysis(powsybl_bus_breaker_net, pow_n1_def, security_params, "ac")
 
     buses = result.bus_results.reset_index()
@@ -208,7 +209,7 @@ def test_run_powsybl_analysis_reports_contingency_voltage_levels(
     )
 
 
-def test_run_contingency_analysis_powsybl_limits_monitored_voltage_levels(
+def test_run_contingency_analysis_powsybl_limits_bus_voltage_levels(
     powsybl_node_breaker_net: pypowsybl.network.Network,
 ) -> None:
     nminus1_definition = get_full_nminus1_definition_powsybl(powsybl_node_breaker_net)
@@ -234,7 +235,7 @@ def test_run_contingency_analysis_powsybl_limits_monitored_voltage_levels(
         timestep=0,
         method="ac",
         polars=True,
-        monitored_voltage_levels=kept,
+        options=PowsyblAnalysisOptions(bus_voltage_levels=kept),
     )
 
     nodes = result.node_results.collect()
@@ -990,3 +991,32 @@ def test_convert_polars_loadflow_results_to_pandas():
     assert loadflow_data_polars.__eq__(loadflow_data_polars_2)
 
     assert loadflow_data_pandas.__eq__(loadflow_data_pandas_2)
+
+
+def test_get_security_analysis_results_passes_the_options_to_the_monitored_element_runner() -> None:
+    net = pypowsybl.network.create_ieee14()
+    net.disconnect("L1-5-1")
+    definition = Nminus1Definition(
+        monitored_elements=[MonitoredElement(id="L1-2-1", name="", kind="branch", type="LINE")],
+        contingencies=[
+            Contingency(id="BASECASE", elements=[]),
+            Contingency(id="off", elements=[GridElement(id="L1-5-1", name="", kind="branch", type="LINE")]),
+        ],
+    )
+
+    def status(options: PowsyblAnalysisOptions | None) -> str:
+        results = get_security_analysis_results(net, definition, options=options)
+        return dict(results.converged.collect().select("contingency", "status").iter_rows())["off"]
+
+    assert status(None) == "NO_CALCULATION"
+    assert status(PowsyblAnalysisOptions(fill_no_impact_contingencies=True)) == "CONVERGED"
+
+
+def test_get_security_analysis_results_raises_when_options_are_given_with_limit_violations() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = Nminus1Definition(monitored_elements=[], contingencies=[Contingency(id="BASECASE", elements=[])])
+
+    with pytest.raises(ValueError, match="monitored element runner"):
+        get_security_analysis_results(
+            net, definition, use_limit_violations=True, options=PowsyblAnalysisOptions(fill_no_impact_contingencies=True)
+        )

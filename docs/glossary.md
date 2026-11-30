@@ -129,10 +129,12 @@ to the same outage group.
 ### Synchronous component / island
 
 A part of the grid whose buses are connected through AC branches. Two synchronous components can still exchange power
-over an HVDC link, but each has its own frequency, slack and voltage angle reference. The main one is the largest;
-OpenLoadFlow's security analysis solves only that one.
+over an HVDC link, but each has its own frequency, slack and voltage angle reference. The main one is the largest.
+OpenLoadFlow solves only that one unless its component mode is `ALL_CONNECTED`, and it reports a contingency only in
+the components the contingency changes.
 
-- **Code:** `SynchronousComponents`, `get_synchronous_components`, `fill_non_main_components`; powsybl bus attribute `synchronous_component`.
+- **Code:** `SynchronousComponents`, `get_synchronous_components`, `fill_untouched_components`;
+  powsybl bus attribute `synchronous_component`.
 - **Prefer:** *synchronous component* in code and docstrings, *island* as the short form in prose.
 - **See:** [Islands and slack](contingency_analysis/islands_and_slack.md).
 

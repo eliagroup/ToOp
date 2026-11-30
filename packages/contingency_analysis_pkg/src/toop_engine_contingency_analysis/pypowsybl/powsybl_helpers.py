@@ -157,6 +157,41 @@ class PowsyblMonitoredElements(TypedDict):
     buses: list[str]
 
 
+class PowsyblAnalysisOptions(BaseModel):
+    """What the monitored element runner of powsybl reports and solves beyond the N-1 definition.
+
+    The N-1 definition is shared with the pandapower backend; these settings only exist for a powsybl security
+    analysis. Everything is off by default. See ``docs/contingency_analysis/islands_and_slack.md``.
+
+    Which synchronous components are solved is not an option: it is the component mode of the load flow parameters.
+    """
+
+    model_config = {"frozen": True}
+
+    fill_no_impact_contingencies: bool = False
+    """Give a contingency powsybl reports no result for the base case values and status.
+
+    Powsybl leaves out contingencies that do not change the network, e.g. the outage of an element that is already
+    disconnected. By default they have no result rows and the status NO_CALCULATION. A contingency without elements
+    always gets the base case values."""
+
+    slack_by_contingency: dict[str, list[str]] = {}
+    """Contingency id to the slack to use instead of the one of the load flow parameters, as injection ids (their
+    bus), bus breaker bus ids or bus ids. AC only. Contingencies with the same slack share a security analysis.
+
+    For a single slack only: OpenLoadFlow keeps the slack at its bus when a contingency takes the slack generator
+    out, so the bus goes on supplying the power of the lost generator and the outage changes next to nothing."""
+
+    bus_voltage_levels: Optional[list[str]] = None
+    """The voltage levels whose buses are reported in every contingency. If None, they are those of the monitored
+    buses and switches and of both ends of the monitored and outaged branches. Bus results are the largest part of
+    the result, so give them when fewer are needed. A monitored bus has results only where its voltage level is
+    reported; one that is in neither these nor ``bus_voltage_levels_by_contingency`` is logged with a warning."""
+
+    bus_voltage_levels_by_contingency: dict[str, list[str]] = {}
+    """Contingency id to further voltage levels whose buses are reported in that contingency and in the base case."""
+
+
 class PowsyblNMinus1Definition(BaseModel):
     """A Powsybl N-1 definition.
 
@@ -208,7 +243,7 @@ class PowsyblNMinus1Definition(BaseModel):
     Only this contingency is run as the base case. Any other contingency without elements cannot change the grid and
     is reported with the base case values."""
 
-    contingency_voltage_levels: dict[str, list[str]] = {}
+    bus_voltage_levels_by_contingency: dict[str, list[str]] = {}
     """Contingency id to voltage levels whose buses are reported in that contingency only, on top of the monitored
     ones. Bus results are the largest part of a security analysis result, so a voltage level that matters in a few
     contingencies is cheaper here than among the monitored voltage levels."""
@@ -218,6 +253,9 @@ class PowsyblNMinus1Definition(BaseModel):
 
     Powsybl leaves out contingencies that do not change the network, e.g. the outage of an element that is already
     disconnected. By default they have no result rows and the status NO_CALCULATION."""
+
+    slack_by_contingency: dict[str, list[str]] = {}
+    """Contingency id to the slack of its security analysis, see ``PowsyblAnalysisOptions.slack_by_contingency``."""
 
     contingency_propagation: bool = False
     """Whether to enable powsybl's contingency propagation in the N-1 analysis.
@@ -557,9 +595,6 @@ def get_blank_va_diff(
         For all of these cases, the specific outaged branch need to be checked.
     monitored_switches : list[str]
         The list of monitored switches to be considered. These are only the switches that are open and retained.
-    basecase_id : Optional[str]
-        The id of the declared base case. Other contingencies without elements are then reported with the base case
-        values, so they get the rows of the monitored switches as well.
 
     Returns
     -------
@@ -677,6 +712,63 @@ def get_blank_va_diff_with_buses(
     return va_diff_with_buses
 
 
+class _BusbarSectionBuses:
+    """The busbar section buses bus-breaker buses are connected to, reading every voltage level only once.
+
+    See get_busbar_bus_breaker_buses for the mapping.
+    """
+
+    def __init__(self, net: Network) -> None:
+        self._net = net
+        self._bus_voltage_levels = net.get_bus_breaker_view_buses(attributes=["voltage_level_id"])["voltage_level_id"]
+        topology_kinds = net.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
+        self._node_breaker_levels = set(topology_kinds.index[topology_kinds == "NODE_BREAKER"])
+        self._topologies: dict[str, tuple[set[str], list[str], dict[str, tuple[str, str]]]] = {}
+        self._mappings: dict[tuple[str, frozenset[str]], dict[str, str]] = {}
+
+    def by_voltage_level(self, bus_breaker_bus_ids: Collection[str]) -> dict[str, list[str]]:
+        """Group the given buses by their voltage level, leaving out the ones of bus-breaker voltage levels."""
+        requested = self._bus_voltage_levels.reindex(pd.Index(set(bus_breaker_bus_ids)).dropna()).dropna()
+        requested = requested[requested.isin(self._node_breaker_levels)]
+        return {str(level): buses.index.astype(str).tolist() for level, buses in requested.groupby(requested)}
+
+    def _topology(self, voltage_level_id: str) -> tuple[set[str], list[str], dict[str, tuple[str, str]]]:
+        """Return the busbar section buses, all buses and the closed switches (id -> its two buses) of a voltage level."""
+        if voltage_level_id not in self._topologies:
+            topology = self._net.get_bus_breaker_topology(voltage_level_id)
+            closed = topology.switches[~topology.switches["open"]]
+            self._topologies[voltage_level_id] = (
+                set(topology.elements.query("type == 'BUSBAR_SECTION'")["bus_id"].astype(str)),
+                topology.buses.index.astype(str).tolist(),
+                dict(
+                    zip(
+                        closed.index.astype(str),
+                        zip(closed["bus1_id"].astype(str), closed["bus2_id"].astype(str), strict=True),
+                        strict=True,
+                    )
+                ),
+            )
+        return self._topologies[voltage_level_id]
+
+    def in_voltage_level(
+        self, voltage_level_id: str, bus_breaker_bus_ids: Collection[str], open_switches: Collection[str] = ()
+    ) -> dict[str, str]:
+        """Map the given buses of one voltage level, with *open_switches* taken as open."""
+        busbar_bus_ids, bus_ids, closed_switches = self._topology(voltage_level_id)
+        if not busbar_bus_ids:
+            return {}
+        opened = frozenset(switch for switch in open_switches if switch in closed_switches)
+        key = (voltage_level_id, opened)
+        if key not in self._mappings:
+            graph = nx.Graph()
+            graph.add_nodes_from(bus_ids)
+            graph.add_edges_from(ends for switch, ends in closed_switches.items() if switch not in opened)
+            _, paths = nx.multi_source_dijkstra(graph, busbar_bus_ids)
+            self._mappings[key] = {bus_id: path[0] for bus_id, path in paths.items() if path[0] != bus_id}
+        mapping = self._mappings[key]
+        return {bus_id: mapping[bus_id] for bus_id in bus_breaker_bus_ids if bus_id in mapping}
+
+
 def get_busbar_bus_breaker_buses(
     net: Network, bus_breaker_bus_ids: Sequence[str], open_switches: Collection[str] = ()
 ) -> dict[str, str]:
@@ -698,35 +790,103 @@ def get_busbar_bus_breaker_buses(
     bus_breaker_bus_ids : Sequence[str]
         The bus-breaker buses to map, e.g. the ends of the outaged branches and the sides of the monitored switches.
     open_switches : Collection[str]
-        Switches to take as open, e.g. a monitored switch its contingency opens: the angle across it is the one between
-        the busbar sections its two sides are still connected to without it.
+        Switches to take as open, e.g. the ones a contingency opens: a bus is then read at the busbar section it is
+        still connected to without them.
 
     Returns
     -------
     dict[str, str]
         A mapping from bus-breaker bus to the bus-breaker bus of its busbar section, for the buses that are mapped.
     """
-    bus_voltage_levels = net.get_bus_breaker_view_buses(attributes=["voltage_level_id"])["voltage_level_id"]
-    node_breaker_levels = net.get_voltage_levels(attributes=["topology_kind"]).query("topology_kind == 'NODE_BREAKER'")
-    requested = bus_voltage_levels.reindex(pd.Index(set(bus_breaker_bus_ids)).dropna()).dropna()
-    requested = requested[requested.isin(node_breaker_levels.index)]
-
+    finder = _BusbarSectionBuses(net)
+    opened = set(open_switches)
     busbar_buses: dict[str, str] = {}
-    for voltage_level_id, buses in requested.groupby(requested):
-        topology = net.get_bus_breaker_topology(str(voltage_level_id))
-        busbar_bus_ids = set(topology.elements.query("type == 'BUSBAR_SECTION'")["bus_id"].astype(str))
-        if not busbar_bus_ids:
-            continue
-        closed = topology.switches[~topology.switches["open"] & ~topology.switches.index.isin(list(open_switches))]
-        graph = nx.Graph()
-        graph.add_nodes_from(topology.buses.index.astype(str))
-        graph.add_edges_from(zip(closed["bus1_id"].astype(str), closed["bus2_id"].astype(str), strict=True))
-        _, paths = nx.multi_source_dijkstra(graph, busbar_bus_ids)
-        for bus_id in buses.index.astype(str):
-            path = paths.get(bus_id)
-            if path is not None and path[0] != bus_id:
-                busbar_buses[bus_id] = path[0]
+    for voltage_level_id, bus_ids in finder.by_voltage_level(bus_breaker_bus_ids).items():
+        busbar_buses.update(finder.in_voltage_level(voltage_level_id, bus_ids, opened))
     return busbar_buses
+
+
+def _busbar_section_buses_by_contingency(
+    finder: _BusbarSectionBuses,
+    requested: dict[str, list[str]],
+    in_topology: dict[str, str],
+    pow_contingencies: list[PowsyblContingency],
+    switch_voltage_levels: dict[str, str],
+) -> dict[tuple[str, str], str]:
+    """Return (contingency, bus) -> the bus to read it at, where the switches the contingency opens change that.
+
+    Only the buses in the voltage levels of the opened switches can map differently than in the topology as it is.
+    *requested* are the buses to map by voltage level and *in_topology* their mapping without any contingency.
+    """
+    in_contingency: dict[tuple[str, str], str] = {}
+    for contingency in pow_contingencies:
+        opened: dict[str, set[str]] = {}
+        for element in contingency.elements:
+            if element in switch_voltage_levels:
+                opened.setdefault(str(switch_voltage_levels[element]), set()).add(element)
+        for voltage_level_id, opened_switches in opened.items():
+            bus_ids = requested.get(voltage_level_id, [])
+            without_them = finder.in_voltage_level(voltage_level_id, bus_ids, opened_switches)
+            for bus_id in bus_ids:
+                target = without_them.get(bus_id, bus_id)
+                if target != in_topology.get(bus_id, bus_id):
+                    in_contingency[(contingency.id, bus_id)] = target
+    return in_contingency
+
+
+def map_va_diff_to_busbar_section_buses(
+    net: Network, va_diff_with_buses: pd.DataFrame, pow_contingencies: list[PowsyblContingency], switches: pd.DataFrame
+) -> pd.DataFrame:
+    """Read the voltage angles of node-breaker voltage levels at their busbar sections, per contingency.
+
+    Every bus of *va_diff_with_buses* is replaced by the bus of the busbar section it is connected to, see
+    get_busbar_bus_breaker_buses. A row of a contingency that opens switches is mapped with all of them open: a side
+    of a monitored switch must not be read through a breaker the same contingency opens, e.g. the coupler and the bay
+    breakers of a propagated busbar outage.
+
+    Parameters
+    ----------
+    net : Network
+        The network in the topology the security analysis runs on.
+    va_diff_with_buses : pd.DataFrame
+        The result of get_blank_va_diff_with_buses, indexed by contingency and element.
+    pow_contingencies : list[PowsyblContingency]
+        The contingencies; their switches are the ones they open.
+    switches : pd.DataFrame
+        The switches of the network with their voltage_level_id.
+
+    Returns
+    -------
+    pd.DataFrame
+        *va_diff_with_buses* with the mapped buses.
+    """
+    bus_columns = ["bus_breaker_bus1_id", "bus_breaker_bus2_id"]
+    finder = _BusbarSectionBuses(net)
+    requested = finder.by_voltage_level(va_diff_with_buses[bus_columns].stack().astype(str).tolist())
+    in_topology: dict[str, str] = {}
+    for voltage_level_id, bus_ids in requested.items():
+        in_topology.update(finder.in_voltage_level(voltage_level_id, bus_ids))
+
+    contingency_level = va_diff_with_buses.index.get_level_values("contingency")
+    with_rows = set(contingency_level)
+    in_contingency = _busbar_section_buses_by_contingency(
+        finder,
+        requested,
+        in_topology,
+        [contingency for contingency in pow_contingencies if contingency.id in with_rows],
+        switches["voltage_level_id"].to_dict(),
+    )
+
+    va_diff_with_buses = va_diff_with_buses.copy()
+    overrides = pd.Series(in_contingency, dtype=object)
+    for column in bus_columns:
+        original = va_diff_with_buses[column]
+        mapped = original.replace(in_topology)
+        if in_contingency:
+            overridden = overrides.reindex(pd.MultiIndex.from_arrays([contingency_level, original])).to_numpy()
+            mapped = mapped.where(pd.isna(overridden), overridden)
+        va_diff_with_buses[column] = mapped
+    return va_diff_with_buses
 
 
 @pa.check_types
@@ -1004,35 +1164,7 @@ def translate_nminus1_components_for_powsybl(
         monitored_elements["switches"],
         basecase_id=base_case.id if base_case is not None else None,
     )
-    # The voltage angles of node-breaker voltage levels are read at their busbar sections, see get_busbar_bus_breaker_buses
-    bus_columns = ["bus_breaker_bus1_id", "bus_breaker_bus2_id"]
-    # A switch its own contingency opens no longer joins its two sides: each side is mapped without it
-    outaged_elements = {contingency.id: set(contingency.elements) for contingency in pow_contingencies}
-    rows = va_diff_with_buses.index
-    opened = pd.Series(
-        [
-            element in switches.index and element in outaged_elements.get(contingency, ())
-            for contingency, element in zip(
-                rows.get_level_values("contingency"), rows.get_level_values("element"), strict=True
-            )
-        ],
-        index=rows,
-        dtype=bool,
-    )
-    busbar_buses = get_busbar_bus_breaker_buses(
-        net, va_diff_with_buses.loc[~opened, bus_columns].stack().astype(str).tolist()
-    )
-    va_diff_with_buses.loc[~opened, bus_columns] = va_diff_with_buses.loc[~opened, bus_columns].apply(
-        lambda column: column.replace(busbar_buses)
-    )
-    for switch_id in sorted(set(rows.get_level_values("element")[opened.to_numpy()])):
-        of_switch = (opened & (rows.get_level_values("element") == switch_id)).to_numpy()
-        buses_without_it = get_busbar_bus_breaker_buses(
-            net, va_diff_with_buses.loc[of_switch, bus_columns].stack().astype(str).tolist(), open_switches=[switch_id]
-        )
-        va_diff_with_buses.loc[of_switch, bus_columns] = va_diff_with_buses.loc[of_switch, bus_columns].apply(
-            lambda column, mapping=buses_without_it: column.replace(mapping)
-        )
+    va_diff_with_buses = map_va_diff_to_busbar_section_buses(net, va_diff_with_buses, pow_contingencies, switches)
     return PowsyblNMinus1Definition(
         basecase_id=base_case.id if base_case is not None else None,
         contingencies=pow_contingencies,
@@ -1048,10 +1180,56 @@ def translate_nminus1_components_for_powsybl(
     )
 
 
+def _translate_options(options: PowsyblAnalysisOptions, translated_nminus1: PowsyblNMinus1Definition, net: Network) -> dict:
+    """Return the fields of the translated definition the options set."""
+    contingency_ids = {contingency.id for contingency in translated_nminus1.contingencies}
+
+    def of_known_contingencies(settings: dict[str, list[str]], option: str) -> dict[str, list[str]]:
+        unknown = sorted(set(settings) - contingency_ids)
+        if unknown:
+            # A typo would otherwise silently run the contingency with the defaults
+            logger.warning("powsybl_option_for_unknown_contingency", option=option, contingency_ids=unknown)
+        return {
+            contingency_id: list(dict.fromkeys(values))
+            for contingency_id, values in settings.items()
+            if contingency_id in contingency_ids
+        }
+
+    slack_by_contingency = of_known_contingencies(options.slack_by_contingency, "slack_by_contingency")
+    by_contingency = of_known_contingencies(options.bus_voltage_levels_by_contingency, "bus_voltage_levels_by_contingency")
+    updates: dict = {
+        "fill_no_impact_contingencies": options.fill_no_impact_contingencies,
+        "slack_by_contingency": slack_by_contingency,
+        "bus_voltage_levels_by_contingency": by_contingency,
+    }
+    if options.bus_voltage_levels is not None:
+        monitored = translated_nminus1.monitored_elements
+        reported = {*options.bus_voltage_levels, *(level for levels in by_contingency.values() for level in levels)}
+        unreported = _buses_outside_voltage_levels(net, monitored["buses"], reported)
+        if unreported:
+            # They are monitored but nothing reports them: their result rows would silently be missing
+            logger.warning("powsybl_monitored_bus_without_bus_voltage_level", bus_ids=unreported)
+        updates["monitored_elements"] = {**monitored, "voltage_levels": sorted(set(options.bus_voltage_levels))}
+    return updates
+
+
+def _buses_outside_voltage_levels(net: Network, bus_ids: list[str], voltage_levels: set[str]) -> list[str]:
+    """Return the busbar sections and bus breaker buses of *bus_ids* that are in none of *voltage_levels*."""
+    level_of = pd.concat(
+        [
+            net.get_busbar_sections(attributes=["voltage_level_id"]),
+            net.get_bus_breaker_view_buses(attributes=["voltage_level_id"]),
+        ]
+    )["voltage_level_id"]
+    level_of = level_of[~level_of.index.duplicated()].reindex(bus_ids)
+    return sorted(level_of.index[~level_of.isin(list(voltage_levels))])
+
+
 def translate_nminus1_for_powsybl(
     nminus1_definition: Nminus1Definition,
     net: Network,
     branch_limit_cache: Optional[PowsyblBranchLimitCacheProtocol] = None,
+    options: Optional[PowsyblAnalysisOptions] = None,
 ) -> PowsyblNMinus1Definition:
     """Translate the N-1 definition to a format that can be used in Powsybl.
 
@@ -1063,6 +1241,9 @@ def translate_nminus1_for_powsybl(
         The active Powsybl network whose state is used to resolve monitored elements and limits.
     branch_limit_cache : Optional[PowsyblBranchLimitCacheProtocol], optional
         Optional cache for the prepared branch limits. If stale, it is ignored.
+    options : Optional[PowsyblAnalysisOptions], optional
+        What to report and solve beyond the N-1 definition. Settings for a contingency the definition does not have
+        are left out with a warning.
 
     Returns
     -------
@@ -1079,9 +1260,10 @@ def translate_nminus1_for_powsybl(
         monitored_branches=[*monitored["branches"], *monitored["trafo3w"]],
         branch_limit_cache=branch_limit_cache,
     )
-    return PowsyblNMinus1Definition.model_validate(
-        translated_nminus1.model_copy(update={"branch_limits": translated_branch_limits})
-    )
+    updates: dict = {"branch_limits": translated_branch_limits}
+    if options is not None:
+        updates.update(_translate_options(options, translated_nminus1, net))
+    return PowsyblNMinus1Definition.model_validate(translated_nminus1.model_copy(update=updates))
 
 
 @pa.check_types

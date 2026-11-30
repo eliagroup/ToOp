@@ -91,8 +91,7 @@ def get_node_results_polars(
     # A monitored bus the analysis reports by its own id takes exactly that row: a contingency can open a switch inside
     # its bus breaker bus, and then another busbar section of that bus breaker bus is no longer the same electrical bus.
     own_rows = node_results.filter(pl.col("bus_id").is_in(monitored_buses)).with_columns(pl.col("bus_id").alias("element"))
-    reported_ids = own_rows.select("bus_id").unique().collect().get_column("bus_id")
-    own_ids = set(reported_ids.to_list())
+    own_ids = own_rows.select("element").unique()
 
     # The others are reported per bus breaker bus (or by other busbar sections of it). Several busbar sections can
     # share a bus breaker bus; they are one electrical bus, so one row per bus breaker bus is enough.
@@ -110,15 +109,16 @@ def get_node_results_polars(
     reported_per_section = (
         node_results.join(busbar_sections, on="bus_id", how="semi").select("contingency", "voltage_level_id").unique()
     )
+    reported_by_own_id = shared_rows.join(own_ids, on="element", how="semi")
     shared_rows = pl.concat(
         [
-            shared_rows.filter(~pl.col("element").is_in(own_ids)),
-            shared_rows.filter(pl.col("element").is_in(own_ids) & (pl.col("element") != pl.col("bus_breaker_bus_id"))).join(
+            shared_rows.drop_nulls("element").join(own_ids, on="element", how="anti"),
+            reported_by_own_id.filter(pl.col("element") != pl.col("bus_breaker_bus_id")).join(
                 reported_per_section, on=["contingency", "voltage_level_id"], how="anti"
             ),
             # A monitored bus breaker bus is reported by its own id in one contingency and by a busbar section of it
             # in another. Everything in it is one electrical bus, so where its own row is missing that row is its.
-            shared_rows.filter(pl.col("element").is_in(own_ids) & (pl.col("element") == pl.col("bus_breaker_bus_id"))).join(
+            reported_by_own_id.filter(pl.col("element") == pl.col("bus_breaker_bus_id")).join(
                 own_rows.select("contingency", "element"), on=["contingency", "element"], how="anti"
             ),
         ],
@@ -421,9 +421,9 @@ def get_va_diff_results_polars(
     timestep : int
         The timestep of the results.
     bus_components : Optional[pl.LazyFrame]
-        The synchronous component of bus result rows (``contingency_id``, ``bus_id``, ``synchronous_component``), for
-        results that span several islands. Two buses in different islands have no angle difference: each island has
-        its own angle reference.
+        The synchronous component of the bus result ids (``bus_id``, ``synchronous_component``), for results that span
+        several islands. Two buses in different islands have no angle difference: each island has its own angle
+        reference.
 
     Returns
     -------
@@ -450,10 +450,8 @@ def get_va_diff_results_polars(
         bus_results = bus_results.with_columns(pl.lit(None, dtype=pl.Int64).alias("synchronous_component"))
     else:
         bus_results = bus_results.join(
-            bus_components.select(
-                pl.col("contingency_id").cast(pl.String), pl.col("bus_id").cast(pl.String), "synchronous_component"
-            ).unique(subset=["contingency_id", "bus_id"]),
-            on=["contingency_id", "bus_id"],
+            bus_components.select(pl.col("bus_id").cast(pl.String), "synchronous_component").unique(subset=["bus_id"]),
+            on="bus_id",
             how="left",
         )
     bus_results = bus_results.join(bus_map_for_join, left_on=["bus_id"], right_on=["id"], how="left")  # m:1 join

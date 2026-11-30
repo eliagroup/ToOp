@@ -1,68 +1,88 @@
-# Islands, own load flows and the slack per contingency
+# Islands and the slack per contingency
 
-OpenLoadFlow's security analysis solves the main [synchronous component](../glossary.md#synchronous-component-island)
-only, with one slack for all contingencies. `run_contingency_analysis_powsybl` has optional arguments for grids where
-that is not enough. They are all off by default, and they need `method="ac"`.
+`run_contingency_analysis_powsybl` solves every contingency with the security analysis of OpenLoadFlow. By default
+the result holds what that analysis reports. Which [synchronous components](../glossary.md#synchronous-component-island)
+are solved is set by the component mode of the load flow parameters, as in powsybl. `PowsyblAnalysisOptions` sets what
+is reported beyond that and which slack a contingency is solved with. Everything in it is off by default.
 
-## What the arguments do
+```python
+from toop_engine_contingency_analysis.pypowsybl import PowsyblAnalysisOptions, run_contingency_analysis_powsybl
 
-| Argument | Effect |
-| -------- | ------ |
-| `fill_non_main_components` | Reports the other synchronous components too. A contingency outside them gets their base case values, a contingency inside them is solved with its own load flow. |
-| `loadflow_contingency_ids` | Solves the given contingencies with their own AC load flow over every island. |
-| `slack_overrides` | Gives a contingency another slack, for a contingency that takes the slack generator out. |
+results = run_contingency_analysis_powsybl(
+    net,
+    n_minus_1_definition,
+    job_id="job",
+    timestep=0,
+    polars=True,
+    security_analysis_params=security_analysis_params,  # component_mode=ALL_CONNECTED to solve the islands too
+    options=PowsyblAnalysisOptions(fill_no_impact_contingencies=True, slack_by_contingency={"outage of G1": ["G2"]}),
+)
+```
+
+`get_security_analysis_results` passes the options on to the monitored element runner. The
+[limit violation table](limit_table.md) does not support them, and neither does the pandapower backend.
+
+## What the options do
+
+| Option | Effect |
+| ------ | ------ |
 | `fill_no_impact_contingencies` | Gives a contingency powsybl leaves out the base case values and status. |
-| `monitored_voltage_levels` | Limits the voltage levels whose buses are reported in every contingency. |
-| `contingency_voltage_levels` | Reports further voltage levels in single contingencies. |
+| `slack_by_contingency` | Gives a contingency another slack, for a contingency that takes the slack generator out. AC only. |
+| `bus_voltage_levels` | Sets the voltage levels whose buses are reported in every contingency. |
+| `bus_voltage_levels_by_contingency` | Reports the buses of further voltage levels in single contingencies. |
+
+A setting for a contingency id the N-1 definition does not have is left out with the warning
+`powsybl_option_for_unknown_contingency`.
 
 ## Other synchronous components
 
-With `fill_non_main_components` the security analysis runs with every component solved in the base case, whatever the
-component mode of the given parameters is. The result then has, for every contingency:
+OpenLoadFlow solves the main synchronous component only, unless the component mode of the load flow parameters is
+`ALL_CONNECTED`. Then it solves every component in the base case, and each contingency in the components it changes.
+It reports a contingency only in those: a contingency in the main component has no rows for an island, and a
+contingency inside an island has none for the main component.
 
-- the rows of the main component from the security analysis,
-- the base case rows of the other components, where the contingency has no element in them,
-- the rows of a load flow of its own, where the contingency has an element in another component. Branches,
-  transformers, injections and buses count by their component, a switch by every component of its voltage level, an
-  HVDC line by its converter stations and a tie line by its dangling lines.
+An AC analysis with `ALL_CONNECTED` fills these gaps, as nothing changes in a component the contingency is not in.
+The result then has, for every solved contingency:
 
-A component the base case load flow does not solve, e.g. one without a generator, is not reported.
+- the rows the security analysis reports,
+- the base case rows of the components the contingency has no element in. Nothing changes there, so the base case
+  values are the post-contingency values.
 
-## Contingencies solved with their own load flow
+A contingency element counts for a component like this: a branch, transformer, injection, busbar section or bus
+breaker bus by its own component, a retained switch by the components of its two sides, any other switch by every
+component of its voltage level, an HVDC line by its converter stations and a tie line by its dangling lines.
 
-A contingency in `loadflow_contingency_ids`, or one routed there by `fill_non_main_components`, is applied on a variant
-of the network and solved with one AC load flow over every island. Its rows have the format of the security analysis,
-so they go through the same result tables.
+In a component the contingency has an element in, nothing is filled. A bus or branch without a row there was cut off
+by the contingency. It is listed in the [connectivity result](limit_table.md#connectivity).
 
-The outage is applied like this:
+Things to know:
 
-- A switch is opened.
-- A branch, transformer or injection is disconnected by the circuit breakers powsybl opens for it. Where powsybl finds
-  none to open, e.g. behind a fictitious breaker or with disconnectors only, every closed switch at the nodes of the
-  element is opened.
-- An HVDC line goes out with both converter stations, a tie line with both dangling lines.
-- A bus breaker bus loses its injections, and its branches and transformers on the side that is on the bus.
-- A busbar section goes out with the circuit breakers around it. This does not depend on `contingencyPropagation`: an
-  N-1 definition run with the propagation switched off has to bring its busbar contingencies propagated already, see
-  [contingency propagation](propagation.md#propagation-of-the-dc-solver).
-
-The status of the contingency is the worst status of the islands it can affect: the main component and the islands
-reaching into a voltage level of an outaged element. An island the contingency does not touch that fails to solve says
-nothing about the contingency. With a slack override, the islands holding one of the given slacks are judged and
-reported.
-
-The [connectivity result](limit_table.md#connectivity) lists the elements of the contingency and the branches,
-transformers and injections that lost their bus with them. The outage group id is the contingency id, as for the
-contingencies the security analysis solves.
+- A component the base case does not solve, e.g. one without a generator, has no base case rows and is not reported.
+  A contingency inside it changes nothing that is solved, so it counts as a
+  [contingency without a result](#contingencies-without-a-result-of-powsybl).
+- The status of a contingency is one status for all components. A contingency OpenLoadFlow cannot solve in one
+  component, e.g. the outage of the only generator of an island, is not converged and has no values in the main
+  component either.
+- A component that a contingency splits off, e.g. behind the only line to it, is lost. OpenLoadFlow keeps the part
+  with the slack and lists the rest in the connectivity result.
+- Each component has its own voltage angle reference. A monitored switch or branch with its two sides in different
+  components has no voltage angle difference.
 
 ## Slack per contingency
 
-`slack_overrides` maps a contingency id to the slack to use, as injection ids, bus breaker bus ids or bus ids. An
-injection stands for the bus it is connected to after the outage, so the slack follows a generator when the outage
-renumbers the buses. Ids that are not connected or not known are left out with a warning.
+`slack_by_contingency` maps a contingency id to the slack to use, as injection ids, bus breaker bus ids or bus ids. An
+injection stands for the bus it is connected to. OpenLoadFlow builds its buses before it applies a contingency, so the
+slack is found whatever the contingency switches. With several ids, each component takes the one that is in it. Ids
+that are not connected or not known are left out with a warning.
 
-Contingencies with the same override share one security analysis. A contingency that is also solved with its own load
-flow takes the override there.
+It is meant for a single slack. OpenLoadFlow does not move the slack when a contingency takes the slack generator
+out: the slack bus goes on supplying the power of the lost generator, and the outage changes next to nothing. When
+the contingency cuts the slack bus off, OpenLoadFlow picks a new one by its slack bus selection mode. With a
+distributed slack the remaining generators take over and no other slack is needed.
+
+Contingencies with the same slack share one security analysis, so the number of analyses is the number of
+different slacks plus one. Each analysis solves its own base case with its slack; the base case of the result is
+the one with the slack of the load flow parameters.
 
 ## Contingencies without a result of powsybl
 
@@ -76,14 +96,17 @@ values, the voltage angle differences of the monitored switches included.
 
 ## Fewer bus results
 
-Bus results are the largest part of a security analysis result. `monitored_voltage_levels` replaces the voltage levels
-the translation of the N-1 definition picks: a monitored bus outside them has no result.
-`contingency_voltage_levels` adds voltage levels for single contingencies. They are reported in those contingencies
-and in the base case, so the deviation of a voltage from its base case value is there.
+Bus results are the largest part of a security analysis result. `bus_voltage_levels` sets the voltage levels
+whose buses are reported in every contingency, in place of the ones the translation of the N-1 definition picks.
+`bus_voltage_levels_by_contingency` adds voltage levels for single contingencies. They are reported in those
+contingencies and in the base case, so the deviation of a voltage from its base case value is there.
+
+A monitored bus has results only where its voltage level is reported. A monitored bus whose voltage level is in
+neither option is logged with the warning `powsybl_monitored_bus_without_bus_voltage_level`.
 
 ## Voltage angle difference across a switch the contingency opens
 
 A monitored switch that is closed in the base case and opened by a contingency gets a voltage angle difference in that
-contingency. Each side is read at the busbar section it is still connected to without the switch, see
-`get_busbar_bus_breaker_buses`. A side that reaches no busbar section, e.g. a feeder behind its only breaker, has no
-angle and the difference is empty. So is the difference between two islands, which have no common angle reference.
+contingency. Each side is read at the busbar section it is still connected to with every switch of the contingency
+open, see `map_va_diff_to_busbar_section_buses`. A side that reaches no busbar section, e.g. a feeder behind its only
+breaker or a coupler side whose disconnector the contingency opens too, has no angle and the difference is empty.

@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered |
-| --- | --- | --- | --- |
-| hard | 45 - 80 person-days (20 - 40 in ToOp, 25 - 40 in powsybl) | high | about 30 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered |
+| --- | --- | --- | --- | --- |
+| hard | 45 - 80 person-days (20 - 40 in ToOp, 25 - 40 in powsybl) | high | medium / high | about 30 % |
 
 We tried to replace the monitored `.bus_results` / `.branch_results` path with powsybl's limit violation table in the
 contingency analysis, the AC validator and the importer, and we sized the powsybl features the ADR asks for from the
@@ -21,6 +21,11 @@ loops. The ToOp-side switch-over with the legacy fallback would be medium on its
 the effort range, because none of the reviewer's requests for another round were done: the hot-path cost of the angle
 pairs on real node-breaker grids, the full suites with the flipped importer default and the metric contract are still
 open.
+
+Impact on the other reworks is medium: ADR-009 and ADR-010 profit most from the memory saving, ADR-003 from the
+violation table, and ADR-012 gains value because the DC check becomes the only angle check. Impact on the aim of this
+ADR is high: a full N-1 on case1354 runs about 2.7x faster with about 4.9x less memory, and the gain grows with the
+grid.
 
 ## Learnings and caveats
 

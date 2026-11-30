@@ -2,10 +2,10 @@
 
 ## Summary
 
-| Route | Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- | --- |
-| 1: abstractions around the low-level routines | hard | 30 - 60 person-days | high | 40 % (whole ADR) |
-| 2: Woodbury solver rebuild in Rust | hard | 55 - 110 person-days | high | not prototyped |
+| Route | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- | --- |
+| 1: abstractions around the low-level routines | hard | 30 - 60 person-days | high | low / high | 40 % (whole ADR) |
+| 2: Woodbury solver rebuild in Rust | hard | 55 - 110 person-days | high | low / high | not prototyped |
 
 The experiment built a CPU sparse-LU counterpart for every routine that touches the dense PTDF (BSDF, MODF, LODF,
 N-0, N-1, multi-outages, injection outages, busbar outages incl. the skeleton retry, PST taps) and a sparse-first
@@ -19,6 +19,10 @@ measurement shows that a CPU sparse backend gives a useful search throughput at 
 sparse batch is still about 15 % slower than the dense one at 9k buses, there is no GPU baseline, and the experiment
 did not answer whether rank-(k+1) Woodbury updates per N-1 case beat LU updates (Bennett, Forrest-Tomlin), which is
 the question the revised ADR asks. Route 2 was not prototyped at all; its estimate is a desk estimate.
+
+Impact on the other reworks is low: no other ADR builds on it. Impact on the aim of this ADR is high: it is the only
+route to grids well above 10k buses, because the memory grows linearly (1.87 GB at 46k buses against 5.5 GB for one
+dense topology at 9k), although a useful search throughput is not shown yet.
 
 ## Learnings and caveats
 

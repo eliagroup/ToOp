@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 18 - 32 person-days | medium | 60 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 18 - 32 person-days | medium | medium / high | 60 % |
 
 The experiment defined a stored format for predefined actions (target switch states, with busbar assignments as a
 fallback, a trusted flag and an extend flag), taught the importer to read it and translated it into the DC action set
@@ -18,6 +18,11 @@ model is rejected with one of 15 machine-readable reasons. The grade is medium b
 nothing is blocked upstream and the jax hot path is not touched. We widened the upper end of the effort range from the
 review's 28 to 32 person-days because the reviewer's follow-up requests stayed open: the acceptance rate of real
 operator files, the busbar coupler bay semantics and the cost at thousands of actions per station were never measured.
+
+Impact on the other reworks is medium: ADR-015 takes its trusted actions from it, ADR-006 needs its switch-state
+application for foreign actions, and ADR-005 and ADR-011 can reuse its format and functions. Impact on the aim of this
+ADR is high: operators can pass in their own action sets, and the translation is lossless for every action the DC action
+model can represent (127 of 127 and 133 of 133 on the complex grid).
 
 ## Learnings and caveats
 

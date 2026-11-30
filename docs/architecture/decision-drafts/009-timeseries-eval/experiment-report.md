@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| hard (borderline) | 25 - 45 person-days | high | 55 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| hard (borderline) | 25 - 45 person-days | high | medium / high | 55 % |
 
 We prototyped the AC time-series evaluation of a strategy in the two modes walk and full, with an element policy for
 missing and changed elements, metric aggregation over timesteps, sparse strategies with an explicit `Topology.timestep`
@@ -17,6 +17,10 @@ cannot ship before ADR-002 (job type for the human trigger) and before its topol
 ADR-011, which constrains the order but adds no difficulty. Technically the change is additive and stays out of the DC
 hot path. We raise the risk to high because the scale question stayed inconclusive: the round-2 numbers on a 6,470-bus
 grid, taken under load, point to memory as the binding constraint, and nobody has reviewed round 2 yet.
+
+Impact on the other reworks is medium: ADR-010 builds on its strategy concept and on aligning elements across timesteps.
+Impact on the aim of this ADR is high: it delivers the time-series evaluation the business requires, and the questions
+the ADR calls difficult have working answers.
 
 ## Learnings and caveats
 

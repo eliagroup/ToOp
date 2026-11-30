@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 18 - 30 person-days | medium | 70 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 18 - 30 person-days | medium | medium / high | 70 % |
 
 We tried the riskiest slice of the ADR for real: a node-breaker update that an operator edited by hand is fed back as
 a custom topology and runs through the real AC validator (listener, storage, pull, worst-k and remaining stages with a
@@ -18,6 +18,11 @@ contracts (the `Topology` message, the topology table, `OptimizerType`, the stor
 strategy hash), but leaves no research question and does not touch the JAX hot path. What keeps the risk at medium are
 decisions rather than code: the identity of a topology (which base grid state every hashing consumer applies), the
 ingestion flow, which only ADR-002 provides, and the backend, which nobody inspected.
+
+Impact on the other reworks is medium: ADR-009 needs its topology representation, unless it ships first with action
+indices, and ADR-010 follows ADR-009. Impact on the aim of this ADR is high: operators can evaluate hand-edited
+topologies, which the human-triggered evaluation of ADR-009 needs, and a DC topology gives the same AC metrics whether
+it is sent as an update or as indices.
 
 ## Learnings and caveats
 

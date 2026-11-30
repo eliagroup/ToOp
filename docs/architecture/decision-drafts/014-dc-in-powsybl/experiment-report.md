@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| hard | 25 - 45 person-days | medium | 45 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| hard | 25 - 45 person-days | medium | low / low | 45 % |
 
 We prototyped the reading of the ADR that can work: a powsybl DC backend (pypowsybl 1.16.1, openloadflow DC security
 analysis) behind the contract the DC optimizer already calls (`compute_symmetric_batch`), reached from the jitted GA
@@ -19,6 +19,10 @@ feature parity together cost 25 - 45 person-days across four packages. We widene
 45 because the seam estimate never became firm (no GPU benchmark, and ADR-013 built a second, different seam in parallel
 that has to be reconciled). If we follow the evidence and build only the seam, the review puts it at about 8 - 14
 person-days, which is medium.
+
+Impact on the other reworks is low: only its solver seam matters, as the entry point for ADR-013. Impact on the aim of
+this ADR is low: the powsybl backend works and matches the jax solver, but at 460 - 1,700x slower it is no usable
+alternative solver for the optimizer.
 
 ## Learnings and caveats
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| hard | 50 - 100 person-days | high | 20 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| hard | 50 - 100 person-days | high | low / high | 20 % |
 
 We tried both experiments the ADR asks for. The representation experiment compared low-rank updates against PTDF
 copies on CPU (oberrhein, case300 and case1354 at T = 24 and T = 96) and built a production-grade DC core on the way:
@@ -18,6 +18,10 @@ there are no results. The grade is hard because the full ADR is well above 30 pe
 the GPU runtime are open, and the importer for real per-timestep grids, the largest and least certain block, exists
 only as a test without an implementation. The ADR is also ordered behind ADR-009 (and through it ADR-002 and ADR-011),
 which constrains the order but adds no difficulty.
+
+Impact on the other reworks is low: no other ADR builds on it. Impact on the aim of this ADR is high: time-series
+optimization is a business requirement, and the low-rank core handles structural changes between timesteps with less
+memory than PTDF copies at the same CPU runtime; the open strategy question decides how good the results get.
 
 ## Learnings and caveats
 

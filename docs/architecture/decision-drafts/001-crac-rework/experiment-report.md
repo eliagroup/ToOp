@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 18 - 35 person-days | medium | 55 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 18 - 35 person-days | medium | high / high | 55 % |
 
 The experiment implemented step 1 of the ADR on the powsybl import path. The importer reads only the input N-1
 definition, the view and N-1 area logic moved into an area helper in front of the importer, a monitored element can
@@ -20,6 +20,11 @@ research question nor an upstream blocker for step 1. The effort counts from the
 developer, including tests, docs and review; the reviewed branch holds about 5 days of it, and the implementer claims
 about 8.5-10.5 days after round 2. The low end assumes the cheaper overwrite and pandapower items that round 2
 suggests, the high end keeps the review's estimate because round 2 is unreviewed.
+
+Impact on the other reworks is high: ADR-005, ADR-006 and ADR-015 build on its N-1 definition and remedial action scope,
+and ADR-007, ADR-012 and ADR-016 have to fit its limit bands and formats. Impact on the aim of this ADR is high: precise
+and reusable operational configuration is what the area settings cannot deliver, and step 1 already reproduces the
+legacy results on five test grids.
 
 ## Learnings and caveats
 

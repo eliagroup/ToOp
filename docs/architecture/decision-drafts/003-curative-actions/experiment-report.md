@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| hard | 40 - 90 person-days | high | 45 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| hard | 40 - 90 person-days | high | low / high | 45 % |
 
 The experiment prototyped all three phases of curative actions on the powsybl path. Phase 1, the AC bruteforce, works
 end to end: a node/breaker curative action set (switch, PST tap and generator delta actions and their combinations)
@@ -18,6 +18,10 @@ Phase 1 on its own is medium at about 14-25 person-days from the branch, but pha
 switch-level actions into the DC action space, a preselection or combination search and validation on a real
 node/breaker grid and on GPU, none of which the toy-grid spikes settle. The whole ADR therefore stays well above 30
 person-days, with a wide range because the round 2 figures are unverified.
+
+Impact on the other reworks is low: only the curative parts of ADR-006 and the action format of ADR-016 touch it. Impact
+on the aim of this ADR is high: curative actions are a new capability that no other rework delivers, and phase 1 already
+works end to end in AC.
 
 ## Learnings and caveats
 

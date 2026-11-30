@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 11 - 22 person-days | medium | 70 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 11 - 22 person-days | medium | medium / medium | 70 % |
 
 We tried to merge the bruteforce optimizer into the Map-Elites DC worker: one worker with a search-strategy seam
 selected by the start command, the exhaustive search as a seed phase that scores through the scoring function of the
@@ -18,6 +18,10 @@ carried from `NetworkData` into the stored and the JAX action set. The grade is 
 and its last part waits for ADR-016, which does not yet define where operators specify trusted actions. There is no
 upstream work and no research question. We widened the effort range and kept the risk at medium because round 2 is
 unverified, nothing ran on a GPU or on a grid with a realistic action set, and the trusted-action input is undecided.
+
+Impact on the other reworks is medium: until the two optimizers are one, every new DC feature has to be wired into both,
+as ADR-012 had to be. Impact on the aim of this ADR is medium: the seed-then-explore use case works with a scoring path
+at least as fast as before, but the gain from seeding with trusted actions on real grids is unmeasured.
 
 ## Learnings and caveats
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 20 - 38 person-days | medium | 60 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 20 - 38 person-days | medium | high / medium | 60 % |
 
 We executed the cleanup list item by item on a local branch, one commit per item, and measured the items that need a
 decision first. Round 1 removed ten items (ac loadflow service, jax `topology_looper`, `batching.py`, `config.py`, DC
@@ -18,6 +18,11 @@ crosses all six packages and breaks kafka message and stored-file contracts, but
 and, with the skeleton retry kept, nothing in the hot path changes. The range still straddles the 30-day line, and the
 UCTE drop is blocked on a bus/breaker import without an ADR; if it has to ship inside this ADR, or if pandapower is
 dropped completely, treat the ADR as hard.
+
+Impact on the other reworks is high: its branch overlaps 13 of the 15 other branches, and landing its moves first
+(optimizer interfaces, kafka client, test grid package, the end of the import cycle) shrinks what every later rework has
+to touch. Impact on the aim of this ADR is medium: maintenance and the ty integration get easier, with no change users
+would notice.
 
 ## Learnings and caveats
 

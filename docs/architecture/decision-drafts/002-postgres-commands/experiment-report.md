@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| hard | 35 - 65 person-days | high | 60 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| hard | 35 - 65 person-days | high | high / high | 60 % |
 
 We moved the optimizer coordination from kafka to postgres in two experiments. The first one (2026-11-16/17) built the
 queue tables, the DC and the AC worker on postgres and measured the database load. The follow-up (2026-11-27) merged
@@ -18,6 +18,11 @@ outside this repo, which has to switch in lockstep, and a production postgres wi
 first day. The risk is high because the failure semantics found new defects in every review round, two known hangs are
 unfixed, the liveness rule rests on a variant that never ran against the real workers, and nothing ran on a GPU,
 against a truly remote postgres or for hours.
+
+Impact on the other reworks is high: ADR-009 needs its job types for the user-triggered evaluation, ADR-011 its
+ingestion flow, and ADR-010 follows ADR-009. Impact on the aim of this ADR is high: job state in one place, priorities
+and preemption by user-triggered jobs all work end to end, and 16 workers load the database with only 43 transactions
+per second.
 
 ## Learnings and caveats
 

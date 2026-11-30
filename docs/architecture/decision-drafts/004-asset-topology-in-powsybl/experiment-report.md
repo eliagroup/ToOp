@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered |
-| --- | --- | --- | --- |
-| medium | 25 - 45 person-days | medium | 30 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered |
+| --- | --- | --- | --- | --- |
+| medium | 25 - 45 person-days | medium | low / low | 30 % |
 
 We prototyped the node-breaker asset topology classification in Java on powsybl-core 7.4.3 (about 620 code lines). It
 writes the `MasterAssetTopology` JSON, and Python validates it with the existing pydantic model. Next to it we built
@@ -20,6 +20,11 @@ person-days includes 12 - 20 person-days of Java and pypowsybl binding work that
 it sits at the upper end of medium. The risk is medium because the rework deliberately changes master data and action
 sets on CGMES grids with internal connections or load-break switches, and nobody has measured yet how much that
 changes on real TSO exports.
+
+Impact on the other reworks is low: ADR-005 becomes less urgent once the asset topology is fast, and the move would
+invalidate the switch index that ADR-016 builds on. Impact on the aim of this ADR is low: the speed-up is real (minutes
+per import on large grids), but it comes from leaving pandas, networkx and pandera, which the lean Python port delivers
+for 8 - 13 person-days without powsybl, and the adoption gain is partial because a ToOp mapping layer stays.
 
 ## Learnings and caveats
 

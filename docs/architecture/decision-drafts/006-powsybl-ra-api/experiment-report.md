@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort (ToOp side, upstream excluded) | Risk | Share of the ADR covered |
-| --- | --- | --- | --- |
-| hard | 28 - 55 person-days | medium | 25 % |
+| Grade | Effort (ToOp side, upstream excluded) | Risk | Impact (others / aim) | Share of the ADR covered |
+| --- | --- | --- | --- | --- |
+| hard | 28 - 55 person-days | medium | low / medium | 25 % |
 
 The upstream API (powsybl-core #4223) does not exist yet, so we mapped ToOp onto the closest existing shared format,
 the OpenRAO JSON CRAC 2.11 with RaoParameters and RaoResult, in both directions on the complex node-breaker grid. The
@@ -20,6 +20,10 @@ TopRAO can disappear. The risk is medium: the mapping mechanics work and the thr
 (ADR-001's double-limit bands), while the fitness change was not prototyped and needs a regression check of the GA on
 GPU. The range is the review's itemised 28 - 45 person-days, widened at the top because the objective registry, the
 threshold policy, a genuinely foreign CRAC and the native API swap were never tried and no second round followed.
+
+Impact on the other reworks is low: only the remove overwrite of ADR-001 and a later format change of ADR-016 wait for
+it. Impact on the aim of this ADR is medium: a shared format lets ToOp exchange problems and results with other RAOs,
+but the semantic mapping stays in ToOp whatever the transport, so only about a fifth of the glue disappears.
 
 ## Learnings and caveats
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered by the experiment |
-| --- | --- | --- | --- |
-| medium | 13 - 25 person-days | medium | 75 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
+| --- | --- | --- | --- | --- |
+| medium | 13 - 25 person-days | medium | low / medium | 75 % |
 
 We carried the voltage angle across each opened busbar coupler and each disconnected branch as an extra PTDF row, so
 that BSDF, LODF, MODF and all N-1 case types update it without changes to their code, and fed it into new DC metrics
@@ -17,6 +17,11 @@ change crosses three packages (dc_solver_pkg, interfaces_pkg, topology_optimizer
 and one message contract; it is not hard, because nothing waits on upstream work and nothing changes in the hot path
 while the flag is off. The risk sits in the calibration against AC, in the open product decision on what the DC check
 replaces, and in the GPU cost, which we could not measure.
+
+Impact on the other reworks is low: nothing waits for it; ADR-013 only has to follow it or go together with it. Impact
+on the aim of this ADR is medium: the DC stage can reject topologies with large angles before AC and the angles are
+exact against DC references, but DC underestimates the AC angle by 10 - 15 % on transmission grids (30 - 60 % on the MV
+grid), so the DC limit needs a calibrated margin.
 
 ## Learnings and caveats
 

@@ -2,9 +2,9 @@
 
 ## Summary
 
-| Grade | Effort | Risk | Share of the ADR covered |
-| --- | --- | --- | --- |
-| medium | 18 - 36 person-days | medium | 55 % |
+| Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered |
+| --- | --- | --- | --- | --- |
+| medium | 18 - 36 person-days | medium | low / medium | 55 % |
 
 We split the import on the pypowsybl path into an ahead-of-time stage and an operational stage. The ahead-of-time stage
 stores the master asset topology, a switching area fingerprint and the DC action enumeration. The operational stage
@@ -21,6 +21,11 @@ change crosses three packages and adds kafka messages and stored files, but all 
 upstream work and stays out of the hot path. We keep the risk at medium and widen the effort range at the top, because
 the payoff in operation depends on how often real D-2/D-1 grid pairs pass the guards, which nobody could measure, and
 because the round-2 guard relaxations have not been reviewed.
+
+Impact on the other reworks is low: no other ADR builds on it. Impact on the aim of this ADR is medium: with 200 - 500
+relevant stations the reused enumeration and master asset topology save tens of seconds each in the time-critical
+window, but nobody measured how often real D-2/D-1 grid pairs pass the guards, and the lean asset topology port of
+ADR-004 would shrink part of the saving.
 
 ## Learnings and caveats
 

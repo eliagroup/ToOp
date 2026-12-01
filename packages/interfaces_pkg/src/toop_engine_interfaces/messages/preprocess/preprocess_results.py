@@ -89,7 +89,7 @@ class ImportResult(BaseModel):
     """The number of switches that are monitored (not to be made worse)"""
 
     n_branches_monitored: NonNegativeInt = 0
-    """The number of monitored branches in the N-1 definition"""
+    """The number of branches in the N-1 definition whose loading constraint is in MONITORED_CONSTRAINTS"""
 
     n_branches_relieve: NonNegativeInt = 0
     """The number of branches in the N-1 definition with the loading constraint relieve (healed if overloaded)"""

@@ -170,6 +170,9 @@ def test_fill_statistics_for_nminus1_definition() -> None:
             MonitoredElement(id="hold", type="LINE", kind="branch", loading_constraint=LoadingConstraint.HOLD),
             MonitoredElement(id="both", type="LINE", kind="branch", loading_constraint=LoadingConstraint.RELIEVE_HOLD),
             MonitoredElement(id="cap", type="LINE", kind="branch", loading_constraint=LoadingConstraint.CAP),
+            MonitoredElement(
+                id="unconstrained", type="LINE", kind="branch", loading_constraint=LoadingConstraint.UNCONSTRAINED
+            ),
             MonitoredElement(id="switch", type="SWITCH", kind="switch", loading_constraint=LoadingConstraint.RELIEVE_HOLD),
         ],
         contingencies=[Contingency(id="BASECASE", elements=[])],

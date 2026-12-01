@@ -49,7 +49,7 @@ The artificial limit depends on the `loading_constraint` of the branch ([`Loadin
 
 ![Artificial limit by loading constraint](images/artificial_limits.png){width=800}
 
-Branches without a worst current or a physical limit get no artificial limit. The importer masks never produce the loading constraint `relieve_hold`; only an input N-1 definition can set it (branches D, E and F). The same holds for `cap` (branches J, K and L), which the masks cannot express. A branch that is not monitored gets no artificial limit either.
+Branches without a worst current or a physical limit get no artificial limit, and neither do branches outside the N-1 definition. The masks produce only `relieve` and `hold`; `relieve_hold` (branches D, E and F) and `cap` (branches J, K and L) come from an input N-1 definition.
 
 ## Written limits
 

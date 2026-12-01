@@ -124,7 +124,7 @@ class LoadingConstraint(Enum):
     - ``RELIEVE``: the element is healed when it exceeds its limit.
     - ``HOLD``: the element is not healed, but its loading must not rise.
     - ``RELIEVE_HOLD``: the element is healed down to its physical limit when it exceeds it;
-    otherwise it is behaves like ``HOLD``
+    otherwise it behaves like ``HOLD``.
     - ``CAP``: the element is not healed. Below its limit its loading may rise up to the limit, above it must not rise.
     - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
       the optimization neither heals nor limits it.

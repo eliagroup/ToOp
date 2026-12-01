@@ -171,7 +171,7 @@ it gets no artificial limit and the DC solver neither reports nor scores its flo
 transformer are unconstrained unless the lead leg is relieve, in which case they are hold.
 
 
-The solver does not read the loading constraint and does not store it in the static information; it decides the branch's [artificial limit](#artificial-limit-permanent-limit).
+The DC preprocessing reads the loading constraint only to decide whether a branch is monitored (`MONITORED_CONSTRAINTS`) and does not store it in the static information; otherwise it acts through the branch's [artificial limit](#artificial-limit-permanent-limit).
 
 - **Code:** `LoadingConstraint` (`RELIEVE`, `HOLD`, `RELIEVE_HOLD`, `CAP`, `UNCONSTRAINED`), `MonitoredElement.loading_constraint`,
   `RELIEVE_CONSTRAINTS`, `HOLD_CONSTRAINTS`, `MONITORED_CONSTRAINTS`; masks `*_for_relieve`, `*_for_hold`;

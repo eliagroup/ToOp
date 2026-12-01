@@ -431,7 +431,7 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
         position_order_2=91,
         direction_2="BOTTOM",
     )
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)

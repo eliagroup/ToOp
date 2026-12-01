@@ -41,8 +41,12 @@ from toop_engine_dc_solver.preprocess.network_data import (
     validate_network_data,
 )
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import replace_small_reactances
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
-from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    basic_node_breaker_network_powsybl,
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+)
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_interfaces.folder_structure import (
@@ -377,6 +381,113 @@ def test_get_asset_topology_runtime_stations_case57_sets_bus_breaker_ids(powsybl
         busbar.bus_branch_bus_id == str(busbar_sections.loc[busbar.grid_model_id, "bus_id"])
         for station in runtime_topology.bus_groups
         for busbar in station.busbars
+    )
+
+
+def test_replace_small_reactances_judges_tie_lines_by_their_sum() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    tie_lines = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+    halves = {
+        # Replacing the zero half on its own would sum up to zero, the sum is already large enough
+        "Tie_NL_BE_1": [0.0, -1e-6],
+        # Halves that cancel out are replaced
+        "Tie_NL_BE_2": [0.5, -0.5],
+        # A zero half is kept when the other half makes the sum large enough
+        "Tie_NL_4_1": [0.0, 0.5],
+    }
+    net.per_unit = True
+    for tie_line_id, x in halves.items():
+        tie_line = tie_lines.loc[tie_line_id]
+        net.update_boundary_lines(id=[tie_line.boundary_line1_id, tie_line.boundary_line2_id], x=x)
+
+    replace_small_reactances(net, 1e-6)
+
+    net.per_unit = True
+    boundary_x = net.get_boundary_lines(attributes=["x"])["x"]
+    tie_line_x = (
+        boundary_x.loc[tie_lines["boundary_line1_id"]].to_numpy() + boundary_x.loc[tie_lines["boundary_line2_id"]].to_numpy()
+    )
+    assert np.allclose(pd.Series(tie_line_x, index=tie_lines.index).loc[list(halves)], [-1e-6, 1e-6, 0.5])
+
+
+def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
+    """Small reactances are raised to the threshold, consistently for the PTDF and the reference DC loadflow."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    small_x_line = dict(
+        bus_or_busbar_section_id_1="VL_3W_HV_1_1",
+        bus_or_busbar_section_id_2="VL_HV_vsc_1_1",
+        g1=0.0,
+        b1=0.0,
+        g2=0.0,
+        b2=0.0,
+    )
+    pypowsybl.network.create_line_bays(
+        net, id="L_ZERO_X", r=0.0, x=0.0, position_order_1=90, position_order_2=90, **small_x_line
+    )
+    # A small negative reactance is raised like a zero one, also with a resistance
+    pypowsybl.network.create_line_bays(
+        net, id="L_SMALL_NEGATIVE_X", r=1.0, x=-1e-4, position_order_1=91, position_order_2=91, **small_x_line
+    )
+    # A negative reactance far from zero keeps its value and sign
+    net.update_lines(id="L1", x=-9.0)
+    # Two parallel zero-reactance trafos with different ratios: the ratio applies on top of the raised reactance
+    for trafo_id, rated_u2, position in (("TRAFO_ZERO_X", 63.0, 92), ("TRAFO_ZERO_X_RATIO", 69.3, 93)):
+        pypowsybl.network.create_2_windings_transformer_bays(
+            net,
+            id=trafo_id,
+            b=0.0,
+            g=0.0,
+            r=0.0,
+            x=0.0,
+            rated_u1=110.0,
+            rated_u2=rated_u2,
+            bus_or_busbar_section_id_1="VL_2W_MV_LV_MV_1_1",
+            position_order_1=position,
+            direction_1="BOTTOM",
+            bus_or_busbar_section_id_2="VL_2W_MV_LV_LV_1_1",
+            position_order_2=position,
+            direction_2="BOTTOM",
+        )
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
+
+    grid_file_path = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    grid_file_path.parent.mkdir(parents=True, exist_ok=True)
+    net.save(grid_file_path)
+    preprocessing.import_grid_with_security_analysis(
+        importer_parameters=CgmesImporterParameters(
+            grid_model_file=grid_file_path,
+            data_folder=tmp_path,
+            fail_on_non_convergence=False,
+            area_settings=AreaSettings(
+                cutoff_voltage=1.0,
+                control_area=["BE", "NL"],
+                view_area=["BE", "NL"],
+                nminus1_area=["BE", "NL"],
+                dso_trafo_factors=None,
+                dso_trafo_weight=1.0,
+                border_line_factors=None,
+                border_line_weight=1.0,
+            ),
+        )
+    )
+
+    backend = PowsyblBackend(DirFileSystem(str(tmp_path)), fail_on_non_convergence=False, zero_reactances_threshold=1e-6)
+
+    branch_ids = list(backend.get_branch_ids())
+    susceptances = backend.get_susceptances()
+    assert np.all(np.isfinite(susceptances))
+    small_x_ids = ["L_ZERO_X", "L_SMALL_NEGATIVE_X", "TRAFO_ZERO_X", "TRAFO_ZERO_X_RATIO"]
+    assert np.allclose(susceptances[[branch_ids.index(branch_id) for branch_id in small_x_ids]], [1e6, 1e6, 1e6, 1.1e6])
+    l1_base_impedance = net.get_voltage_levels().at[net.get_lines().at["L1", "voltage_level1_id"], "nominal_v"] ** 2 / 100
+    assert np.isclose(susceptances[branch_ids.index("L1")], -l1_base_impedance / 9.0)
+
+    # The reference DC flows stem from the same reactances as the PTDF
+    network_data = preprocess(backend)
+    assert np.all(np.isfinite(network_data.ptdf))
+    assert np.allclose(
+        network_data.ptdf @ network_data.nodal_injection[0],
+        network_data.basecase_dc_branch_flows[0],
+        atol=1e-6,
     )
 
 

@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 
 from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
-from pydantic import BaseModel, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 from toop_engine_interfaces.types import LimitCase
 
 # deactivate formatting for the region type definitions
@@ -96,17 +96,20 @@ class LimitAdjustmentParameters(BaseModel):
 class DoubleLimits(BaseModel):
     """The relative lower and upper limit of the double limits."""
 
+    model_config = ConfigDict(extra="forbid")
+    """Reject other fields other than the ones defined here"""
+
     lower: PositiveFloat = 1.0
     """The new lower limit. 1.0 will leave it unchanged"""
 
     upper: PositiveFloat = 1.0
     """The new upper limit. 1.0 will leave it unchanged"""
 
-    minimum_lower_physical_non_worsening_limit: PositiveFloat = 0.4
-    """The minimum limit of non-worsening branches, relative to the physical limit. Keeps zero-flow branches above 0."""
+    minimum_hold_limit: PositiveFloat = 0.4
+    """The minimum limit of hold branches, relative to the physical limit. Keeps zero-flow branches above 0."""
 
-    non_worsening_margin: NonNegativeFloat = 0.01
-    """Relative margin added to the flow of non-worsening branches, so numerical noise does not count as overload."""
+    hold_margin: NonNegativeFloat = 0.01
+    """Relative margin added to the flow of hold branches, so numerical noise does not count as overload."""
 
     @model_validator(mode="after")
     def lower_not_above_upper(self) -> "DoubleLimits":
@@ -193,7 +196,7 @@ class Trafo3wLegMonitoring(str, Enum):
 
     SINGLE_LEG = "trafo3w_single_leg_monitoring"
     """The lead leg inherits the loading constraint and the displayed flag. The other legs are not displayed. They are
-    non-worsening if the three-winding transformer is optimized and unconstrained otherwise."""
+    hold if the three-winding transformer is a relieve branch and unconstrained otherwise."""
 
     REMOVE_NON_LEAD_LEGS = "trafo3w_remove_non_lead_legs"
     """The lead leg inherits the loading constraint and the displayed flag. The other legs are removed from the list of

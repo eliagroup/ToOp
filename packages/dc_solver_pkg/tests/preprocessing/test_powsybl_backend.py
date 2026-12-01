@@ -40,7 +40,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     load_lf_params,
     validate_network_data,
 )
-from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend, replace_small_reactances
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
@@ -385,52 +385,44 @@ def test_get_asset_topology_runtime_stations_case57_sets_bus_breaker_ids(powsybl
     )
 
 
-def test_replace_small_reactances() -> None:
-    reactances = np.array([0.0, 5e-7, -5e-7, 1e-6, -0.2, 0.3])
-
-    assert np.array_equal(replace_small_reactances(reactances, 1e-6), [1e-6, 1e-6, -1e-6, 1e-6, -0.2, 0.3])
-    assert np.array_equal(replace_small_reactances(reactances, 0.0), reactances)
-
-
 def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
-    """A zero-reactance line and trafo must not make the PTDF undefined."""
+    """Small reactances are raised to the threshold, consistently for the PTDF and the reference DC loadflow."""
     net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
-    # A negative reactance far from zero, as found in grid equivalents, must keep its value and sign
-    net.update_lines(id="L1", x=-9.0)
-    zero_x_line = pd.DataFrame(
-        [
-            {
-                "id": "L_ZERO_X",
-                "bus_or_busbar_section_id_1": "VL_3W_HV_1_1",
-                "bus_or_busbar_section_id_2": "VL_HV_vsc_1_1",
-                "r": 0.0,
-                "x": 0.0,
-                "g1": 0.0,
-                "b1": 0.0,
-                "g2": 0.0,
-                "b2": 0.0,
-                "position_order_1": 90,
-                "position_order_2": 90,
-            }
-        ]
-    ).set_index("id")
-    pypowsybl.network.create_line_bays(net, df=zero_x_line)
-    pypowsybl.network.create_2_windings_transformer_bays(
-        net,
-        id="TRAFO_ZERO_X",
-        b=0.0,
-        g=0.0,
-        r=0.0,
-        x=0.0,
-        rated_u1=110.0,
-        rated_u2=63.0,
-        bus_or_busbar_section_id_1="VL_2W_MV_LV_MV_1_1",
-        position_order_1=91,
-        direction_1="BOTTOM",
-        bus_or_busbar_section_id_2="VL_2W_MV_LV_LV_1_1",
-        position_order_2=91,
-        direction_2="BOTTOM",
+    small_x_line = dict(
+        bus_or_busbar_section_id_1="VL_3W_HV_1_1",
+        bus_or_busbar_section_id_2="VL_HV_vsc_1_1",
+        g1=0.0,
+        b1=0.0,
+        g2=0.0,
+        b2=0.0,
     )
+    pypowsybl.network.create_line_bays(
+        net, id="L_ZERO_X", r=0.0, x=0.0, position_order_1=90, position_order_2=90, **small_x_line
+    )
+    # A small negative reactance is raised like a zero one, also with a resistance
+    pypowsybl.network.create_line_bays(
+        net, id="L_SMALL_NEGATIVE_X", r=1.0, x=-1e-4, position_order_1=91, position_order_2=91, **small_x_line
+    )
+    # A negative reactance far from zero keeps its value and sign
+    net.update_lines(id="L1", x=-9.0)
+    # Two parallel zero-reactance trafos with different ratios: the ratio applies on top of the raised reactance
+    for trafo_id, rated_u2, position in (("TRAFO_ZERO_X", 63.0, 92), ("TRAFO_ZERO_X_RATIO", 69.3, 93)):
+        pypowsybl.network.create_2_windings_transformer_bays(
+            net,
+            id=trafo_id,
+            b=0.0,
+            g=0.0,
+            r=0.0,
+            x=0.0,
+            rated_u1=110.0,
+            rated_u2=rated_u2,
+            bus_or_busbar_section_id_1="VL_2W_MV_LV_MV_1_1",
+            position_order_1=position,
+            direction_1="BOTTOM",
+            bus_or_busbar_section_id_2="VL_2W_MV_LV_LV_1_1",
+            position_order_2=position,
+            direction_2="BOTTOM",
+        )
     pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
@@ -457,26 +449,16 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     backend = PowsyblBackend(DirFileSystem(str(tmp_path)), fail_on_non_convergence=False, zero_reactances_threshold=1e-6)
 
     branch_ids = list(backend.get_branch_ids())
-    assert {"L_ZERO_X", "TRAFO_ZERO_X"} <= set(branch_ids)
     susceptances = backend.get_susceptances()
     assert np.all(np.isfinite(susceptances))
-    zero_x_indices = [branch_ids.index("L_ZERO_X"), branch_ids.index("TRAFO_ZERO_X")]
-    assert np.allclose(susceptances[zero_x_indices], 1 / 1e-6)
+    small_x_ids = ["L_ZERO_X", "L_SMALL_NEGATIVE_X", "TRAFO_ZERO_X", "TRAFO_ZERO_X_RATIO"]
+    assert np.allclose(susceptances[[branch_ids.index(branch_id) for branch_id in small_x_ids]], [1e6, 1e6, 1e6, 1.1e6])
     l1_base_impedance = net.get_voltage_levels().at[net.get_lines().at["L1", "voltage_level1_id"], "nominal_v"] ** 2 / 100
     assert np.isclose(susceptances[branch_ids.index("L1")], -l1_base_impedance / 9.0)
 
-    ptdf = compute_ptdf(
-        backend.get_from_nodes(),
-        backend.get_to_nodes(),
-        susceptances,
-        backend.get_slack(),
-    )
-    assert ptdf.shape == (len(branch_ids), len(backend.get_node_ids()))
-    assert np.all(np.isfinite(ptdf))
-
-    # The reference DC loadflow has to use the replaced reactances as well, otherwise the AC/DC mismatch would
-    # refer to other flows than the ones the PTDF yields.
+    # The reference DC flows stem from the same reactances as the PTDF
     network_data = preprocess(backend)
+    assert np.all(np.isfinite(network_data.ptdf))
     assert np.allclose(
         network_data.ptdf @ network_data.nodal_injection[0],
         network_data.basecase_dc_branch_flows[0],
@@ -873,7 +855,6 @@ def test_psts(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 def test_get_phase_shift_susceptance_taps_handles_zero_current_step_factor() -> None:
     backend = object.__new__(PowsyblBackend)
-    backend.zero_reactances_threshold = 1e-6
 
     branches = pd.DataFrame(
         {
@@ -916,36 +897,3 @@ def test_get_phase_shift_susceptance_taps_handles_zero_current_step_factor() -> 
 
     assert len(susceptance_taps) == 1
     assert np.allclose(susceptance_taps[0], np.full(3, 1.0 / 12.0))
-
-
-def test_get_phase_shift_susceptance_taps_replaces_small_reactances_per_tap() -> None:
-    """A tap below the threshold is replaced without scaling the other taps."""
-    backend = object.__new__(PowsyblBackend)
-    backend.zero_reactances_threshold = 1e-6
-
-    # The active tap -1 scales the reference reactance of 1e-4 down to 1e-7
-    branches = pd.DataFrame(
-        {"x": [1e-7], "controllable": [True], "has_pst_tap": [True]},
-        index=pd.Index(["PST_1"], name="id"),
-    )
-    backend._get_branches = lambda: branches  # type: ignore[method-assign]
-
-    tap_steps = pd.DataFrame(
-        {"x": [-99.9, 0.0, 100.0], "rho": [1.0, 1.0, 1.0]},
-        index=pd.MultiIndex.from_tuples([("PST_1", -1), ("PST_1", 0), ("PST_1", 1)], names=["id", "tap"]),
-    )
-    tap_changers = pd.DataFrame({"tap": [-1]}, index=pd.Index(["PST_1"], name="id"))
-
-    class _FakeNet:
-        def get_phase_tap_changer_steps(self, attributes: list[str]) -> pd.DataFrame:
-            return tap_steps
-
-        def get_phase_tap_changers(self) -> pd.DataFrame:
-            return tap_changers
-
-    backend.net = _FakeNet()
-
-    susceptance_taps = backend.get_phase_shift_susceptance_taps()
-
-    assert len(susceptance_taps) == 1
-    assert np.allclose(susceptance_taps[0], 1.0 / np.array([1e-6, 1e-4, 2e-4]))

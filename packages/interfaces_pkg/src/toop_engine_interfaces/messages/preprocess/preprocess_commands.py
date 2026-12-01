@@ -499,8 +499,8 @@ class PreprocessParameters(BaseModel):
     If False, a warning is logged instead and the backend is initialized with the dc loadflow results."""
 
     zero_reactances_threshold: NonNegativeFloat = 1e-6
-    """Branch reactances whose magnitude is below this value are replaced by it to avoid numerical issues, larger
-    reactances keep their value and sign. If 0, no replacement is done. Only used by the Powsybl backend."""
+    """Branch reactances whose magnitude is below this value (in per unit) are set to it, to keep the PTDF finite.
+    Larger reactances, also negative ones, are kept. If 0, no replacement is done. Only used by the Powsybl backend."""
 
 
 class StartPreprocessingCommand(BaseModel):

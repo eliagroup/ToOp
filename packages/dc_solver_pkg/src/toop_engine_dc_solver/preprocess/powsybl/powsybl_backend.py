@@ -7,7 +7,6 @@
 
 """Provides a powsybl backend for loading powsybl based grids into the DC solver"""
 
-import copy
 import functools
 from pathlib import Path
 
@@ -27,6 +26,7 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_p_max,
     get_tie_lines,
     get_trafos,
+    replace_small_reactances,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
@@ -85,26 +85,6 @@ def _runtime_stations_preserve_master_asset_topology_connectivity(
     return not narrowed_station_ids, narrowed_station_ids
 
 
-def replace_small_reactances(reactances: Float[np.ndarray, " n"], threshold: float) -> Float[np.ndarray, " n"]:
-    """Replace reactances whose magnitude is below the threshold by the threshold, keeping their sign.
-
-    This mirrors the ``REPLACE_BY_MIN_IMPEDANCE_LINE`` mode of OpenLoadFlow, a zero reactance becomes positive.
-
-    Parameters
-    ----------
-    reactances : Float[np.ndarray, " n"]
-        The reactances in per unit.
-    threshold : float
-        The smallest allowed magnitude. If 0, the reactances are returned unchanged.
-
-    Returns
-    -------
-    Float[np.ndarray, " n"]
-        The reactances with a magnitude of at least the threshold.
-    """
-    return np.where(np.abs(reactances) < threshold, np.where(reactances < 0, -threshold, threshold), reactances)
-
-
 class PowsyblBackend(BackendInterface):
     """Interface for a net using powsybl
 
@@ -152,9 +132,8 @@ class PowsyblBackend(BackendInterface):
             Whether to raise an error if the initial loadflow does not converge.
             If False, a warning is logged instead and the backend is initialized with the dc loadflow results
         zero_reactances_threshold: float
-            Reactances whose magnitude is below this value are replaced by it to avoid numerical issues, larger
-            reactances keep their value and sign. The reference DC loadflow uses the same replacement, so that its
-            flows match the PTDF. If set to 0, no replacement is done.
+            Branch reactances whose magnitude is below this value (in per unit) are set to it after the initial AC
+            loadflow, to keep the PTDF finite. If set to 0, no replacement is done.
 
         Raises
         ------
@@ -183,20 +162,12 @@ class PowsyblBackend(BackendInterface):
         else:
             self.ac_p_values = net.get_branches(attributes=["p1"])["p1"]
 
-        dc_lf_params = lf_params
-        if zero_reactances_threshold > 0.0:
-            # Let powsybl apply the same replacement as get_susceptances, otherwise the DC flows that the AC/DC
-            # mismatch refers to would stem from a different model than the PTDF.
-            dc_lf_params = copy.deepcopy(lf_params)
-            dc_lf_params.provider_parameters = {
-                **lf_params.provider_parameters,
-                "lowImpedanceBranchMode": "REPLACE_BY_MIN_IMPEDANCE_LINE",
-                "lowImpedanceThreshold": str(zero_reactances_threshold),
-            }
-        dc_results = pp.loadflow.run_dc(net, dc_lf_params)
+        # After the AC loadflow, so the AC reference stays untouched, and before the DC loadflow, so that its flows
+        # stem from the same reactances as the PTDF
+        replace_small_reactances(net, zero_reactances_threshold)
+        dc_results = pp.loadflow.run_dc(net, lf_params)
         slack_terminal = net.get_extensions("slackTerminal")
         self.slack_id = slack_terminal.iloc[0].bus_id if not slack_terminal.empty else dc_results[0].reference_bus_id
-        self.zero_reactances_threshold = zero_reactances_threshold
         self.net = net
         self.net_pu = get_network_as_pu(net)
         # Prefer the input definition over the DC projection written back after preprocessing:
@@ -586,7 +557,7 @@ class PowsyblBackend(BackendInterface):
 
     def get_susceptances(self) -> Float[np.ndarray, " n_branch"]:
         """Get the susceptances of the branches"""
-        return 1 / replace_small_reactances(self._get_branches()["x"].values, self.zero_reactances_threshold)
+        return 1 / self._get_branches()["x"].values
 
     def get_from_nodes(self) -> Int[np.ndarray, " n_branch"]:
         """Get the integer indices of the from nodes"""
@@ -696,8 +667,7 @@ class PowsyblBackend(BackendInterface):
                     / steps_df["rho"].to_numpy(dtype=float)
                 )
 
-            # Each tap is replaced on its own: deriving the taps from a replaced active tap would scale all of them.
-            susceptance_taps.append(1.0 / replace_small_reactances(effective_x_taps, self.zero_reactances_threshold))
+            susceptance_taps.append(1.0 / effective_x_taps)
 
         return susceptance_taps
 

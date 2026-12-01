@@ -221,6 +221,37 @@ def get_network_as_pu(net: Network) -> Network:
     return net_pu
 
 
+def replace_small_reactances(net: Network, threshold: float) -> None:
+    """Set the reactances of lines, two winding transformers and boundary lines below the threshold to it.
+
+    Only reactances whose magnitude is below the threshold are changed, so negative reactances of three winding
+    transformer legs, series compensation or grid equivalents are kept. Transformer ratios and tap steps apply on
+    top of the new reactance, as for any other reactance.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network, modified in place.
+    threshold : float
+        The smallest allowed reactance magnitude in per unit. If 0, the network is left unchanged.
+    """
+    if threshold <= 0.0:
+        return
+    net.per_unit = True
+    try:
+        for get_elements, update_elements in (
+            (net.get_lines, net.update_lines),
+            (net.get_2_windings_transformers, net.update_2_windings_transformers),
+            (net.get_boundary_lines, net.update_boundary_lines),
+        ):
+            reactances = get_elements(attributes=["x"])["x"]
+            small_ids = reactances.index[reactances.abs() < threshold]
+            if not small_ids.empty:
+                update_elements(id=small_ids, x=np.full(len(small_ids), threshold))
+    finally:
+        net.per_unit = False
+
+
 @pa.check_types
 def get_trafos(net: Network, net_pu: Optional[Network] = None) -> pat.DataFrame[BranchModel]:
     """Get the transformers with tap changer data

@@ -26,6 +26,7 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_p_max,
     get_tie_lines,
     get_trafos,
+    replace_small_reactances,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
@@ -116,6 +117,7 @@ class PowsyblBackend(BackendInterface):
         data_folder_dirfs: AbstractFileSystem,
         lf_params: Optional[pp.loadflow.Parameters] = None,
         fail_on_non_convergence: bool = True,
+        zero_reactances_threshold: float = 1e-6,
     ) -> None:
         """Initiate the powsybl model by a given AbstractFileSystem.
 
@@ -129,6 +131,9 @@ class PowsyblBackend(BackendInterface):
         fail_on_non_convergence: bool
             Whether to raise an error if the initial loadflow does not converge.
             If False, a warning is logged instead and the backend is initialized with the dc loadflow results
+        zero_reactances_threshold: float
+            Branch reactances whose magnitude is below this value (in per unit) are set to it after the initial AC
+            loadflow, to keep the PTDF finite. If set to 0, no replacement is done.
 
         Raises
         ------
@@ -157,6 +162,9 @@ class PowsyblBackend(BackendInterface):
         else:
             self.ac_p_values = net.get_branches(attributes=["p1"])["p1"]
 
+        # After the AC loadflow, so the AC reference stays untouched, and before the DC loadflow, so that its flows
+        # stem from the same reactances as the PTDF
+        replace_small_reactances(net, zero_reactances_threshold)
         dc_results = pp.loadflow.run_dc(net, lf_params)
         slack_terminal = net.get_extensions("slackTerminal")
         self.slack_id = slack_terminal.iloc[0].bus_id if not slack_terminal.empty else dc_results[0].reference_bus_id

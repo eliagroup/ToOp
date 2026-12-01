@@ -56,9 +56,10 @@ class BranchModel(pa.DataFrameModel):
         nullable=True, default=False, description="Whether the transformer has a phase tap changer"
     )
     loading_constraint: Series[str] = Field(
-        nullable=True,
-        default=LoadingConstraint.UNCONSTRAINED.value,
-        description="The value of the LoadingConstraint of the branch, unconstrained if it is not monitored",
+        isin=[constraint.value for constraint in LoadingConstraint],
+        description="The value of the LoadingConstraint of the branch, unconstrained if it is not monitored. "
+        "No schema default: pandera would fill nulls with it, and a null must fail instead of silently unmonitoring "
+        "the branch. Missing columns get BRANCH_MODEL_DEFAULTS.",
     )
     for_nminus1: Series[bool] = Field(
         nullable=True, default=False, description="Whether the branch is used for N-1 calculations"

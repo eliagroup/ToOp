@@ -123,8 +123,8 @@ class LoadingConstraint(Enum):
     - ``RELIEVE``: the element is healed when it exceeds its limit.
     - ``HOLD``: the element is not healed, but its loading must not rise.
     - ``RELIEVE_HOLD``: the element is healed when it exceeds its limit and its loading must not rise below it.
-    - ``UNCONSTRAINED``: the element is monitored, i.e. it appears in the loadflow results, but the optimization
-      neither heals nor limits it.
+    - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
+      the optimization neither heals nor limits it.
     """
 
     RELIEVE = "relieve"
@@ -138,6 +138,9 @@ RELIEVE_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.RE
 
 # The loading constraints of elements that must not be made worse.
 HOLD_CONSTRAINTS = frozenset({LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraints of branches the DC solver monitors, i.e. reports in its loadflow results.
+MONITORED_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
 
 # The loading constraint of an element by its entries in the relieve and the hold mask, in that order.
 CONSTRAINT_BY_MASKS = {

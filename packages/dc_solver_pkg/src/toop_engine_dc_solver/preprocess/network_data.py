@@ -28,6 +28,7 @@ from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
 )
 from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.nminus1_definition import (
+    MONITORED_CONSTRAINTS,
     Contingency,
     GridElement,
     LoadingConstraint,
@@ -144,8 +145,9 @@ class NetworkData:
     """The lowest tap position for each controllable PST but in the original grid model."""
 
     branch_loading_constraints: Sequence[LoadingConstraint]
-    """The loading constraint of every branch. It is only informative here: the importer has already turned it into
-    the artificial limit of the branch. Branches with a constraint other than unconstrained are monitored."""
+    """The loading constraint of every branch.
+    The solver does not read it (the importer has already turned it into the artificial limit);
+    it decides which branches are monitored and is carried into the DC N-1 definition."""
 
     disconnectable_branch_mask: Bool[np.ndarray, " n_branch"]
     """Which branch can be disconnected"""
@@ -458,10 +460,8 @@ class NetworkData:
 
     @property
     def monitored_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get the monitored branches, i.e. all but the unconstrained ones. Only these appear in the loadflow results"""
-        return np.array(
-            [constraint != LoadingConstraint.UNCONSTRAINED for constraint in self.branch_loading_constraints], dtype=bool
-        )
+        """Get the branches with a loading constraint in MONITORED_CONSTRAINTS. Only these appear in the loadflow results"""
+        return np.array([constraint in MONITORED_CONSTRAINTS for constraint in self.branch_loading_constraints], dtype=bool)
 
     @property
     def relevant_nodes(self) -> Int[np.ndarray, " n_relevant_nodes"]:
@@ -1154,7 +1154,7 @@ def extract_nminus1_definition(network_data: NetworkData) -> Nminus1Definition:
             network_data.branch_loading_constraints,
             strict=True,
         )
-        if loading_constraint != LoadingConstraint.UNCONSTRAINED
+        if loading_constraint in MONITORED_CONSTRAINTS
     ]
 
     assert network_data.simplified_asset_topology is not None, "No simplified asset-topology stations in network data"

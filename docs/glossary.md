@@ -172,7 +172,7 @@ transformer are unconstrained unless the lead leg is relieve, in which case they
 The solver does not read the loading constraint and does not store it in the static information; it decides the branch's [artificial limit](#artificial-limit-permanent-limit).
 
 - **Code:** `LoadingConstraint` (`RELIEVE`, `HOLD`, `RELIEVE_HOLD`, `UNCONSTRAINED`), `MonitoredElement.loading_constraint`,
-  `RELIEVE_CONSTRAINTS`, `HOLD_CONSTRAINTS`; masks `*_for_relieve`, `*_for_hold`;
+  `RELIEVE_CONSTRAINTS`, `HOLD_CONSTRAINTS`, `MONITORED_CONSTRAINTS`; masks `*_for_relieve`, `*_for_hold`;
   `BackendInterface.get_branch_loading_constraints`, `NetworkData.branch_loading_constraints`;
   statistics `n_branches_relieve`, `n_branches_hold`; `DoubleLimits.hold_margin`, `minimum_hold_limit`.
 - **Avoid:** "optimized" for relieve and "non-worsening" for hold (the former names, also `*_for_optimized`, `*_for_non_worsening`);

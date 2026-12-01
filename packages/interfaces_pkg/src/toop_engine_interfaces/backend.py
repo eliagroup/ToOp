@@ -14,7 +14,7 @@ from beartype.typing import Optional, Sequence, Union
 from jaxtyping import Bool, Float, Int
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology
-from toop_engine_interfaces.nminus1_definition import LoadingConstraint
+from toop_engine_interfaces.nminus1_definition import MONITORED_CONSTRAINTS, LoadingConstraint
 
 
 class BackendInterface(ABC):
@@ -385,7 +385,11 @@ class BackendInterface(ABC):
         """
 
     def get_monitored_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get the mask of monitored branches, i.e. all branches whose loading constraint is not unconstrained
+        """Get the mask of monitored branches, i.e. all branches whose loading constraint is in MONITORED_CONSTRAINTS
+
+        A convenience for callers that work on the backend's branches directly, without building NetworkData.
+        The preprocessing uses NetworkData.monitored_branch_mask instead, which applies the same MONITORED_CONSTRAINTS
+        rule but follows the branch reduction.
 
         Returns
         -------
@@ -393,7 +397,7 @@ class BackendInterface(ABC):
             The mask of monitored branches
         """
         return np.array(
-            [constraint != LoadingConstraint.UNCONSTRAINED for constraint in self.get_branch_loading_constraints()],
+            [constraint in MONITORED_CONSTRAINTS for constraint in self.get_branch_loading_constraints()],
             dtype=bool,
         )
 

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from toop_engine_interfaces.nminus1_definition import (
     CONSTRAINT_BY_MASKS,
     HOLD_CONSTRAINTS,
+    MONITORED_CONSTRAINTS,
     RELIEVE_CONSTRAINTS,
     Action,
     Condition,
@@ -149,6 +150,10 @@ def test_monitored_element_rejects_legacy_flags(legacy_flag: str) -> None:
 def test_constraint_sets_cover_relieve_hold_constraints() -> None:
     assert RELIEVE_CONSTRAINTS == {LoadingConstraint.RELIEVE, LoadingConstraint.RELIEVE_HOLD}
     assert HOLD_CONSTRAINTS == {LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD}
+
+
+def test_monitored_constraints_contains_all_but_unconstrained() -> None:
+    assert MONITORED_CONSTRAINTS == {LoadingConstraint.RELIEVE, LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD}
 
 
 @pytest.mark.parametrize("loading_constraint", list(LoadingConstraint))

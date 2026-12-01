@@ -10,7 +10,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 import pypowsybl
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_importer.pypowsybl_import.artificial_limits import compute_artificial_limits
 from toop_engine_importer.pypowsybl_import.loadflow_based_current_limits import (
@@ -29,38 +29,39 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     DoubleLimits,
     LimitAdjustmentParameters,
 )
+from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.types import OperationalLimit
 
 
 def test_compute_artificial_limits() -> None:
-    # optimized, non_worsening, flow: limit is 100 in every case
+    # loading constraint, flow: limit is 100 in every case
     cases = [
-        (True, False, 80.0, 90.0),  # below lower limit -> lower limit
-        (True, False, 95.0, 95.0),  # between lower and upper limit -> flow
-        (True, False, 120.0, 100.0),  # above upper limit -> upper limit
-        (False, True, 80.0, 80.0),  # non-worsening -> flow
-        (False, True, 120.0, 120.0),  # non-worsening above the limit -> flow
-        (True, True, 80.0, 80.0),  # both below the limit -> flow
-        (True, True, 120.0, 100.0),  # both above the limit -> upper limit
-        (False, False, 80.0, np.nan),  # not monitored -> skipped
+        (LoadingConstraint.OPTIMIZED, 80.0, 90.0),  # below lower limit -> lower limit
+        (LoadingConstraint.OPTIMIZED, 95.0, 95.0),  # between lower and upper limit -> flow
+        (LoadingConstraint.OPTIMIZED, 120.0, 100.0),  # above upper limit -> upper limit
+        (LoadingConstraint.NON_WORSENING, 80.0, 80.0),  # non-worsening -> flow
+        (LoadingConstraint.NON_WORSENING, 120.0, 120.0),  # non-worsening above the limit -> flow
+        (LoadingConstraint.OPTIMIZED_AND_NON_WORSENING, 80.0, 80.0),  # both below the limit -> flow
+        (LoadingConstraint.OPTIMIZED_AND_NON_WORSENING, 120.0, 100.0),  # both above the limit -> upper limit
+        (LoadingConstraint.UNCONSTRAINED, 80.0, np.nan),  # unconstrained -> skipped
     ]
-    optimized, non_worsening, flow, expected = (np.array(column) for column in zip(*cases, strict=True))
+    loading_constraint, flow, expected = (list(column) for column in zip(*cases, strict=True))
     limits = compute_artificial_limits(
         flow=pd.Series(flow),
         limit=pd.Series(np.full(len(cases), 100.0)),
-        optimized=pd.Series(optimized.astype(bool)),
-        non_worsening=pd.Series(non_worsening.astype(bool)),
+        loading_constraint=pd.Series(loading_constraint),
         double_limits=DoubleLimits(lower=0.9, upper=1.0, non_worsening_margin=0.0),
     )
-    np.testing.assert_allclose(limits.to_numpy(), expected.astype(float))
+    np.testing.assert_allclose(limits.to_numpy(), expected)
 
 
 def test_compute_artificial_limits_non_worsening_margin() -> None:
     limits = compute_artificial_limits(
         flow=pd.Series([80.0, 99.5, 120.0]),
         limit=pd.Series([100.0, 100.0, 100.0]),
-        optimized=pd.Series([False, True, False]),
-        non_worsening=pd.Series([True, True, True]),
+        loading_constraint=pd.Series(
+            [LoadingConstraint.NON_WORSENING, LoadingConstraint.OPTIMIZED_AND_NON_WORSENING, LoadingConstraint.NON_WORSENING]
+        ),
         double_limits=DoubleLimits(non_worsening_margin=0.01),
     )
     # tolerance applied; capped at the physical limit when also optimized
@@ -78,8 +79,7 @@ def test_compute_artificial_limits_optimized_and_non_worsening_ignores_double_li
     limits = compute_artificial_limits(
         flow=pd.Series(flow),
         limit=pd.Series(np.full(len(cases), 100.0)),
-        optimized=pd.Series(np.ones(len(cases), dtype=bool)),
-        non_worsening=pd.Series(np.ones(len(cases), dtype=bool)),
+        loading_constraint=pd.Series([LoadingConstraint.OPTIMIZED_AND_NON_WORSENING] * len(cases)),
         double_limits=DoubleLimits(
             lower=0.8, upper=0.9, minimum_lower_physical_non_worsening_limit=0.4, non_worsening_margin=0.0
         ),
@@ -91,8 +91,7 @@ def test_compute_artificial_limits_skips_missing_flow_and_limit() -> None:
     limits = compute_artificial_limits(
         flow=pd.Series([np.nan, 50.0]),
         limit=pd.Series([100.0, np.nan]),
-        optimized=pd.Series([True, True]),
-        non_worsening=pd.Series([True, True]),
+        loading_constraint=pd.Series([LoadingConstraint.OPTIMIZED_AND_NON_WORSENING] * 2),
         double_limits=DoubleLimits(),
     )
     assert limits.isna().all()
@@ -465,7 +464,7 @@ def test_get_all_dso_trafo_limits_no_border(limit_update_input):
 
 def test_create_new_border_limits_no_limits_set(ucte_file_with_border, ucte_importer_parameters):
     network = pypowsybl.network.load(ucte_file_with_border)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     limits_before = network.get_operational_limits().copy()
 
     ucte_importer_parameters.area_settings.border_line_factors = None
@@ -489,7 +488,7 @@ def test_create_new_border_limits_no_limits_set(ucte_file_with_border, ucte_impo
 
 def test_create_new_border_limits(ucte_file_with_border, ucte_importer_parameters):
     network = pypowsybl.network.load(ucte_file_with_border)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     limits_before = network.get_operational_limits().copy()
     ucte_importer_parameters.area_settings.border_line_factors = LimitAdjustmentParameters()
     ucte_importer_parameters.area_settings.dso_trafo_factors = LimitAdjustmentParameters()
@@ -498,7 +497,7 @@ def test_create_new_border_limits(ucte_file_with_border, ucte_importer_parameter
         network=network, slack_id=lf_result.reference_bus_id, importer_parameters=ucte_importer_parameters
     )
     n_cases = 2
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     branches = network.get_branches()
     trafos = branches[branches.type == "TWO_WINDINGS_TRANSFORMER"]
     lines = branches[branches.type == "LINE"]
@@ -520,7 +519,7 @@ def test_create_new_border_limits(ucte_file_with_border, ucte_importer_parameter
 def test_create_new_border_limits_3wtrf(test_pypowsybl_cgmes_with_3w_trafo, cgmes_importer_parameters):
     network = pypowsybl.network.load(test_pypowsybl_cgmes_with_3w_trafo)
     pypowsybl.network.replace_3_windings_transformers_with_3_2_windings_transformers(network)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     limits_before = network.get_operational_limits().copy()
     cgmes_importer_parameters.area_settings.border_line_factors = LimitAdjustmentParameters()
     cgmes_importer_parameters.area_settings.dso_trafo_factors = LimitAdjustmentParameters()
@@ -529,7 +528,7 @@ def test_create_new_border_limits_3wtrf(test_pypowsybl_cgmes_with_3w_trafo, cgme
         network=network, slack_id=lf_result.reference_bus_id, importer_parameters=cgmes_importer_parameters
     )
     n_cases = 2
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     branches = network.get_branches()
     trafos = branches[branches.type == "TWO_WINDINGS_TRANSFORMER"]
     lines = branches[branches.type == "LINE"]
@@ -569,7 +568,7 @@ def test_create_new_border_limits_3wtrf_conversion(test_pypowsybl_cgmes_with_3w_
         )
         trafo3w_lims.index.name = "id"
         network.update_2_windings_transformers(trafo3w_lims)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     limits_before = network.get_operational_limits().copy()
     cgmes_importer_parameters.area_settings.border_line_factors = LimitAdjustmentParameters()
     cgmes_importer_parameters.area_settings.dso_trafo_factors = LimitAdjustmentParameters()
@@ -578,7 +577,7 @@ def test_create_new_border_limits_3wtrf_conversion(test_pypowsybl_cgmes_with_3w_
         network=network, slack_id=lf_result.reference_bus_id, importer_parameters=cgmes_importer_parameters
     )
     n_cases = 2
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     branches = network.get_branches()
     trafos = branches[branches.type == "TWO_WINDINGS_TRANSFORMER"]
     lines = branches[branches.type == "LINE"]

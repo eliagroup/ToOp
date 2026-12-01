@@ -37,7 +37,7 @@ The same processed grid folder is therefore both an input and an output of [`loa
 | Non-worsening | Not healed, but must not get worse than in the unsplit grid in the worst N-1 case. | `{line,trafo,trafo3w,tie_line}_for_non_worsening` |
 | Monitored | Union of optimized and non-worsening. Only monitored branches appear in the loadflow results, limits and metrics. | derived (`NetworkData.monitored_branch_mask`) |
 
-The masks are read by the backends (`get_optimized_branch_mask`, `get_non_worsening_branch_mask`). Preprocessing keeps both through the branch reduction, `convert_to_jax` stores the monitored branches as `branches_monitored` and the optimized flag as `branch_limits.optimized_mask`. A branch that is set in both masks counts as optimized. Every monitored branch gets an [artificial limit](../importer/pypowsybl/artificial_limits.md).
+The masks are read by the backends (`get_optimized_branch_mask`, `get_non_worsening_branch_mask`). Preprocessing keeps both through the branch reduction, `convert_to_jax` stores the monitored branches as `branches_monitored` and the optimized flag as `branch_limits.optimized_mask`. A branch can be set in both masks. The solver does not distinguish the loading constraints itself: they only take effect through the [artificial limit](../importer/pypowsybl/artificial_limits.md#artificial-limit-by-loading-constraint) that the importer derives for every monitored branch.
 
 ## Parallel PST grouping
 
@@ -49,14 +49,14 @@ Controllable PSTs are serialized in `ActionSet.pst_ranges`. Each PST range carri
 - Group metadata is carried in static information when available, but grouped behavior is applied only when `enable_parallel_pst_group_optim=True`.
 - Group members share the same tap delta during solver execution and optimization, then each member is clipped to its own tap domain.
 - Different initial taps inside one group trigger a warning.
-- Mixed linear and non-linear PSTs are not supported in one group when grouped optimization is enabled. We currently do not support optimization of non-linear/asymmetric PSTs.
+- Mixed linear and non-linear PSTs are not supported in one group when grouped optimization is enabled.
 - Parallel PST group optimization is not supported for the PandaPower backend.
 
 The persisted `action_set.json` writes the group explicitly, so downstream tools can inspect the grouping selected during import.
 
 ## Backend interface
 
-The [`backend`][toop_engine_interfaces.backend.BackendInterface] interface exposes a common format for both pandapower and powsybl-based grids. The main task of the backend is loading the processed grid folder and exposing the information in the required format. Instead of modelling lines, trafos, etc., the backend exposes branches, nodes, and injections.
+The [`backend`][toop_engine_interfaces.backend.BackendInterface] interface exposes a common format for both pandapower and powsybl-based grids. The main task of the backend is loading the processed grid folder and exposing the information in the required format. Instead of modeling lines, trafos, etc., the backend exposes branches, nodes, and injections.
 
 For asset topology, the backend now exposes two distinct views:
 
@@ -109,7 +109,7 @@ Recent preprocessing logic relies on a strict distinction between master and run
 - Structural split groups are determined independently of open switches. Deterministic suffix ids such as `_a`, `_b`, and `_c` describe canonical groups inside one physical substation.
 - Runtime lookup uses active `bus_branch_bus_ids` to map relevant electrical nodes back to master stations.
 - Split filtering no longer relies on a raw "station has multiple busbars" check alone. It distinguishes materially split stations from technical multi-bus layouts and treats PST-linked internal bus components specially.
-- Simplification and action generation operate on node-local projected runtime stations so the station-local asset view stays aligned with `branches_at_nodes` and `injections_at_nodes`.
+- Simplification and action generation operate on node-local projected runtime stations so the station-local asset view stays aligned with `branches_at_nodes` and `injection_idx_at_nodes`.
 
 ## `convert_to_jax()` routine
 

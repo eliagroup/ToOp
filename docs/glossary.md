@@ -158,12 +158,16 @@ Naming pattern: `*_for_nminus1` (outaged as a contingency), `*_for_relieve` and 
 
 How the optimization may treat the loading of a monitored branch. A monitored element has exactly one loading constraint:
 
-- *relieve*: the branch is healed, the optimizer reduces its flow if it exceeds its limit. A *relieve branch*.
-- *hold*: the branch is not healed, but its loading must not rise above its loading before the optimization. A *hold branch*.
-  Typical hold branches are border lines, tie lines and DSO transformers.
-- *relieve_hold*: the branch is healed above its physical limit and its loading must not rise below it.
-- *unconstrained*: the element is monitored in the N-1 definition, so it appears in the AC loadflow results, but it gets no
-  artificial limit and the DC solver does not see it. The hidden legs of a three-winding transformer can be unconstrained.
+- *relieve*: the branch is healed, the optimizer reduces its flow if it exceeds its permanent limit, with respect to the double limit settings.
+- *hold*: the branch is not healed, but its loading should not rise more than hold_margin above its loading
+before the optimization (never limited below minimum_hold_limit of its physical limit). Such a branch is a
+hold branch. Typical hold branches are tie lines and DSO transformers.
+- *relieve_hold*: the branch is healed down to its physical limit if it exceeds it; otherwise it is held like a
+hold branch, but its loading may never rise above its physical limit.
+- *unconstrained*: the element is monitored in the N-1 definition, so it appears in the AC loadflow results, but
+it gets no artificial limit and the DC solver neither reports nor scores its flow. Hidden legs of a three-winding
+transformer are unconstrained unless the lead leg is relieve, in which case they are hold.
+
 
 The solver does not read the loading constraint directly; it decides the branch's [artificial limit](#artificial-limit-permanent-limit).
 

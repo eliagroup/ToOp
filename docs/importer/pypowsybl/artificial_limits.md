@@ -29,7 +29,7 @@ The limits are computed after the AC security analysis of the import, for every 
 
 ## Artificial limit by loading constraint
 
-The artificial limit depends on the `loading_constraint` of the branch ([`LoadingConstraint`][toop_engine_interfaces.nminus1_definition.LoadingConstraint]), its worst current and the physical limit. Example with a physical limit of 1000 A, `lower` 0.8, `upper` 0.9 and `minimum_hold_limit` 0.4 and `hold_margin` 0.01, so the lower limit is 800 A, the upper limit 900 A and the minimum non-worsening limit 400 A:
+The artificial limit depends on the `loading_constraint` of the branch ([`LoadingConstraint`][toop_engine_interfaces.nminus1_definition.LoadingConstraint]), its worst current and the physical limit. Example with a physical limit of 1000 A, `lower` 0.8, `upper` 0.9 and `minimum_hold_limit` 0.4 and `hold_margin` 0.01, so the lower limit is 800 A, the upper limit 900 A and the minimum `hold_limit` limit 400 A:
 
 | Branch | Loading constraint | Worst current | Artificial limit | Effect |
 |---|---|---|---|---|

@@ -13,7 +13,7 @@ from enum import Enum
 from pathlib import Path
 
 from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
-from pydantic import BaseModel, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 from toop_engine_interfaces.types import LimitCase
 
 # deactivate formatting for the region type definitions
@@ -95,6 +95,9 @@ class LimitAdjustmentParameters(BaseModel):
 
 class DoubleLimits(BaseModel):
     """The relative lower and upper limit of the double limits."""
+
+    model_config = ConfigDict(extra="forbid")
+    """Reject other fields other than the ones defined here"""
 
     lower: PositiveFloat = 1.0
     """The new lower limit. 1.0 will leave it unchanged"""

@@ -243,11 +243,10 @@ class BranchLimits(eqx.Module):
     """The maximum flow in MW for each branch as stored in the specs of the line"""
 
     relieve_mask: Bool[Array, " n_branches_monitored"]
-    """True for branches that should be healed if they exceed their limit (relieve), False for branches
-    that must only not be made worse (hold)."""
+    """True for branches that should be healed if they exceed their limit (relieve)."""
 
     hold_mask: Bool[Array, " n_branches_monitored"]
-    """True for branches that must not be made worse. A branch can be optimized and non-worsening."""
+    """True for branches that must not be made worse."""
 
     max_mw_flow_n_1: Optional[Float[Array, " n_branches_monitored"]] = None
     """Optionally, a different flow capacity in the N-1 case. If this is not None, it will override

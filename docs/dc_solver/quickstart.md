@@ -129,7 +129,7 @@ Injection topologies are represented via the action set in JAX. For custom injec
 
 ### Influencing the Topology Evaluation
 
-The optimizer requires at least one metric to steer improvement. By default this is the overload energy of all monitored branches, but other metrics can be used or added. To calculate these metrics, certain parameters must be defined or calculated during preprocessing.
+The optimizer requires at least one metric to steer improvement. By default this is the overload energy of all monitored branches with a loading constraint other than unconstrained, but other metrics can be used or added. To calculate these metrics, certain parameters must be defined or calculated during preprocessing.
 
 #### Adjusting the physical branch limits
 

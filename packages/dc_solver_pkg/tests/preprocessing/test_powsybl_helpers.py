@@ -11,9 +11,11 @@ from unittest import mock
 
 import numpy as np
 import pandas as pd
+import pandera.pandas as pa
 import pypowsybl
 import pytest
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
+    BranchModel,
     _build_pst_group_labels,
     _identify_pst_buckets,
     _is_linear_pst_step_table,
@@ -51,7 +53,7 @@ def test_add_missing_branch_model_columns() -> None:
     assert pd.isna(normalized_branches.loc["branch_id", "rho"])
     assert pd.isna(normalized_branches.loc["branch_id", "alpha"])
     assert bool(normalized_branches.loc["branch_id", "has_pst_tap"]) is False
-    assert bool(normalized_branches.loc["branch_id", "for_relieve"]) is False
+    assert normalized_branches.loc["branch_id", "loading_constraint"] == "unconstrained"
     assert bool(normalized_branches.loc["branch_id", "for_nminus1"]) is False
     assert normalized_branches.loc["branch_id", "overload_weight"] == 1.0
     assert pd.isna(normalized_branches.loc["branch_id", "p_max_mw"])
@@ -63,6 +65,19 @@ def test_add_missing_branch_model_columns() -> None:
     assert "pst_group" in normalized_branches.columns
     assert normalized_branches.loc["branch_id", "pst_group"] == -1
     assert normalized_branches.loc["branch_id", "n0_n1_max_diff_factor"] == -1.0
+
+
+@pytest.mark.parametrize("loading_constraint", [None, "non_worsening"])
+def test_branch_model_rejects_loading_constraint_when_not_a_loading_constraint_value(
+    loading_constraint: str | None,
+) -> None:
+    branches = add_missing_branch_model_columns(
+        pd.DataFrame({"x": [0.1], "r": [0.2], "name": ["branch"]}, index=pd.Index(["branch_id"], name="id"))
+    )
+    branches["loading_constraint"] = pd.Series([loading_constraint], index=branches.index, dtype=object)
+
+    with pytest.raises(pa.errors.SchemaError, match="loading_constraint"):
+        BranchModel.validate(branches)
 
 
 def get_op_lims_for_lines(lines_df: pd.DataFrame) -> pd.DataFrame:

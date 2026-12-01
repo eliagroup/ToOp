@@ -40,7 +40,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     load_lf_params,
     validate_network_data,
 )
-from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend, replace_small_reactances
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
@@ -374,9 +374,18 @@ def test_get_asset_topology_runtime_stations_case57_sets_bus_breaker_ids(powsybl
     )
 
 
+def test_replace_small_reactances() -> None:
+    reactances = np.array([0.0, 5e-7, -5e-7, 1e-6, -0.2, 0.3])
+
+    assert np.array_equal(replace_small_reactances(reactances, 1e-6), [1e-6, 1e-6, -1e-6, 1e-6, -0.2, 0.3])
+    assert np.array_equal(replace_small_reactances(reactances, 0.0), reactances)
+
+
 def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     """A zero-reactance line and trafo must not make the PTDF undefined."""
     net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    # A negative reactance far from zero, as found in grid equivalents, must keep its value and sign
+    net.update_lines(id="L1", x=-9.0)
     zero_x_line = pd.DataFrame(
         [
             {
@@ -442,6 +451,8 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     assert np.all(np.isfinite(susceptances))
     zero_x_indices = [branch_ids.index("L_ZERO_X"), branch_ids.index("TRAFO_ZERO_X")]
     assert np.allclose(susceptances[zero_x_indices], 1 / 1e-6)
+    l1_base_impedance = net.get_voltage_levels().at[net.get_lines().at["L1", "voltage_level1_id"], "nominal_v"] ** 2 / 100
+    assert np.isclose(susceptances[branch_ids.index("L1")], -l1_base_impedance / 9.0)
 
     ptdf = compute_ptdf(
         backend.get_from_nodes(),
@@ -451,6 +462,15 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     )
     assert ptdf.shape == (len(branch_ids), len(backend.get_node_ids()))
     assert np.all(np.isfinite(ptdf))
+
+    # The reference DC loadflow has to use the replaced reactances as well, otherwise the AC/DC mismatch would
+    # refer to other flows than the ones the PTDF yields.
+    network_data = preprocess(backend)
+    assert np.allclose(
+        network_data.ptdf @ network_data.nodal_injection[0],
+        network_data.basecase_dc_branch_flows[0],
+        atol=1e-6,
+    )
 
 
 def test_ptdf_matrix(powsybl_case57_folder_xiidm: Path) -> None:
@@ -839,6 +859,7 @@ def test_psts(tmp_path_factory: pytest.TempPathFactory) -> None:
 
 def test_get_phase_shift_susceptance_taps_handles_zero_current_step_factor() -> None:
     backend = object.__new__(PowsyblBackend)
+    backend.zero_reactances_threshold = 1e-6
 
     branches = pd.DataFrame(
         {
@@ -881,3 +902,36 @@ def test_get_phase_shift_susceptance_taps_handles_zero_current_step_factor() -> 
 
     assert len(susceptance_taps) == 1
     assert np.allclose(susceptance_taps[0], np.full(3, 1.0 / 12.0))
+
+
+def test_get_phase_shift_susceptance_taps_replaces_small_reactances_per_tap() -> None:
+    """A tap below the threshold is replaced without scaling the other taps."""
+    backend = object.__new__(PowsyblBackend)
+    backend.zero_reactances_threshold = 1e-6
+
+    # The active tap -1 scales the reference reactance of 1e-4 down to 1e-7
+    branches = pd.DataFrame(
+        {"x": [1e-7], "controllable": [True], "has_pst_tap": [True]},
+        index=pd.Index(["PST_1"], name="id"),
+    )
+    backend._get_branches = lambda: branches  # type: ignore[method-assign]
+
+    tap_steps = pd.DataFrame(
+        {"x": [-99.9, 0.0, 100.0], "rho": [1.0, 1.0, 1.0]},
+        index=pd.MultiIndex.from_tuples([("PST_1", -1), ("PST_1", 0), ("PST_1", 1)], names=["id", "tap"]),
+    )
+    tap_changers = pd.DataFrame({"tap": [-1]}, index=pd.Index(["PST_1"], name="id"))
+
+    class _FakeNet:
+        def get_phase_tap_changer_steps(self, attributes: list[str]) -> pd.DataFrame:
+            return tap_steps
+
+        def get_phase_tap_changers(self) -> pd.DataFrame:
+            return tap_changers
+
+    backend.net = _FakeNet()
+
+    susceptance_taps = backend.get_phase_shift_susceptance_taps()
+
+    assert len(susceptance_taps) == 1
+    assert np.allclose(susceptance_taps[0], 1.0 / np.array([1e-6, 1e-4, 2e-4]))

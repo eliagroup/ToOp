@@ -41,6 +41,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     validate_network_data,
 )
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import replace_small_reactances
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
@@ -383,6 +384,32 @@ def test_get_asset_topology_runtime_stations_case57_sets_bus_breaker_ids(powsybl
         for station in runtime_topology.bus_groups
         for busbar in station.busbars
     )
+
+
+def test_replace_small_reactances_judges_tie_lines_by_their_sum() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    tie_lines = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+    halves = {
+        # Replacing the zero half on its own would sum up to zero, the sum is already large enough
+        "Tie_NL_BE_1": [0.0, -1e-6],
+        # Halves that cancel out are replaced
+        "Tie_NL_BE_2": [0.5, -0.5],
+        # A zero half is kept when the other half makes the sum large enough
+        "Tie_NL_4_1": [0.0, 0.5],
+    }
+    net.per_unit = True
+    for tie_line_id, x in halves.items():
+        tie_line = tie_lines.loc[tie_line_id]
+        net.update_boundary_lines(id=[tie_line.boundary_line1_id, tie_line.boundary_line2_id], x=x)
+
+    replace_small_reactances(net, 1e-6)
+
+    net.per_unit = True
+    boundary_x = net.get_boundary_lines(attributes=["x"])["x"]
+    tie_line_x = (
+        boundary_x.loc[tie_lines["boundary_line1_id"]].to_numpy() + boundary_x.loc[tie_lines["boundary_line2_id"]].to_numpy()
+    )
+    assert np.allclose(pd.Series(tie_line_x, index=tie_lines.index).loc[list(halves)], [-1e-6, 1e-6, 0.5])
 
 
 def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:

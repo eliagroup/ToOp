@@ -222,11 +222,12 @@ def get_network_as_pu(net: Network) -> Network:
 
 
 def replace_small_reactances(net: Network, threshold: float) -> None:
-    """Set the reactances of lines, two winding transformers and boundary lines below the threshold to it.
+    """Set the reactances of lines, two winding transformers and tie lines below the threshold to it.
 
     Only reactances whose magnitude is below the threshold are changed, so negative reactances of three winding
     transformer legs, series compensation or grid equivalents are kept. Transformer ratios and tap steps apply on
-    top of the new reactance, as for any other reactance.
+    top of the new reactance, as for any other reactance. A tie line is judged by the sum of its two boundary lines,
+    as their halves may cancel out, and the difference is written to its first boundary line.
 
     Parameters
     ----------
@@ -242,12 +243,18 @@ def replace_small_reactances(net: Network, threshold: float) -> None:
         for get_elements, update_elements in (
             (net.get_lines, net.update_lines),
             (net.get_2_windings_transformers, net.update_2_windings_transformers),
-            (net.get_boundary_lines, net.update_boundary_lines),
         ):
             reactances = get_elements(attributes=["x"])["x"]
             small_ids = reactances.index[reactances.abs() < threshold]
             if not small_ids.empty:
                 update_elements(id=small_ids, x=np.full(len(small_ids), threshold))
+
+        tie_lines = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+        boundary_x = net.get_boundary_lines(attributes=["x"])["x"]
+        x_2 = boundary_x.loc[tie_lines["boundary_line2_id"]].to_numpy()
+        small = np.abs(boundary_x.loc[tie_lines["boundary_line1_id"]].to_numpy() + x_2) < threshold
+        if small.any():
+            net.update_boundary_lines(id=tie_lines["boundary_line1_id"][small], x=threshold - x_2[small])
     finally:
         net.per_unit = False
 

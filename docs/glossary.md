@@ -139,8 +139,8 @@ injection changes, without islanding the grid. It can count as an N-1 case or as
 ### Monitored element / masks
 
 A *monitored element* is an element whose loadflow results are computed and checked in every contingency.
-In the masks and in the DC solver, the monitored branches are the union of [relieve and hold](#optimized-non-worsening-branch) branches;
-only monitored branches appear in loadflow results, limits and metrics. Each monitored element carries a [*loading constraint*](#optimized-non-worsening-branch)
+In the masks and in the DC solver, the monitored branches are the union of [relieve and hold](#loading-constraint-branch) branches;
+only monitored branches appear in loadflow results, limits and metrics. Each monitored element carries a [*loading constraint*](#loading-constraint-branch)
 (relieve, hold, relieve_hold or unconstrained), a [displayed](#displayed-element) flag and an overload weight.
 
 The importer writes the same information as boolean and float masks.
@@ -153,7 +153,7 @@ Naming pattern: `*_for_nminus1` (outaged as a contingency), `*_for_relieve` and 
 - **Avoid:** `*_for_reward` and `*_for_optimized`; the masks were renamed to `*_for_relieve`.
 - **See:** [Monitored branches](dc_solver/preprocessing.md#monitored-branches), [Importer masks](importer/pypowsybl/index.md).
 
-<a id="optimized-non-worsening-branch"></a>
+<a id="loading-constraint-branch"></a>
 ### Loading constraint (relieve / hold branch)
 
 How the optimization may treat the loading of a monitored branch. A monitored element has exactly one loading constraint:
@@ -183,7 +183,7 @@ The solver does not read the loading constraint directly; it decides the branch'
 ### Artificial limit / permanent limit
 
 The *permanent limit* is the physical limit of a branch. The *artificial limit* is the limit the optimizer measures overloads against.
-The importer derives it per monitored branch from the physical limit, the worst current and the [loading constraint](#optimized-non-worsening-branch).
+The importer derives it per monitored branch from the physical limit, the worst current and the [loading constraint](#loading-constraint-branch).
 
 - **Code:** operational limits `permanent_limit`, `artificial_limit_n_0`, `artificial_limit_n_1`; `DoubleLimits` (`double_limits`);
   solver `BranchLimits.max_mw_flow`, `max_mw_flow_n_1`; metric suffixes `_permanent_n_*`, `_artificial_limit_n_*`; AC `limit_scope`.

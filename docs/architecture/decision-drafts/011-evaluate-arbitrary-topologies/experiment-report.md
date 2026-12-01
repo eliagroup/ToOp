@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| medium | 18 - 30 person-days | medium | medium / high | 70 % |
+| easy | 18 - 30 person-days | medium | medium / high | 70 % |
 
 We tried the riskiest slice of the ADR for real: a node-breaker update that an operator edited by hand is fed back as
 a custom topology and runs through the real AC validator (listener, storage, pull, worst-k and remaining stages with a
@@ -13,11 +13,12 @@ with an annotated node-breaker update next to its action indices. This works end
 topology gives the same AC metrics and the same strategy hash whether it is sent by update or by indices. The
 unreviewed round 2 claims to have resolved the review's cost and robustness objections (strict records on the wire,
 parse, hash and warm translation below 1 ms, malformed messages rejected with a reason) and moved the node-breaker
-decision onto the preprocessed grid. The grade is medium because the rework crosses three packages and changes
-contracts (the `Topology` message, the topology table, `OptimizerType`, the stored action set and the meaning of the
-strategy hash), but leaves no research question and does not touch the JAX hot path. What keeps the risk at medium are
-decisions rather than code: the identity of a topology (which base grid state every hashing consumer applies), the
-ingestion flow, which only ADR-002 provides, and the backend, which nobody inspected.
+decision onto the preprocessed grid. On the relative scale of the [overview](../experiment-overview.md) the ADR is
+easy: the riskiest slice works end to end, the estimate is at the low end of the set, and there is no research question
+and no change to the JAX hot path. Most of the work is in the contracts of three packages (the `Topology` message, the
+topology table, `OptimizerType`, the stored action set and the meaning of the strategy hash). What keeps the risk at
+medium are decisions rather than code: the identity of a topology (which base grid state every hashing consumer
+applies), the ingestion flow, which only ADR-002 provides, and the backend, which nobody inspected.
 
 Impact on the other reworks is medium: ADR-009 needs its topology representation, unless it ships first with action
 indices, and ADR-010 follows ADR-009. Impact on the aim of this ADR is high: operators can evaluate hand-edited

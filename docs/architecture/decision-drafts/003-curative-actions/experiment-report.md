@@ -14,7 +14,7 @@ for metrics and an opt-in acceptance. A second, unreviewed round added spikes fo
 DC solver and a projection of switch actions onto DC actions) and phase 3 (checkpoint prefixes as operator strategies),
 closed most phase 1 gaps the review found, and found two new problems: three winding transformers had no limits in the
 contingency lib on main, and large PST tap moves often do not converge as operator strategies. We keep the grade hard.
-Phase 1 on its own is medium at about 14-25 person-days from the branch, but phase 2 needs a projection of
+Phase 1 on its own is easy at about 14-25 person-days from the branch, but phase 2 needs a projection of
 switch-level actions into the DC action space, a preselection or combination search and validation on a real
 node/breaker grid and on GPU, none of which the toy-grid spikes settle. The whole ADR therefore stays well above 30
 person-days, with a wide range because the round 2 figures are unverified.

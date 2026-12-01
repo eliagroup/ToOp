@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| medium | 13 - 25 person-days | medium | low / medium | 75 % |
+| easy | 13 - 25 person-days | low | low / medium | 75 % |
 
 We carried the voltage angle across each opened busbar coupler and each disconnected branch as an extra PTDF row, so
 that BSDF, LODF, MODF and all N-1 case types update it without changes to their code, and fed it into new DC metrics
@@ -12,11 +12,12 @@ that BSDF, LODF, MODF and all N-1 case types update it without changes to their 
 Map-Elites and the bruteforce optimizer. The angles are exact against two independent DC references, the flows stay
 bit-identical with the angle rows switched on, and the feature is opt-in. DC tracks AC well on the transmission-like
 example grids, but it underestimates the AC angle by roughly 10 - 15 % there and by 30 - 60 % on the MV grid
-Oberrhein, so the DC limit needs a margin that nobody has calibrated on real grids yet. The grade is medium because the
-change crosses three packages (dc_solver_pkg, interfaces_pkg, topology_optimizer_pkg) and adds to one persisted format
-and one message contract; it is not hard, because nothing waits on upstream work and nothing changes in the hot path
-while the flag is off. The risk sits in the calibration against AC, in the open product decision on what the DC check
-replaces, and in the GPU cost, which we could not measure.
+Oberrhein, so the DC limit needs a margin that nobody has calibrated on real grids yet. On the relative scale of the
+[overview](../experiment-overview.md) the ADR is easy: the angles are exact, the flows unchanged, the change only adds
+to one persisted format and one message contract across three packages (dc_solver_pkg, interfaces_pkg,
+topology_optimizer_pkg), and nothing changes in the hot path while the flag is off. The risk is low because the feature
+is opt-in; what stays open is the calibration against AC, the product decision on what the DC check replaces, and the
+GPU cost, which we could not measure.
 
 Impact on the other reworks is low: nothing waits for it; ADR-013 only has to follow it or go together with it. Impact
 on the aim of this ADR is medium: the DC stage can reject topologies with large angles before AC and the angles are

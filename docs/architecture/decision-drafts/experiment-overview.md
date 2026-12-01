@@ -8,17 +8,17 @@ risk and the share of the ADR the experiment covered. The grades judge technical
 acceptance of changes by the powsybl maintainers as a risk, and we count work in powsybl that an ADR needs as our own
 work with its technical size and difficulty.
 
-None of the 16 ADRs came out easy: eight are medium and eight are hard. Taken as written, they add up to about 420 - 800
-person-days, which is roughly two to four developer-years. Most hard grades come from size and from contract changes
-across packages, not from doubts about feasibility. Open technical questions remain for ADR-013 (no throughput gain
-shown yet, Woodbury against LU updates unanswered), ADR-010 (the strategy experiment never ran), phase 2 of ADR-003
-(curative states in the DC stage) and the switch current limits in openloadflow that ADR-007 needs. ADR-014 answered
-its question with a recommendation to reject it.
+The grades and the risks are relative to this set of ADRs, so that the three levels separate them: four ADRs are easy,
+six medium and six hard. Taken as written, the ADRs add up to about 420 - 800 person-days, which is roughly two to four
+developer-years. Open technical questions remain for ADR-013 (no throughput gain shown yet, Woodbury against LU updates
+unanswered), ADR-010 (the strategy experiment never ran), phase 2 of ADR-003 (curative states in the DC stage) and the
+switch current limits in openloadflow that ADR-007 needs. ADR-014 answered its question with a recommendation to reject
+it.
 
-Set against the grades, the best value for the effort lies with ADR-001 (medium, high impact on both counts), ADR-011
-and ADR-016 (medium, high impact on their aim) and ADR-008 (medium, high impact on the other reworks). ADR-002 is high
-on both counts but hard. ADR-004 and ADR-014 deliver little for their aim as written. Each ADR folder has an
-`experiment-report.md` with the details, the learnings and the caveats.
+Set against the grades, the best value for the effort lies with ADR-011 and ADR-016 (easy, high impact on their aim),
+ADR-001 (medium, high impact on both counts) and ADR-008 (medium, high impact on the other reworks). ADR-012 and ADR-015
+are easy with medium impact. ADR-002 is high on both counts but hard. ADR-004 and ADR-014 deliver little for their aim
+as written. Each ADR folder has an `experiment-report.md` with the details, the learnings and the caveats.
 
 ## Effort, risk and impact per ADR
 
@@ -31,21 +31,22 @@ on both counts but hard. ADR-004 and ADR-014 deliver little for their aim as wri
 | [005][r005] | importing ahead of time | medium | 18 - 36 | medium | low / medium | 55 % | reuse hit rate unmeasured |
 | [006][r006] | powsybl RA API | hard | 28 - 55 + powsybl | medium | low / medium | 25 % | fitness sign change |
 | [007][r007] | violations dataframe | hard | 45 - 80 | high | medium / high | 30 % | switch currents in openloadflow |
-| [008][r008] | cleanup 2026 | medium | 20 - 38 | medium | high / medium | 60 % | touches all six packages |
-| [009][r009] | time-series evaluation | hard | 25 - 45 | high | medium / high | 55 % | size, memory at scale |
+| [008][r008] | cleanup 2026 | medium | 20 - 38 | low | high / medium | 60 % | touches all six packages |
+| [009][r009] | time-series evaluation | medium | 25 - 45 | medium | medium / high | 55 % | size, memory at scale |
 | [010][r010] | time-series optimization | hard | 50 - 100 | high | low / high | 20 % | strategy question open |
-| [011][r011] | arbitrary topologies | medium | 18 - 30 | medium | medium / high | 70 % | contract changes, 3 packages |
-| [012][r012] | phase angles in DC | medium | 13 - 25 | medium | low / medium | 75 % | angle margin uncalibrated |
+| [011][r011] | arbitrary topologies | easy | 18 - 30 | medium | medium / high | 70 % | contract changes, 3 packages |
+| [012][r012] | phase angles in DC | easy | 13 - 25 | low | low / medium | 75 % | angle margin uncalibrated |
 | [013][r013] | sparse PTDF, route 1 | hard | 30 - 60 | high | low / high | 40 % | no throughput gain on CPU |
 | [013][r013] | sparse PTDF, route 2 (Rust) | hard | 55 - 110 | high | low / high | - | desk estimate only |
-| [014][r014] | DC solver behind powsybl | hard | 25 - 45 | medium | low / low | 45 % | 460 - 1,700x slower; reject |
-| [015][r015] | bruteforce mode | medium | 11 - 22 | medium | medium / medium | 70 % | three persisted formats |
-| [016][r016] | stored action sets | medium | 18 - 32 | medium | medium / high | 60 % | real operator files untested |
+| [014][r014] | DC solver behind powsybl | medium | 25 - 45 | low | low / low | 45 % | 460 - 1,700x slower; reject |
+| [015][r015] | bruteforce mode | easy | 11 - 22 | low | medium / medium | 70 % | three persisted formats |
+| [016][r016] | stored action sets | easy | 18 - 32 | low | medium / high | 60 % | real operator files untested |
 
 | Grade | ADRs | Effort (person-days) |
 | --- | --- | --- |
-| medium | 001, 004, 005, 008, 011, 012, 015, 016 | 141 - 263 |
-| hard | 002, 003, 006, 007, 009, 010, 013 (route 1), 014 | 278 - 540 |
+| easy | 011, 012, 015, 016 | 60 - 109 |
+| medium | 001, 004, 005, 008, 009, 014 | 131 - 244 |
+| hard | 002, 003, 006, 007, 010, 013 (route 1) | 228 - 450 |
 | all | 16 | 419 - 803 |
 
 The effort includes the work in powsybl for ADR-004 (12 - 20 person-days) and ADR-007 (25 - 40 person-days). For
@@ -56,11 +57,17 @@ ADR-014 recommendation and build only the solver seam, that ADR shrinks to about
 changed files with 13 of the 15 other branches, so part of its effort is also counted elsewhere. Route 2 of ADR-013
 instead of route 1 would add about 25 - 50 person-days.
 
-The grades follow one rubric. Easy means up to about 10 person-days, mostly in one package, with no more than additive
-changes to messages and stored files and low risk. Medium means about 10 - 30 person-days, or work across packages, or
-a changed message or file format, with known and manageable risks. Hard means more than about 30 person-days, an open
-research question or a high regression risk in the hot path. The effort is what one experienced ToOp developer needs
-for the ADR, including tests, documentation and review.
+The grades are relative to this set of ADRs. Easy means about 25 person-days or less, an approach that the experiment
+showed working end to end, and no open technical question. Medium means about 25 - 40 person-days, or breaking changes
+to messages and stored files across most packages, or an open question whether the approach pays off or scales that
+needs measurements on real grids. Hard means more than about 40 person-days, an unsolved technical problem or a high
+regression risk in the hot path. The effort is what one experienced ToOp developer needs for the ADR, including tests,
+documentation and review.
+
+The risk is relative as well and says how likely the estimate or the approach turns out wrong. Low means the approach
+is verified and what remains is known work or decisions. Medium means it is verified on test grids only, or important
+parts are unreviewed or unmeasured. High means an unsolved problem, new defects in every review round or a central
+claim that the experiment could not show.
 
 ## Impact
 
@@ -123,8 +130,8 @@ We rated the impact from the experiment reports after the reviews, so it has not
 
 - **Large and coupled, but feasible:** ADR-002 replaces kafka with postgres as the contract with the api service, and
   its failure semantics found new defects in every review round, with two known hangs unfixed. ADR-006 changes the
-  direction of the fitness in the GA, the kafka results and the stored results, and the ToOp side alone is above 30
-  person-days. ADR-009 is above 30 person-days and its memory use on large grids is unclear.
+  direction of the fitness in the GA, the kafka results and the stored results, its ToOp side alone is 28 - 55
+  person-days, and the API work in powsybl comes on top.
 - **Open technical question:** ADR-013 is correct and its memory grows linearly, but on the same CPU the sparse batch
   is still about 15 % slower than the dense one at 9k buses, and there is no GPU baseline. ADR-010 has a working
   low-rank DC core for time series but no result for the strategy question. ADR-003 has phase 1 working, while phase 2
@@ -132,12 +139,13 @@ We rated the impact from the experiment reports after the reviews, so it has not
   current limits on switches and terminals, for which openloadflow has to compute currents through zero-impedance
   switches that are not unique in loops; the ToOp-side switch-over alone would be medium and makes a full N-1 on
   case1354 about 2.7x faster with about 4.9x less memory.
-- **Answered with "no":** ADR-014 matches the jax solver to about 1e-12 MW but is 460 - 1,700x slower per topology.
-  Only its solver seam is worth keeping, as the entry point for ADR-013.
 
-ADR-004 moved from hard to medium when we stopped counting upstream acceptance: the Java classifier matches production
-on all test grids and on 90 voltage levels of a 6,470-bus grid, and its remaining risk is the behaviour change on real
-CGMES exports. The lean Python port (8 - 13 person-days) delivers the same speed-up without any Java.
+Three medium ADRs deserve a note. ADR-014 is medium in effort but answered with "no": it matches the jax solver to
+about 1e-12 MW but is 460 - 1,700x slower per topology, so only its solver seam is worth keeping, as the entry point for
+ADR-013. ADR-004 became medium when we stopped counting upstream acceptance: the Java classifier matches production on
+all test grids and on 90 voltage levels of a 6,470-bus grid, and the lean Python port (8 - 13 person-days) delivers the
+same speed-up without any Java. ADR-009 is medium because its difficult questions have working answers; what stays
+open is its memory use on large grids.
 
 ## Ordering
 
@@ -160,9 +168,10 @@ grades:
   fold it in as unverified and widen the ranges or raise the risk. ADR-002, 004, 006, 007, 014 and 016 had one
   reviewed round only.
 - A Fable reviewer graded round 1 of ADR-001, 003, 005, 008, 009, 010, 011, 012, 013 and 015 on 2026-11-27; an Opus
-  reviewer graded ADR-002, 004, 006, 007, 014 and 016 on 2026-11-30. The reviewers still counted upstream acceptance;
-  we regraded ADR-004, 006 and 007 afterwards on technical difficulty only, without new tests. The impact ratings
-  were added afterwards as well.
+  reviewer graded ADR-002, 004, 006, 007, 014 and 016 on 2026-11-30. The reviewers used an absolute scale (easy up to
+  about 10 person-days, hard above about 30) and still counted upstream acceptance. Afterwards and without new tests,
+  we regraded ADR-004, 006 and 007 on technical difficulty only, moved all grades and risks to the relative scale
+  above, and added the impact ratings.
 - The machine had no GPU. Every runtime figure is from a CPU, so ADR-010, 012, 013 and 014 still need a GPU run before
   their performance conclusions hold.
 - The experiment code is not meant for review. It lives on the local branches `experiment/adr-<folder>` (ADR-002 on

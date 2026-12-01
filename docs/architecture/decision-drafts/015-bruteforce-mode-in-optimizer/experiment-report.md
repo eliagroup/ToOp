@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| medium | 11 - 22 person-days | medium | medium / medium | 70 % |
+| easy | 11 - 22 person-days | low | medium / medium | 70 % |
 
 We tried to merge the bruteforce optimizer into the Map-Elites DC worker: one worker with a search-strategy seam
 selected by the start command, the exhaustive search as a seed phase that scores through the scoring function of the
@@ -13,11 +13,13 @@ the genetic search). Round 1 did this and deleted `dc_bruteforce` together with 
 in the optimizer package. The reviewer confirmed the result and re-measured on CPU that the unified scoring path is at
 least as fast as the deleted one. An unreviewed round 2 claims to close most of the reviewer's requests: the duplicate
 push is fixed, the seed phase runs distributed, the docs and the `.c4` model are updated, and a trusted marker is
-carried from `NetworkData` into the stored and the JAX action set. The grade is medium because the rework crosses
-`interfaces_pkg`, `dc_solver_pkg` and `topology_optimizer_pkg`, changes three persisted formats and the start command,
-and its last part waits for ADR-016, which does not yet define where operators specify trusted actions. There is no
-upstream work and no research question. We widened the effort range and kept the risk at medium because round 2 is
-unverified, nothing ran on a GPU or on a grid with a realistic action set, and the trusted-action input is undecided.
+carried from `NetworkData` into the stored and the JAX action set. On the relative scale of the
+[overview](../experiment-overview.md) the ADR is easy: the reviewed round already merged the two optimizers, the
+estimate is the smallest of the set and there is no research question. The work crosses `interfaces_pkg`,
+`dc_solver_pkg` and `topology_optimizer_pkg`, changes three persisted formats and the start command, and its last part
+waits for ADR-016, which does not yet define where operators specify trusted actions. We widened the effort range
+because round 2 is unverified. The risk is low, because the reviewer re-measured the unified scoring path as at least
+as fast as the deleted one; nothing ran on a GPU or on a grid with a realistic action set yet.
 
 Impact on the other reworks is medium: until the two optimizers are one, every new DC feature has to be wired into both,
 as ADR-012 had to be. Impact on the aim of this ADR is medium: the seed-then-explore use case works with a scoring path

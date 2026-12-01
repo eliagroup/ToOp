@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| hard (borderline) | 25 - 45 person-days | high | medium / high | 55 % |
+| medium | 25 - 45 person-days | medium | medium / high | 55 % |
 
 We prototyped the AC time-series evaluation of a strategy in the two modes walk and full, with an element policy for
 missing and changed elements, metric aggregation over timesteps, sparse strategies with an explicit `Topology.timestep`
@@ -12,10 +12,11 @@ and a new `StrategyEvaluationResult`. The reviewed round 1 showed that the quest
 working answers: the core timestep's action set is applied to every timestep grid, and a check on each grid detects
 missing elements and changed station assignments before any N-1 analysis. The unreviewed round 2 fixed the walk bug,
 covered bus-breaker grids, added absent and new asset options, wired the evaluation into the AC worker on kafka and
-wrote the docs. The grade stays hard because the centre of the estimate lies above 30 person-days. The ADR also
-cannot ship before ADR-002 (job type for the human trigger) and before its topology representation is reconciled with
-ADR-011, which constrains the order but adds no difficulty. Technically the change is additive and stays out of the DC
-hot path. We raise the risk to high because the scale question stayed inconclusive: the round-2 numbers on a 6,470-bus
+wrote the docs. On the relative scale of the [overview](../experiment-overview.md) the ADR is medium: the estimate of
+25 - 45 person-days sits in the medium band, the change is additive and stays out of the DC hot path, and the open
+scale question needs a measurement rather than a new idea. The ADR also cannot ship before ADR-002 (job type for the
+human trigger) and before its topology representation is reconciled with ADR-011, which constrains the order but adds
+no difficulty. The risk is medium because the scale question stayed inconclusive: the round-2 numbers on a 6,470-bus
 grid, taken under load, point to memory as the binding constraint, and nobody has reviewed round 2 yet.
 
 Impact on the other reworks is medium: ADR-010 builds on its strategy concept and on aligning elements across timesteps.

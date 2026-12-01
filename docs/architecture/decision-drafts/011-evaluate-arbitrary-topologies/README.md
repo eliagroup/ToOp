@@ -1,5 +1,5 @@
 ---
-title: "ADR-011: Evaluate arbitrary topologies"
+title: "ADR-011: AC-Evaluate arbitrary topologies"
 status: Draft
 date: 2026-11-27
 decision-makers: []

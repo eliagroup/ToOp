@@ -14,5 +14,7 @@ Hence, we decide to rework towards violations dataframes. This means we will lik
 
 - Limits on switches/terminals in the security analysis (similar to switchflow)
 - Voltage jump limits
+- Voltage angles require a small powsybl addition (todo validate, some stuff is merged)
+- PQI as results for each limit 
 
 However, this approach seems cleaner. Until the missing features are implemented in powsybl, we will retain the legacy .bus_results/.branch_results path.

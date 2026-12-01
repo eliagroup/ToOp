@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| medium | 18 - 32 person-days | medium | medium / high | 60 % |
+| easy | 18 - 32 person-days | low | medium / high | 60 % |
 
 The experiment defined a stored format for predefined actions (target switch states, with busbar assignments as a
 fallback, a trusted flag and an extend flag), taught the importer to read it and translated it into the DC action set
@@ -13,10 +13,11 @@ actions be mapped back into the bus-group form of the DC stage without loss - is
 DC action model can represent: the translation is the inverse of the existing switch export, and a round trip through
 the production export reproduced the branch actions, injection actions and the jax action set on the complex grid
 (127 of 127 actions with busbar outages, 133 of 133 with alternative busbar coupler switches). Everything outside the DC
-model is rejected with one of 15 machine-readable reasons. The grade is medium because the work crosses four packages
-(interfaces, importer, dc_solver, topology_optimizer) and adds fields to persisted files and kafka messages, while
-nothing is blocked upstream and the jax hot path is not touched. We widened the upper end of the effort range from the
-review's 28 to 32 person-days because the reviewer's follow-up requests stayed open: the acceptance rate of real
+model is rejected with one of 15 machine-readable reasons. On the relative scale of the
+[overview](../experiment-overview.md) the ADR is easy and its risk low: the key question is answered on the complex
+grid, the work only adds fields to persisted files and kafka messages across four packages (interfaces, importer,
+dc_solver, topology_optimizer), and the jax hot path is not touched. We widened the upper end of the effort range from
+the review's 28 to 32 person-days because the reviewer's follow-up requests stayed open: the acceptance rate of real
 operator files, the busbar coupler bay semantics and the cost at thousands of actions per station were never measured.
 
 Impact on the other reworks is medium: ADR-015 takes its trusted actions from it, ADR-006 needs its switch-state

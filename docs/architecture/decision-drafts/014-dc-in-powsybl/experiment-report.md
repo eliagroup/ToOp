@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| hard | 25 - 45 person-days | medium | low / low | 45 % |
+| medium | 25 - 45 person-days | low | low / low | 45 % |
 
 We prototyped the reading of the ADR that can work: a powsybl DC backend (pypowsybl 1.16.1, openloadflow DC security
 analysis) behind the contract the DC optimizer already calls (`compute_symmetric_batch`), reached from the jitted GA
@@ -13,12 +13,13 @@ loop through `jax.pure_callback` and selected by a new `solver_backend` paramete
 and it runs a full DC optimization epoch, but on the same CPU it is 460 - 1,700x slower per topology (case57 to
 case1354), and even a cheaper pypowsybl route would leave a gap of about 100 - 300x. The java API and the CPU/GPU
 boundary turned out not to be blockers; the per-action precomputation of the jax solver is, so we recommend rejecting
-the ADR as stated and keeping only the solver seam for ADR-013. The grade is hard because of size, not because anything
-is unknown: a harmonized contract, decoupling the optimizer from the jax static information and a powsybl backend with
-feature parity together cost 25 - 45 person-days across four packages. We widened the review's upper bound from 40 to
-45 because the seam estimate never became firm (no GPU benchmark, and ADR-013 built a second, different seam in parallel
-that has to be reconciled). If we follow the evidence and build only the seam, the review puts it at about 8 - 14
-person-days, which is medium.
+the ADR as stated and keeping only the solver seam for ADR-013. On the relative scale of the
+[overview](../experiment-overview.md) the ADR is medium: nothing is unknown, and a harmonized contract, decoupling the
+optimizer from the jax static information and a powsybl backend with feature parity together cost 25 - 45 person-days
+across four packages. The risk is low, because the backend already matches the jax solver; only the size of the seam
+is uncertain. We widened the review's upper bound from 40 to 45 because the seam estimate never became firm (no GPU
+benchmark, and ADR-013 built a second, different seam in parallel that has to be reconciled). If we follow the
+evidence and build only the seam, the review puts it at about 8 - 14 person-days, which is easy.
 
 Impact on the other reworks is low: only its solver seam matters, as the entry point for ADR-013. Impact on the aim of
 this ADR is low: the powsybl backend works and matches the jax solver, but at 460 - 1,700x slower it is no usable

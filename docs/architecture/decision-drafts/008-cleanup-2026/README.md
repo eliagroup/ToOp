@@ -26,7 +26,7 @@ Currently, we carry some unsupported features around that are not needed in a ho
     - get_all_border_line_limits()
     - get_all_dso_trafo_limits()
     - create_new_border_limits()
-
+- Area settings should go into separate module
 
 ## DC Solver
 

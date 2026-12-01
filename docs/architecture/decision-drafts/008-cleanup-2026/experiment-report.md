@@ -4,7 +4,7 @@
 
 | Grade | Effort | Risk | Impact (others / aim) | Share of the ADR covered by the experiment |
 | --- | --- | --- | --- | --- |
-| medium | 20 - 38 person-days | medium | high / medium | 60 % |
+| medium | 20 - 38 person-days | low | high / medium | 60 % |
 
 We executed the cleanup list item by item on a local branch, one commit per item, and measured the items that need a
 decision first. Round 1 removed ten items (ac loadflow service, jax `topology_looper`, `batching.py`, `config.py`, DC
@@ -15,9 +15,11 @@ removes the dc_solver -> importer import cycle), the importer-only pandapower dr
 the functional runner API, and two measurements that settle open points: the skeleton busbar outage retry should stay,
 and dropping the border/DSO limit factors changes real optimization results. We keep the grade at medium: the bundle
 crosses all six packages and breaks kafka message and stored-file contracts, but no external upstream work is needed
-and, with the skeleton retry kept, nothing in the hot path changes. The range still straddles the 30-day line, and the
-UCTE drop is blocked on a bus/breaker import without an ADR; if it has to ship inside this ADR, or if pandapower is
-dropped completely, treat the ADR as hard.
+and, with the skeleton retry kept, nothing in the hot path changes. The UCTE drop is blocked on a bus/breaker import
+without an ADR; if it has to ship inside this ADR, or if pandapower is dropped completely, treat the ADR as hard. On
+the relative scale of the [overview](../experiment-overview.md) the risk is low: the items are removals and moves, the
+review found the hot path untouched and the import identical, and the open points (border and DSO limit factors, UCTE)
+are decisions rather than technical problems.
 
 Impact on the other reworks is high: its branch overlaps 13 of the 15 other branches, and landing its moves first
 (optimizer interfaces, kafka client, test grid package, the end of the import cycle) shrinks what every later rework has

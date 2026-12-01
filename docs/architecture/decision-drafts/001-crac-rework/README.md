@@ -38,7 +38,7 @@ From the area-settings, we translate within multiple steps towards the data form
 the DC and AC solver. The AC solver requires a N-1 definition json, which is first created in the
 importing based on the area settings, but then reworked during preprocessing to reflect only
 what is possible to compute in our DC solver at the moment. Furthermore, masks are created
-that first reflect the area settings and then later the final N-1 cases in the DC and AC solvers.
+that first reflect the area settings and then later the final N-1 cases in the DC and AC solvers. 
 
 Furthermore there is a naming conflict, "monitored" in ToOp terms means "optimized" in orao
 terms.

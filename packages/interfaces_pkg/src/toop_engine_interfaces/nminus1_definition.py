@@ -116,13 +116,15 @@ class SwitchMonitoringScope(str, Enum):
 
 
 class LoadingConstraint(Enum):
-    """How the optimization may treat the loading of a monitored element.
+    """How the optimization may treat the loading of an element of the N-1 definition.
 
-    The loading constraint decides the artificial limit of a monitored branch, the solver does not read it directly.
+    The importer derives the artificial limit of a branch from its loading constraint, and the DC solver monitors only
+    branches whose constraint is in MONITORED_CONSTRAINTS.
 
     - ``RELIEVE``: the element is healed when it exceeds its limit.
     - ``HOLD``: the element is not healed, but its loading must not rise.
-    - ``RELIEVE_HOLD``: the element is healed when it exceeds its limit and its loading must not rise below it.
+    - ``RELIEVE_HOLD``: the element is healed down to its physical limit when it exceeds it;
+    otherwise it is behaves like ``HOLD``
     - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
       the optimization neither heals nor limits it.
     """

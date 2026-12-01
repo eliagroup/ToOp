@@ -17,6 +17,16 @@ Three-winding transformers are split into branches during preprocessing accordin
 - **Avoid:** "line" when transformers are included too.
 - **See:** [DC solver preprocessing](dc_solver/preprocessing.md#backend-interface).
 
+### Boundary line / tie line / pairing key
+
+A *boundary line* is a branch from a grid node to a boundary point outside the model (an *X-node* in UCTE); its `p0`/`q0`
+stand for the exchange over that border. Merging two grids pairs boundary lines that share a *pairing key* (in UCTE the
+X-node code) into a *tie line*. A boundary line without a partner stays unpaired.
+
+- **Code:** pypowsybl `get_boundary_lines()` (`pairing_key`, `paired`, `tie_line_id`), `get_tie_lines()`, `Network.merge`;
+  `BoundaryLineSchema`, `TieLineSchema` in the importer's UCTE/CGMES merge.
+- **Variants in use:** *dangling line*, pypowsybl's former name for a boundary line, still found in ids such as `Dangling_*`.
+
 ### Injection
 
 A one-terminal element that injects or consumes active power at a node: generator, load, static generator, shunt, external grid, HVDC end.

@@ -1043,6 +1043,12 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
     -> the data folder builder of the DC solver puts L_NL_6_GB_7 and VL_NL_6_380 on the ignore list, so neither the
        line nor the busbar is an N-1 case and the generator outage is the only reason to keep the node
 
+    Dangling_LU_BE (VL_HV_gen) and Dangling_LU_DE (VL_DE_1):
+    - unpaired boundary lines with pairing keys XBE_LU11 and XDE_LU11 and p0 = q0 = 0, so the standalone load flow
+      is unchanged
+    - ``net.merge(create_lu_ucte_grid())`` pairs them with the X-nodes of the LU UCTE grid into two tie lines,
+      see :func:`create_lu_ucte_grid`
+
     Parameters
     ----------
     linear_pst : np.ndarray | None
@@ -2892,6 +2898,29 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
         network=n, id="LOAD_CH", bus_or_busbar_section_id="VL_CH_1_1_1", p0=300.0, q0=100.0, position_order=1
     )
 
+    # Unpaired LU border: the pairing keys match the X-nodes of create_lu_ucte_grid, p0 = 0 keeps the standalone load flow
+    lu_boundary_lines = pd.DataFrame(
+        [
+            {
+                "id": "Dangling_LU_BE",
+                "name": "BE-LU border BE side",
+                "bus_or_busbar_section_id": "VL_HV_gen_1_1",
+                "position_order": 40,
+            },
+            {
+                "id": "Dangling_LU_DE",
+                "name": "DE-LU border DE side",
+                "bus_or_busbar_section_id": "VL_DE_1_1_1",
+                "position_order": 10,
+            },
+        ]
+    ).set_index("id")
+    lu_boundary_lines = lu_boundary_lines.assign(
+        p0=0.0, q0=0.0, r=hv_long["r"], x=hv_long["x"], g=hv_long["g1"], b=hv_long["b1"], direction="TOP"
+    )
+    pypowsybl.network.create_boundary_line_bay(network=n, df=lu_boundary_lines)
+    n.update_boundary_lines(id=["Dangling_LU_BE", "Dangling_LU_DE"], pairing_key=["XBE_LU11", "XDE_LU11"])
+
     # line limits
     limits = pd.DataFrame.from_records(
         data=[
@@ -3009,6 +3038,65 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
     pypowsybl.loadflow.run_ac(n, pypowsybl.loadflow.Parameters(provider_parameters={"slackBusPMaxMismatch": "1e-6"}))
 
     return n
+
+
+def create_lu_ucte_grid() -> Network:
+    """Create a standalone LU (Luxembourg) 380 kV UCTE grid that borders the complex grid.
+
+    The grid is loaded from UCTE text, so it has the ids and bus-breaker topology of a UCTE import.
+
+    Border: the X-nodes XBE_LU11 (at 1WEST_1) and XDE_LU11 (at 1OST__1) carry the pairing keys of the unpaired boundary
+    lines Dangling_LU_BE and Dangling_LU_DE of :func:`create_complex_grid_battery_hvdc_svc_3w_trafo`. ``Network.merge``
+    turns them into two tie lines. The X-node loads of 16 MW and 10 MW match the merged flows, which are LU's share of the
+    distributed slack. The merged grid therefore keeps the complex grid within its limits and LU loads about as standalone.
+
+    Split: station 1MITTE1 has the busbars 1MITTE11 {Nord-Mitte, Mitte-Ost} and 1MITTE12 {Sued-Mitte, Mitte-Stadt 1/2},
+    joined by the busbar coupler ``1MITTE11 1MITTE12 1`` (UCTE status 2, imported as a breaker). Coupled, the station
+    concentrates the generation of 1NORD_1 and 1SUED_1 on the Mitte-Stadt double circuit. N-0 is secure, but the AC and DC
+    N-1 analysis overloads Nord-Mitte (up to 121 %) and Mitte-Stadt 1/2 (up to 140 %). Opening the coupler routes 1NORD_1
+    via 1WEST_1 to 1STADT1 and leaves N-0 and N-1 without overloads. The tests apply this split manually by opening the
+    coupler, independent of whether the importer derives the split action.
+
+    Returns
+    -------
+    Network
+        The LU grid as imported from its UCTE file content.
+    """
+    ucte_content = """\
+##C 2007.05.01
+LU test grid, mergeable with the complex node-breaker test grid via the X-nodes XBE_LU11 and XDE_LU11.
+Station 1MITTE1 has two busbars joined by a coupler. Coupled, N-1 overloads Nord-Mitte and Mitte-Stadt;
+opening the coupler (busbar split) relieves them.
+##N
+##Z1
+1NORD_11 Nord         0 3 380.00   20.00    5.00 -700.00    0.00    0.00 -900.00  400.00 -400.00
+1SUED_11 Sued         0 2 380.00   10.00    3.00 -250.00    0.00    0.00 -400.00  200.00 -200.00
+1MITTE11 Mitte A      0 0           0.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+1MITTE12 Mitte B      0 0           0.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+1STADT11 Stadt        0 0         550.00  120.00    0.00    0.00    0.00    0.00    0.00    0.00
+1WEST_11 West         0 0         150.00   30.00    0.00    0.00    0.00    0.00    0.00    0.00
+1OST__11 Ost          0 0         200.00   40.00    0.00    0.00    0.00    0.00    0.00    0.00
+##ZXX
+XBE_LU11 BE-LU        0 0          16.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+XDE_LU11 DE-LU        0 0          10.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+##L
+1MITTE11 1MITTE12 1 2  0.000  0.000   0.0000   5000 Coupler
+1NORD_11 1MITTE11 1 0  1.000 12.000 140.0000    500 Nord-Mitte
+1SUED_11 1MITTE12 1 0  1.000 12.000 140.0000    400 Sued-Mitte
+1MITTE12 1STADT11 1 0  0.600  8.000 100.0000    300 Mitte-Stadt1
+1MITTE12 1STADT11 2 0  0.600  8.000 100.0000    300 Mitte-Stadt2
+1MITTE11 1OST__11 1 0  1.000 12.000 140.0000    500 Mitte-Ost
+1NORD_11 1WEST_11 1 0  1.500 18.000 200.0000    700 Nord-West1
+1NORD_11 1WEST_11 2 0  1.500 18.000 200.0000    700 Nord-West2
+1WEST_11 1STADT11 1 0  1.500 18.000 200.0000    500 West-Stadt1
+1WEST_11 1STADT11 2 0  1.500 18.000 200.0000    500 West-Stadt2
+1SUED_11 1OST__11 1 0  1.500 18.000 200.0000    400 Sued-Ost
+1OST__11 1STADT11 1 0  1.500 18.000 200.0000    400 Ost-Stadt
+1WEST_11 XBE_LU11 1 0  1.000 12.000 140.0000   1000 BE-LU
+1OST__11 XDE_LU11 1 0  1.000 12.000 140.0000   1000 DE-LU
+##E
+"""
+    return pypowsybl.network.load_from_string("lu_ucte_grid.uct", ucte_content)
 
 
 def create_complex_grid_nminus1_definition() -> Nminus1Definition:

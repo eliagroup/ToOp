@@ -19,6 +19,7 @@ from pandapower.converter.matpower import to_mpc
 from toop_engine_grid_helpers.powsybl.example_grids import (
     case14_matching_asset_topo_powsybl,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import materialize_runtime_bus_groups_from_network_state
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
@@ -96,6 +97,14 @@ def case14_data_with_asset_topo(
     network = pypowsybl.network.load(case14_data_with_asset_topo_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     stations = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
     return case14_data_with_asset_topo_path, master_data, stations
+
+
+@pytest.fixture
+def complex_grid_merged_with_lu_ucte() -> pypowsybl.network.Network:
+    """Complex grid merged with the LU UCTE grid, whose X-nodes pair with the complex grid's LU boundary lines."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    return net
 
 
 @pytest.fixture

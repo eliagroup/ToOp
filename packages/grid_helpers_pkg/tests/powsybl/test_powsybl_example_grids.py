@@ -7,8 +7,10 @@
 
 import numpy as np
 import pandapower
+import pypowsybl
 import pytest
 from pypowsybl.loadflow import run_ac, run_dc
+from pypowsybl.network import Network
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     basic_node_breaker_network_powsybl_v2,
@@ -16,6 +18,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     create_complex_grid_battery_hvdc_svc_3w_trafo,
     create_complex_grid_nminus1_definition,
     create_complex_substation_layout_grid,
+    create_lu_ucte_grid,
     grouped_pst_grid_example,
     parallel_pst_example,
     parallel_switch_edge_cases_node_breaker_network,
@@ -168,6 +171,85 @@ def test_create_complex_grid_has_nl_deep_island_feeder() -> None:
     assert net.get_lines(all_attributes=True).loc["L_NL_5_ROOT", "bus1_id"] != "VL_NL_380_1_1"
     assert run_ac(net)[0].status_text == "Converged"
     assert (net.get_lines(all_attributes=True).loc[feeder_branch_ids, "p1"].abs() > 1e-3).all()
+
+
+LU_COUPLER_ID = "1MITTE11 1MITTE12 1"
+LU_SPLIT_RELIEVED_LINE_IDS = {"1NORD_11 1MITTE11 1", "1MITTE12 1STADT11 1", "1MITTE12 1STADT11 2"}
+
+
+def _overloaded_lu_line_ids(net: Network, run_dc_analysis: bool) -> set[str]:
+    """Return the LU lines with a current limit violation in N-0 or in any LU line outage."""
+    lu_line_ids = [line_id for line_id in net.get_lines().index if line_id.startswith("1")]
+    analysis = pypowsybl.security.create_analysis()
+    analysis.add_single_element_contingencies(lu_line_ids)
+    result = analysis.run_dc(net) if run_dc_analysis else analysis.run_ac(net)
+    violations = result.limit_violations.reset_index()
+    return set(violations.loc[violations["subject_id"].isin(lu_line_ids), "subject_id"])
+
+
+def test_lu_ucte_grid_exports_xnode_injections_when_standalone() -> None:
+    net = create_lu_ucte_grid()
+
+    assert run_ac(net)[0].status_text == "Converged"
+    boundary_lines = net.get_boundary_lines(all_attributes=True)
+    assert boundary_lines["pairing_key"].to_dict() == {"1WEST_11 XBE_LU11 1": "XBE_LU11", "1OST__11 XDE_LU11 1": "XDE_LU11"}
+    assert boundary_lines["p"].to_numpy() == pytest.approx([16.0, 10.0], abs=0.1)
+    assert set(net.get_substations()["country"]) == {"LU"}
+
+
+@pytest.mark.parametrize("run_dc_analysis", [False, True], ids=["ac", "dc"])
+def test_lu_ucte_grid_n1_overloads_relieved_when_mitte_coupler_opens(run_dc_analysis: bool) -> None:
+    net = create_lu_ucte_grid()
+    assert net.get_switches().loc[LU_COUPLER_ID, "kind"] == "BREAKER"
+
+    assert _overloaded_lu_line_ids(net, run_dc_analysis) == LU_SPLIT_RELIEVED_LINE_IDS
+    net.update_switches(id=LU_COUPLER_ID, open=True)
+    assert _overloaded_lu_line_ids(net, run_dc_analysis) == set()
+
+
+def test_create_complex_grid_has_unpaired_lu_boundary_lines() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+
+    boundary_lines = net.get_boundary_lines(all_attributes=True).loc[["Dangling_LU_BE", "Dangling_LU_DE"]]
+    assert boundary_lines["pairing_key"].to_list() == ["XBE_LU11", "XDE_LU11"]
+    assert boundary_lines["voltage_level_id"].to_list() == ["VL_HV_gen", "VL_DE_1"]
+    assert not boundary_lines["paired"].any()
+    assert (boundary_lines[["p0", "q0"]] == 0.0).all().all()
+
+
+def test_complex_grid_merged_with_lu_ucte_grid_has_small_border_flow(complex_grid_merged_with_lu_ucte: Network) -> None:
+    net = complex_grid_merged_with_lu_ucte
+
+    assert run_ac(net)[0].status_text == "Converged"
+    boundary_lines = net.get_boundary_lines(all_attributes=True)
+    assert boundary_lines.loc[["Dangling_LU_BE", "Dangling_LU_DE"], "tie_line_id"].to_list() == [
+        "1WEST_11 XBE_LU11 1 + Dangling_LU_BE",
+        "1OST__11 XDE_LU11 1 + Dangling_LU_DE",
+    ]
+    # LU exports its share of the distributed slack: some flow over the border, but far below the 1000 A tie limits
+    assert boundary_lines.loc[["1WEST_11 XBE_LU11 1", "1OST__11 XDE_LU11 1"], "p"].to_numpy() == pytest.approx(
+        [16.5, 9.6], abs=1.0
+    )
+
+
+def test_complex_grid_merged_with_lu_ucte_grid_adds_no_n0_violation(complex_grid_merged_with_lu_ucte: Network) -> None:
+    standalone_net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+
+    standalone_violations = pypowsybl.security.create_analysis().run_ac(standalone_net).limit_violations
+    merged_violations = pypowsybl.security.create_analysis().run_ac(complex_grid_merged_with_lu_ucte).limit_violations
+    # The complex grid's only N-0 violation is its overloaded CH tie line, the merge must not add any
+    assert set(standalone_violations.index.get_level_values("subject_id")) == {"Dangling_outbound + Dangling_ch_inbound"}
+    assert merged_violations.index.equals(standalone_violations.index)
+
+
+def test_complex_grid_merged_with_lu_ucte_grid_n1_overloads_relieved_when_mitte_coupler_opens(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
+    net = complex_grid_merged_with_lu_ucte
+
+    assert _overloaded_lu_line_ids(net, run_dc_analysis=False) == LU_SPLIT_RELIEVED_LINE_IDS
+    net.update_switches(id=LU_COUPLER_ID, open=True)
+    assert _overloaded_lu_line_ids(net, run_dc_analysis=False) == set()
 
 
 def test_create_complex_grid_battery_hvdc_svc_3w_trafo_nonlinear_psts_vary_rho() -> None:

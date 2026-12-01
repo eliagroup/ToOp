@@ -7,8 +7,6 @@ This document holds the terminology, examples and the details that are to be con
 
 Note that this terminology is preliminary, we plan to rename them in a second refactor later.
 
-- **Optimized element**: A grid element that, if it exceeds a limit, should be healed to be below the
-  limit after the optimization
 - **LoadingConstraint:** How the optimization may treat the loading of a monitored element. It decides the artificial
   limit of the element, the solver does not read it directly. Elements that are not monitored do not appear in the
   loadflow results.

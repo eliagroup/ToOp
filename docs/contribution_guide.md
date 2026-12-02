@@ -322,6 +322,10 @@ The release process is automated through `.github/workflows/release.yaml`:
 4. Click "Run workflow" and select the appropriate branch
 5. The workflow will automatically determine the next version and create a tag
 
+## Discussing a feature / change
+
+The `docs/architecture` folder holds decision-drafts (and soon also decided) ADRs that describe major features or reworks. If you want to add a similar feature or discuss one, create a PR that edits or adds that major feature. We will then discuss the changes in the PR. For smaller changes or bugs, create an issue. 
+
 ## Getting Help
 
 If you have questions about contributing:

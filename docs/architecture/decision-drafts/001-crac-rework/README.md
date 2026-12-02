@@ -5,6 +5,7 @@ date: 2026-09-26
 decision-makers: []
 consulted: []
 informed: []
+depends_on: []
 ---
 
 # ADR-001: CRAC rework ToOp
@@ -37,12 +38,14 @@ From the area-settings, we translate within multiple steps towards the data form
 the DC and AC solver. The AC solver requires a N-1 definition json, which is first created in the
 importing based on the area settings, but then reworked during preprocessing to reflect only
 what is possible to compute in our DC solver at the moment. Furthermore, masks are created
-that first reflect the area settings and then later the final N-1 cases in the DC and AC solvers.
+that first reflect the area settings and then later the final N-1 cases in the DC and AC solvers. 
 
 Furthermore there is a naming conflict, "monitored" in ToOp terms means "optimized" in orao
 terms.
 
 The question is therefore how the CRAC definition for ToOp shall be structured.
+
+Once the rework is done, we can drop the masks logic such that both DC solver and AC validator just read the N-1 definition format. (Does this need a separate ADR?)
 
 ## Decision Drivers
 

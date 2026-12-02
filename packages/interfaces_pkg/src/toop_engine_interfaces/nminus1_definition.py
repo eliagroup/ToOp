@@ -21,7 +21,7 @@ from pathlib import Path
 from beartype.typing import Literal, Optional, Sequence, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from toop_engine_interfaces.asset_topology.asset_topology import MasterBusGroup
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.filesystem_helper import load_pydantic_model_fs, save_pydantic_model_fs
@@ -115,22 +115,57 @@ class SwitchMonitoringScope(str, Enum):
     PROTECTION = "protection"
 
 
+class LoadingConstraint(Enum):
+    """How the optimization may treat the loading of an element of the N-1 definition.
+
+    The importer derives the artificial limit of a branch from its loading constraint, and the DC solver monitors only
+    branches whose constraint is in MONITORED_CONSTRAINTS.
+
+    - ``RELIEVE``: the element is healed when it exceeds its limit.
+    - ``HOLD``: the element is not healed, but its loading must not rise.
+    - ``RELIEVE_HOLD``: the element is healed down to its physical limit when it exceeds it;
+    otherwise it is behaves like ``HOLD``
+    - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
+      the optimization neither heals nor limits it.
+    """
+
+    RELIEVE = "relieve"
+    HOLD = "hold"
+    RELIEVE_HOLD = "relieve_hold"
+    UNCONSTRAINED = "unconstrained"
+
+
+# The loading constraints of elements that are healed when they exceed their limit.
+RELIEVE_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraints of elements that must not be made worse.
+HOLD_CONSTRAINTS = frozenset({LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraints of branches the DC solver monitors, i.e. reports in its loadflow results.
+MONITORED_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraint of an element by its entries in the relieve and the hold mask, in that order.
+CONSTRAINT_BY_MASKS = {
+    (True, False): LoadingConstraint.RELIEVE,
+    (False, True): LoadingConstraint.HOLD,
+    (True, True): LoadingConstraint.RELIEVE_HOLD,
+    (False, False): LoadingConstraint.UNCONSTRAINED,
+}
+
+
 class MonitoredElement(GridElement):
     """A grid element that is observed during N-1 computation.
 
-    Extends :class:`GridElement` with an ``optimized`` flag and an optional ``monitoring_scope`` that
-    restricts which aspects are computed for switch elements.
+    Extends :class:`GridElement` with a ``loading_constraint`` and an optional ``monitoring_scope`` that restricts
+    which aspects are computed for switch elements.
 
     For ``kind="switch"``, ``None`` activates all three aspects (flow, angle, protection).
     Passing a ``frozenset`` restricts monitoring to those aspects only.
     For other kinds this field must remain ``None``.
     """
 
-    optimized: bool = True
-    """True if the element shall be healed when it exceeds its limit after the optimization."""
-
-    non_worsening: bool = False
-    """True if the element must not be made worse during the optimization."""
+    loading_constraint: LoadingConstraint = LoadingConstraint.RELIEVE
+    """Whether the element is healed when it exceeds its limit, must not be made worse, both or neither."""
 
     displayed: bool = True
     """Whether a grid element should be displayed in a user interface.
@@ -149,6 +184,32 @@ class MonitoredElement(GridElement):
     - A ``frozenset`` of :class:`SwitchMonitoringScope` values → monitor only those aspects.
     For other kinds this field must be ``None``.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_flags(cls, data: object) -> object:
+        """Reject the boolean flags that loading_constraint replaced, which would otherwise be ignored silently.
+
+        Parameters
+        ----------
+        data : object
+            The raw input of the model.
+
+        Returns
+        -------
+        object
+            The unchanged input.
+
+        Raises
+        ------
+        ValueError
+            If the input holds an ``optimized`` or ``non_worsening`` flag.
+        """
+        if isinstance(data, dict) and not {"optimized", "non_worsening"}.isdisjoint(data):
+            raise ValueError(
+                "The flags optimized and non_worsening were replaced by loading_constraint, see LoadingConstraint."
+            )
+        return data
 
 
 class Contingency(BaseModel):

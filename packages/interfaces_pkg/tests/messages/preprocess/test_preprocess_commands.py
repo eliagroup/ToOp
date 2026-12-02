@@ -15,6 +15,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     BaseImporterParameters,
     CgmesImporterParameters,
     Command,
+    DoubleLimits,
     LimitAdjustmentParameters,
     PreprocessParameters,
     ShutdownCommand,
@@ -71,6 +72,11 @@ def test_limit_adjustment_parameters():
         )
 
     assert params.model_dump_json() is not None
+
+
+def test_double_limits_rejects_unknown_field_when_extra_given() -> None:
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        DoubleLimits(lower=0.9, unknown_margin=0.1)
 
 
 def test_base_importer_parameters():

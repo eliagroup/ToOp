@@ -13,7 +13,7 @@ The importer sets the optimization limit of every monitored branch as the operat
 | `minimum_hold_limit` | Smallest artificial limit of hold branches. Keeps branches with a low or zero flow above 0. | 0.4 |
 | `hold_margin` | Margin added to the worst current of hold branches, and of cap branches that are held. Prevents numerical noise (e.g. 1e-10 above the limit) from counting as an overload, which would add a full overload count penalty. | 0.01 |
 
-`lower` must not exceed `upper`. With the defaults, relieve branches get their physical limit. Hold branches are limited to their worst current plus `hold_margin`, or to the `minimum_hold_limit` physical limit. For a `relieve_hold` branch, the margin never lifts the limit above the physical limit. Cap branches get the larger of the lower limit and their worst current plus `hold_margin`; `upper` and `minimum_hold_limit` do not apply to them.
+`lower` must not exceed `upper`. With the defaults, relieve branches get their physical limit. Hold branches are limited to their worst current plus `hold_margin`, or to the `minimum_hold_limit` physical limit. Cap branches get the larger of the lower limit and their worst current plus `hold_margin`; `upper` and `minimum_hold_limit` do not apply to them. For a `relieve_hold` or `cap` branch that is not overloaded, the margin never lifts the limit above the physical limit.
 
 ![Determination of the maximum load by double limits](images/double_limits_functionality.jpg){width=400}
 

@@ -61,6 +61,9 @@ def test_compute_artificial_limits_cap_allows_headroom_to_lower_limit_and_holds_
         (500.0, 800.0),  # below the lower limit -> lower limit
         (795.0, 802.95),  # just below the lower limit -> flow plus margin, as it exceeds the lower limit
         (850.0, 858.5),  # between lower and upper limit -> flow plus margin
+        (995.0, 1000.0),  # not overloaded -> the margin stops at the physical limit
+        (1000.0, 1000.0),  # at the physical limit -> physical limit
+        (1000.5, 1010.505),  # just overloaded -> flow plus margin, not clipped
         (1100.0, 1111.0),  # overloaded -> flow plus margin, not healed
     ]
     flow, expected = (list(column) for column in zip(*cases, strict=True))

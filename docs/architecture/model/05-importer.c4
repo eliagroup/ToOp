@@ -112,23 +112,25 @@ model {
             '
           }
         }
-        topologyModel = component 'Asset topology extraction' {
+        topologyModel = component 'get_master_asset_topology' {
+          link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_master_asset_topology 'get_master_asset_topology'
           description '
-            Extraction. The powsybl import reads its stations with the
-            node-breaker reader, pandapower nets have their own reader below --
-            which is the whole reason the rest of the engine never has to know
-            which framework parsed the file.
+            Extraction. The powsybl import reads each relevant station by the
+            topology kind of its voltage level, so one grid may mix both kinds;
+            pandapower nets have their own reader below -- which is the whole
+            reason the rest of the engine never has to know which framework
+            parsed the file.
           '
 
           busBreakerExtract = component 'get_bus_breaker_master_asset_topology' {
             #powsyblOnly
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_asset_topo.get_bus_breaker_master_asset_topology 'get_bus_breaker_master_asset_topology'
-            description 'Bus-breaker example grids of the tests, outside the import. Bays and busbars are inferred rather than read.'
+            description 'Bus-breaker voltage levels, e.g. from UCTE. Every bus-breaker bus is a busbar and every retained switch a coupler; no switch is added.'
           }
           nodeBreakerExtract = component 'get_node_breaker_master_asset_topology' {
             #powsyblOnly
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_node_breaker_master_asset_topology 'get_node_breaker_master_asset_topology'
-            description 'CGMES. Node-breaker source, walked as a station graph -- the richest input, and the one the model is shaped after.'
+            description 'Node-breaker voltage levels, e.g. from CGMES, walked as a station graph -- the richest input, and the one the model is shaped after.'
           }
           ppExtract = component 'get_master_asset_topology_from_network' {
             #pandapowerOnly

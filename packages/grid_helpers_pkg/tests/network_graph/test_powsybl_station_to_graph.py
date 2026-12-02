@@ -5,6 +5,7 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
+from dataclasses import replace
 from pathlib import Path
 
 import networkx as nx
@@ -27,7 +28,10 @@ from toop_engine_grid_helpers.network_graph.graph_to_asset_topo import (
     remove_double_connections,
 )
 from toop_engine_grid_helpers.network_graph.network_graph_helper_functions import add_suffix_to_duplicated_grid_model_id
-from toop_engine_grid_helpers.powsybl.example_grids import create_complex_grid_battery_hvdc_svc_3w_trafo
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
+)
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _build_runtime_switching_state,
     _get_busbar_sections_with_in_service,
@@ -42,6 +46,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import (
     _get_station_topology_frames,
     _get_structural_busbar_groups,
     get_helper_branches,
+    get_master_asset_topology,
     get_node_assets,
     get_node_breaker_master_asset_topology,
     get_node_breaker_topology_graph,
@@ -61,6 +66,7 @@ from toop_engine_interfaces.asset_topology.topology_conversion import (
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
+    ImporterParameters,
     RelevantStationRules,
 )
 
@@ -1036,3 +1042,25 @@ def test_create_complex_grid_battery_hvdc_svc_3w_trafo_asset_topo():
             assets_strict=False,
             busbars_strict=False,
         )
+
+
+def test_get_master_asset_topology_reads_node_and_bus_breaker_stations_when_grid_mixed(tmp_path: Path) -> None:
+    """Node-breaker voltage levels are read from their switch graph, bus-breaker ones from their bus-breaker buses."""
+    network = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    network.merge(create_lu_ucte_grid())
+    buses = network.get_buses(attributes=["voltage_level_id"])
+    masks = powsybl_masks.create_default_network_masks(network)
+    masks = replace(masks, relevant_subs=buses["voltage_level_id"].isin(["VL_HV_gen", "1MITTE1"]).to_numpy())
+    importer_parameters = ImporterParameters(
+        area_settings=AreaSettings(control_area=[""], view_area=[""], nminus1_area=[""]),
+        data_folder=tmp_path,
+        grid_model_file=tmp_path / "mixed_grid.xiidm",
+    )
+
+    master_data = get_master_asset_topology(network=network, network_masks=masks, importer_parameters=importer_parameters)
+
+    assert {bus_group.voltage_level_id for bus_group in master_data.bus_groups} == {"VL_HV_gen", "1MITTE1"}
+    asset_ids = [asset.grid_model_id for asset in master_data.branch_assets]
+    assert len(asset_ids) == len(set(asset_ids))
+    assert {"1NORD_11 1MITTE11 1", "1MITTE12 1STADT11 1"} <= set(asset_ids)
+    assert master_data.topology_id == "mixed_grid.xiidm"

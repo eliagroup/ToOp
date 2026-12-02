@@ -65,7 +65,7 @@ from toop_engine_interfaces.folder_structure import (
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
@@ -305,9 +305,9 @@ def get_paths(cfg: PipelineConfig) -> Tuple[Path, Path, Path, Path]:
 
 def prepare_importer_parameters(
     file_path: Path, data_folder: Path, area_settings: Optional[AreaSettings] = None
-) -> CgmesImporterParameters:
+) -> ImporterParameters:
     """
-    Build the importer parameters for a grid model file.
+    Build the importer parameters for a grid file of any format.
 
     Parameters
     ----------
@@ -320,8 +320,8 @@ def prepare_importer_parameters(
 
     Returns
     -------
-    CgmesImporterParameters
-        The importer parameters for the grid model file.
+    ImporterParameters
+        The importer parameters.
     """
     if area_settings is None:
         area_settings = AreaSettings(
@@ -333,11 +333,11 @@ def prepare_importer_parameters(
             cross_border_limits_n1=None,
         )
 
-    return CgmesImporterParameters(grid_model_file=file_path, data_folder=data_folder, area_settings=area_settings)
+    return ImporterParameters(grid_model_file=file_path, data_folder=data_folder, area_settings=area_settings)
 
 
 def run_preprocessing(
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     data_folder: Path,
     preprocessing_parameters: PreprocessParameters,
     is_pandapower_net: bool = False,
@@ -347,7 +347,7 @@ def run_preprocessing(
 
     Parameters
     ----------
-    importer_parameters : CgmesImporterParameters
+    importer_parameters : ImporterParameters
         Parameters required by the importer for file conversion.
     data_folder : Path
         Path to the folder where data files are stored and processed.
@@ -997,7 +997,7 @@ def run_dc_optimization_stage(
 
 def run_pipeline(
     pipeline_cfg: PipelineConfig,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     preprocessing_parameters: PreprocessParameters,
     dc_optim_config: DictConfig,
     ac_validation_cfg: DictConfig,
@@ -1013,7 +1013,7 @@ def run_pipeline(
     ----------
     pipeline_cfg : PipelineConfig
         Configuration object for the pipeline, containing paths and settings.
-    importer_parameters : CgmesImporterParameters
+    importer_parameters : ImporterParameters
         Parameters for the grid model importer, specifying the source grid model file and related options.
     preprocessing_parameters : PreprocessParameters
         Parameters for the preprocessing stage, controlling data preparation and transformation.

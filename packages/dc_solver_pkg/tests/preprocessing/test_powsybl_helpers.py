@@ -7,7 +7,6 @@
 
 import math
 from pathlib import Path
-from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -27,7 +26,12 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_tie_lines,
     get_trafos,
 )
-from toop_engine_grid_helpers.powsybl.example_grids import grouped_pst_grid_example, parallel_pst_example
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
+    grouped_pst_grid_example,
+    parallel_pst_example,
+)
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 
 
@@ -208,49 +212,56 @@ def test_get_tie_lines_empty():
     assert tie_lines.empty, "Expected no tie lines in IEEE 57 network"
 
 
-def test_get_tie_lines_hybrid(ucte_file: Path) -> None:
+def test_get_tie_lines_hybrid_names_ucte_tie_lines_by_id_when_no_cgmes_part(ucte_file: Path) -> None:
     net = pypowsybl.network.load(ucte_file)
     net._source_format = "hybrid"
-    tie_lines_orig = net.get_tie_lines(all_attributes=True)
-    with pytest.raises(ValueError, match="No CGMES sub-network"):
-        get_tie_lines(net)
 
-    with mock.patch("toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids", return_value=[]):
-        tie_lines = get_tie_lines(net)
+    tie_lines = get_tie_lines(net)
 
-    assert np.array_equal(tie_lines["name"].values, tie_lines_orig.index.values)
-
-    dangline_lines = net.get_boundary_lines(all_attributes=True)
-    with mock.patch(
-        "toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids",
-        return_value=dangline_lines.index.values.tolist(),
-    ):
-        tie_lines = get_tie_lines(net)
-
-    assert not np.array_equal(tie_lines["name"].values, tie_lines_orig.index.values)
+    assert np.array_equal(tie_lines["name"].values, net.get_tie_lines().index.values)
 
 
-def test_get_trafos_hybrid(ucte_file: Path) -> None:
+def test_get_tie_lines_hybrid_names_tie_lines_per_element_when_grids_merged() -> None:
+    """A tie line between the complex grid and the UCTE LU grid has a UCTE half, so it is named by its id."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    net._source_format = "hybrid"
+    names_d1 = net.get_boundary_lines(attributes=["name"])["name"]
+    non_ucte_tie_line = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]).loc[
+        "Dangling_outbound + Dangling_ch_inbound"
+    ]
+
+    tie_lines = get_tie_lines(net)
+
+    assert tie_lines.loc["1WEST_11 XBE_LU11 1 + Dangling_LU_BE", "name"] == "1WEST_11 XBE_LU11 1 + Dangling_LU_BE"
+    assert tie_lines.loc["Dangling_outbound + Dangling_ch_inbound", "name"] == (
+        names_d1[non_ucte_tie_line["boundary_line1_id"]] + " ## " + names_d1[non_ucte_tie_line["boundary_line2_id"]]
+    )
+
+
+def test_get_trafos_hybrid_names_ucte_trafos_by_element_name_or_id_when_no_cgmes_part(ucte_file: Path) -> None:
     net = pypowsybl.network.load(ucte_file)
     net._source_format = "hybrid"
     trafos_orig = net.get_2_windings_transformers(all_attributes=True)
-    with pytest.raises(ValueError, match="No CGMES sub-network"):
-        get_trafos(net)
 
-    with mock.patch("toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids", return_value=[]):
-        trafos = get_trafos(net)
+    trafos = get_trafos(net)
 
-    trafos_orig["ucte_name"] = trafos_orig.index.astype(str) + ": " + trafos_orig["elementName"]
-    assert np.array_equal(trafos["name"].values, trafos_orig["ucte_name"].values)
+    assert trafos.loc["D8SU1_11 D8SU1_21 1", "name"] == "D8SU1_11 D8SU1_21 1: Test 2WT 1"
+    # Without an element name and a name, a transformer is named by its id
+    assert trafos_orig.loc["0BBBBB5  0AAAAA2  1", ["elementName", "name"]].tolist() == ["", ""]
+    assert trafos.loc["0BBBBB5  0AAAAA2  1", "name"] == "0BBBBB5  0AAAAA2  1"
 
-    with mock.patch(
-        "toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids",
-        return_value=trafos_orig.index.values.tolist(),
-    ):
-        trafos = get_trafos(net)
 
-    trafos_orig["cgmes_name"] = trafos_orig["name"]
-    assert np.array_equal(trafos["name"].values, trafos_orig["cgmes_name"].values)
+def test_get_trafos_hybrid_names_trafo_by_id_when_it_has_neither_element_name_nor_name() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    net._source_format = "hybrid"
+    trafo_names = net.get_2_windings_transformers(attributes=["name"])["name"]
+    assert (trafo_names == "").all()
+
+    trafos = get_trafos(net)
+
+    assert np.array_equal(trafos.loc[trafo_names.index, "name"].values, trafo_names.index.values)
 
 
 def test_get_trafos_groups_parallel_psts() -> None:
@@ -368,44 +379,16 @@ def test_is_linear_pst_step_table_detects_variable_impedance() -> None:
     assert _is_linear_pst_step_table(non_linear_step_table) is False
 
 
-def test_get_lines_hybrid(ucte_file: Path) -> None:
-    net = pypowsybl.network.load(ucte_file)
+def test_get_lines_hybrid_names_lines_per_element_when_grids_merged() -> None:
+    """UCTE lines are named "<id>: <elementName>", the other lines by their name, or their id without one."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
     net._source_format = "hybrid"
-    lines_orig = net.get_lines(all_attributes=True)
-    with pytest.raises(ValueError, match="No CGMES sub-network"):
-        get_lines(net)
+    line_names = net.get_lines(attributes=["name"])["name"]
 
-    with mock.patch("toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids", return_value=[]):
-        lines = get_lines(net)
+    lines = get_lines(net)
 
-    lines_orig["ucte_name"] = lines_orig.index.astype(str) + ": " + lines_orig["elementName"]
-    assert np.array_equal(lines["name"].values, lines_orig["ucte_name"].values)
-
-    with mock.patch(
-        "toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers.get_cgmes_ids",
-        return_value=lines_orig.index.values.tolist(),
-    ):
-        lines = get_lines(net)
-
-    lines_orig["cgmes_name"] = lines_orig["name"]
-    assert np.array_equal(lines["name"].values, lines_orig["cgmes_name"].values)
-
-
-def test_get_cgmes_ids_hybrid(ucte_file: Path) -> None:
-    net = pypowsybl.network.load(ucte_file)
-    net._source_format = "hybrid"
-
-    from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import get_cgmes_ids
-
-    with pytest.raises(ValueError, match="No CGMES sub-network"):
-        get_cgmes_ids(net)
-
-    cgmes_net = pypowsybl.network.load(ucte_file)
-    cgmes_net._source_format = "CGMES"
-
-    net.get_sub_networks = mock.MagicMock(return_value=pd.Series(index=["some_sub_network_id"]))
-    net.get_sub_network = mock.MagicMock(return_value=cgmes_net)
-    # Mock the get_cgmes_ids function to return the line IDs
-    cgmes_ids = get_cgmes_ids(net)
-
-    assert np.array_equal(cgmes_ids, cgmes_net.get_identifiables().index.values)
+    assert lines.loc["1NORD_11 1MITTE11 1", "name"] == "1NORD_11 1MITTE11 1: Nord-Mitte"
+    non_ucte_names = line_names[~line_names.index.str.startswith("1")]
+    expected_names = non_ucte_names.where(non_ucte_names != "", non_ucte_names.index.to_series())
+    assert np.array_equal(lines.loc[non_ucte_names.index, "name"].values, expected_names.values)

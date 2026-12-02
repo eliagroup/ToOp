@@ -8,30 +8,50 @@
 """Defines the commands that can be sent to a preprocessing worker."""
 
 import uuid
+import warnings
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
+from beartype.typing import Annotated, Any, Final, Literal, Optional, TypeAlias, Union
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    NonNegativeFloat,
+    PositiveFloat,
+    PositiveInt,
+    Tag,
+    model_validator,
+)
 from toop_engine_interfaces.types import LimitCase
 
 # deactivate formatting for the region type definitions
 # fmt: off
-# As defined in
-# https://eepublicdownloads.entsoe.eu/clean-documents/Publications/SOC/Continental_Europe/
-# 150420_quality_of_datasets_and_calculations_3rd_edition.pdf
-UCTERegionType: TypeAlias = Literal[
-        "A","B","C","D","D1","D2","D4","D6","D7","D8","E","F","G","H","I","J","K","L",
-        "M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","0","2","_",
-    ]
+# The country code of a UCTE node, its first character, as the powsybl UCTE importer translates it to ISO 3166.
+# The X-node marker "X" has no country.
+UCTE_COUNTRY_CODES: Final[dict[str, str]] = {
+    "A": "AL", "B": "BE", "C": "CZ", "D": "DE", "E": "ES", "F": "FR", "G": "GR", "H": "HR", "I": "IT",
+    "J": "RS", "K": "DK", "L": "SI", "M": "HU", "N": "NL", "O": "AT", "P": "PT", "Q": "SK", "R": "RO",
+    "S": "CH", "T": "TR", "U": "UA", "V": "BG", "W": "BA", "Y": "MK", "Z": "PL", "0": "ME", "1": "LU",
+    "2": "MA", "3": "BY", "4": "RU", "5": "GB", "6": "LT", "7": "MD", "8": "SE", "9": "NO", "_": "XK",
+}
 
-# As defined by CGMES: ISO 3166
+UCTERegionType: TypeAlias = Literal[
+    "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","Y","Z",
+    "0","1","2","3","4","5","6","7","8","9","_",
+]
+
+# The TSO areas of Germany, stored by the powsybl UCTE importer in the substation extension entsoeArea
+EntsoeAreaType: TypeAlias = Literal["D1","D2","D4","D7","D8"]
+
+# ISO 3166
 CGMESRegionType: TypeAlias = Literal[
     "AL","AD","AM","AT","AZ","BY","BE","BA","BG","HR","CY","CZ","DK","EE","FI","FR",
     "GE","DE","GR","HU","IS","IE","IT","LV","LI","LT","LU","MT","MD","MC","ME","NL",
     "MK","NO","PL","PT","RO","RU","SM","RS","SK","SI","ES","SE","CH","TR","UA","GB","VA",
-    "HK"
+    "HK","MA","XK",
     ]
 
 # fmt: on
@@ -39,10 +59,9 @@ CGMESRegionType: TypeAlias = Literal[
 # Use the Empty string to select all regions
 AllCountriesRegionType: TypeAlias = Literal[""]
 
-# For artificial grids
-CustomRegionType: TypeAlias = Literal["S3"]
+# An area code: an ISO 3166 country code, a UCTE country code, an ENTSO-E area code or "" for all areas.
+RegionType: TypeAlias = Union[UCTERegionType, EntsoeAreaType, CGMESRegionType, AllCountriesRegionType]
 
-RegionType: TypeAlias = Union[UCTERegionType, CGMESRegionType, AllCountriesRegionType, CustomRegionType]
 GridModelType: TypeAlias = Literal["cgmes"]
 
 
@@ -131,7 +150,15 @@ class DoubleLimits(BaseModel):
 
 
 class AreaSettings(BaseModel):
-    """Setting related to the areas that are imported"""
+    """Setting related to the areas that are imported
+
+    Each area is a list of codes; an element belongs to the area if its substation matches any of them, whatever the
+    source format of the grid:
+
+    - an ISO 3166 country code (``"BE"``) or a UCTE country code (``"B"``) matches the country of the substation,
+    - an ENTSO-E area code (``"D8"``) matches the substation extension ``entsoeArea``,
+    - ``""`` matches every substation.
+    """
 
     control_area: list[RegionType]
     """The area in which switching can take place. Substations from this area will automatically
@@ -234,14 +261,12 @@ class BaseImporterParameters(BaseModel):
     grid_model_file: Path
     """The path to the input grid model file.
 
-    This file should contain the grid model in the format defined by the data_type,
-    for instance a .zip for CGMES data.
+    Any format powsybl loads, e.g. a .uct UCTE file, a CGMES .zip or an .xiidm file. One file may mix formats and
+    node-breaker and bus-breaker voltage levels.
     """
 
-    data_type: Final[GridModelType]
-    """The type of data that is being imported.
-
-    This will determine the importer that is used to load the data."""
+    data_type: Optional[GridModelType] = None
+    """Deprecated. Retained for backward compatibility and ignored; the import does not depend on the grid format."""
 
     ignore_list_file: Optional[Path] = None
     """The path to the ignore lists if present
@@ -355,11 +380,30 @@ class BaseImporterParameters(BaseModel):
     the setting should match the ``contingency_propagation`` of the AC optimizer that runs on the imported grid."""
 
 
-class CgmesImporterParameters(BaseImporterParameters):
-    """Parameters to start an import data from a CGMES file.
+class ImporterParameters(BaseImporterParameters):
+    """Parameters to import a grid of any format.
 
-    This will utilize powsybl and the powsybl backend to the loadflow solver.
+    The import decides per voltage level how to read its stations: node-breaker voltage levels from their switch graph,
+    bus-breaker voltage levels from their bus-breaker buses and switches. It never adds switches to the grid.
     """
+
+
+class CgmesImporterParameters(ImporterParameters):
+    """Deprecated, use :class:`ImporterParameters`. Keeps the former CGMES default area settings."""
+
+    @model_validator(mode="after")
+    def warn_deprecated(self) -> "CgmesImporterParameters":
+        """Warn that the CGMES importer parameters are deprecated.
+
+        Returns
+        -------
+        CgmesImporterParameters
+            The unchanged model.
+        """
+        warnings.warn(
+            "CgmesImporterParameters is deprecated, use ImporterParameters instead", DeprecationWarning, stacklevel=2
+        )
+        return self
 
     area_settings: AreaSettings = AreaSettings(
         control_area=["BE"],
@@ -478,11 +522,39 @@ class PreprocessParameters(BaseModel):
     Larger reactances, also negative ones, are kept. If 0, no replacement is done. Only used by the Powsybl backend."""
 
 
+def _importer_parameters_tag(value: Any) -> str:  # noqa: ANN401
+    """Return the tag of the importer parameters class for the deprecated ``data_type``, or ``"any"`` without one.
+
+    Parameters
+    ----------
+    value : Any
+        The raw input or an importer parameters instance.
+
+    Returns
+    -------
+    str
+        ``"cgmes"`` for the deprecated CGMES parameters, ``"any"`` otherwise.
+    """
+    data_type = value.get("data_type") if isinstance(value, dict) else getattr(value, "data_type", None)
+    return "cgmes" if data_type == "cgmes" else "any"
+
+
+# Importer parameters as they are stored and sent. Inputs with the deprecated ``data_type`` "cgmes" validate into the
+# deprecated CGMES parameters, which keep their former default area settings.
+AnyImporterParameters: TypeAlias = Annotated[
+    Union[
+        Annotated[ImporterParameters, Tag("any")],
+        Annotated[CgmesImporterParameters, Tag("cgmes")],
+    ],
+    Discriminator(_importer_parameters_tag),
+]
+
+
 class StartPreprocessingCommand(BaseModel):
     """A command to launch a preprocessing run of a timestep upon reception."""
 
-    importer_parameters: CgmesImporterParameters
-    """The parameters to the importer"""
+    importer_parameters: AnyImporterParameters
+    """The parameters to the importer."""
 
     preprocess_parameters: PreprocessParameters = PreprocessParameters()
     """Parameters required for preprocessing independent of the data source"""

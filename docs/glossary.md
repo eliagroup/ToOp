@@ -54,10 +54,25 @@ In the solver, a *sub* is the node of a relevant station with its local branches
 - **Variants in use:** station, substation, sub. Prefer *bus group* in asset-topology code and *sub* only in solver dimension names.
 - **See:** [Asset topology](interfaces/asset_topology.md#bus-group-identity-and-asset-scope), [bus-group identity](dc_solver/preprocessing.md#bus-group-identity).
 
+### Area settings / control area / view area / N-1 area
+
+The *control area* holds the stations the optimizer may switch, the *view area* the branches it monitors for overloads, the
+*N-1 area* the elements it outages. Each area is a list of codes, matched exactly against the station of an element, whatever
+the source format of the grid:
+
+- an ISO 3166 country code (`BE`, `DE`) or a UCTE country code (`B`, `D`) matches the country of the substation,
+- an ENTSO-E area code (`D2`, `D4`, `D7`, `D8`) matches the TSO area of a German substation.
+
+A list is a union: `["D8", "B", "LU"]` selects the 50Hertz area, Belgium and Luxembourg.
+
+- **Code:** `AreaSettings`; `RegionType`; the ENTSO-E area code is the powsybl substation extension `entsoeArea`.
+
 ### Busbar (physical vs electrical)
 
 A *physical busbar* is a `Busbar` inside a bus group. An *electrical busbar* is what remains after closed couplers are merged.
 The optimizer splits a station into at most two electrical busbars, called the A and B side.
+In a node-breaker voltage level the physical busbars are the busbar sections; in a bus-breaker voltage level every bus-breaker bus
+is a physical busbar, including the nodes between the switches of a bay.
 
 - **Code:** `Busbar`, `RuntimeBusbar`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
@@ -140,6 +155,7 @@ to the same outage group.
 
 The outage of a physical busbar. It propagates over closed non-breaker couplers and is then expressed as branch outages plus
 injection changes, without islanding the grid. It can count as an N-1 case or as a separate penalty.
+The area settings select busbar sections only; a bus-breaker bus is outaged only when an input N-1 definition lists it.
 
 - **Code:** `SolverConfig.enable_bb_outages`, `bb_outage_as_nminus1`, `clip_bb_outage_penalty`; `RelBBOutageData`, `NonRelBBOutageData`;
   mask `busbar_for_nminus1`; metrics `bb_outage_*`.
@@ -222,9 +238,11 @@ contingency).
 
 ### Relevant substation
 
-A station at which the optimizer may apply split actions.
+A station at which the optimizer may apply split actions. A station in the control area is relevant if it has at least one
+breaker, enough physical busbars and enough connected branches and elements; the same rules apply to node-breaker and bus-breaker
+voltage levels.
 
-- **Code:** mask `relevant_subs`; `NetworkData.relevant_node_mask`; pruned by `remove_relevant_subs` during DC preprocessing.
+- **Code:** mask `relevant_subs`; `RelevantStationRules`; `NetworkData.relevant_node_mask`; pruned by `remove_relevant_subs` during DC preprocessing.
 - **Caution:** the set after DC preprocessing can be smaller than the importer mask (see [open questions](#open-questions)).
 
 ### Split and unsplit

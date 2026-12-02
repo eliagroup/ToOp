@@ -21,13 +21,14 @@ import pandapower
 import pandas as pd
 import pypowsybl
 import structlog
-from beartype.typing import Dict, List, Literal, Optional
+from beartype.typing import Dict, List, Literal, Optional, Sequence, get_args
 from fsspec import AbstractFileSystem
 from pandapower.converter.matpower import to_mpc
 from pypowsybl.loadflow import ComponentStatus
 from pypowsybl.network import Network
 from pypowsybl.report import ReportNode
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import UCTE_COUNTRY_CODES, EntsoeAreaType
 
 logger = structlog.get_logger(__name__)
 
@@ -262,6 +263,40 @@ def get_voltage_level_with_region(
     if ["region"] == attributes:
         voltage_level = voltage_level[["region"]]
     return voltage_level
+
+
+def get_voltage_level_ids_in_area(network: Network, area_codes: Sequence[str]) -> pd.Index:
+    """Get the voltage levels whose substation matches any of the area codes.
+
+    Every code is matched exactly, independent of the source format of the grid:
+
+    - an ISO 3166 country code (``"BE"``) or a UCTE country code (``"B"``) matches the substation country,
+    - an ENTSO-E area code (``"D8"``) matches the substation extension ``entsoeArea``,
+    - ``""`` matches every substation.
+
+    Parameters
+    ----------
+    network: Network
+        The network to search.
+    area_codes: Sequence[str]
+        The area codes, see ``AreaSettings``.
+
+    Returns
+    -------
+    pd.Index
+        The ids of the voltage levels in the area, in the order of ``network.get_voltage_levels()``.
+    """
+    voltage_levels = network.get_voltage_levels(attributes=["substation_id"])
+    if "" in area_codes:
+        return voltage_levels.index
+    entsoe_area_codes = set(get_args(EntsoeAreaType))
+    countries = {UCTE_COUNTRY_CODES.get(code, code) for code in area_codes if code not in entsoe_area_codes}
+    substation_countries = network.get_substations(attributes=["country"])["country"]
+    substations_in_area = set(substation_countries.index[substation_countries.isin(countries)])
+    entsoe_areas = network.get_extensions("entsoeArea")
+    if not entsoe_areas.empty:
+        substations_in_area |= set(entsoe_areas.index[entsoe_areas["code"].isin(set(area_codes) & entsoe_area_codes)])
+    return voltage_levels.index[voltage_levels["substation_id"].isin(substations_in_area)]
 
 
 def change_dangling_to_tie(dangling_lines: pd.DataFrame, station_elements: pd.DataFrame) -> pd.DataFrame:

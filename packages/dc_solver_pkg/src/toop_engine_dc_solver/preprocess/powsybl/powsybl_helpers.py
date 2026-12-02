@@ -122,34 +122,54 @@ def add_missing_branch_model_columns(branches: pd.DataFrame) -> pat.DataFrame[Br
     return normalized_branches[branch_template.columns]
 
 
-def get_cgmes_ids(merged_net: Network) -> list[str]:
-    """Get the CGMES IDs from the merged network.
+def has_ucte_element_name(elements: pd.DataFrame, element_name_column: str = "elementName") -> np.ndarray:
+    """Return which elements carry a UCTE element name.
 
-    This function looks for the sub-network with CGMES format and returns the IDs of the elements in that sub-network.
+    UCTE stores the names of lines, transformers and boundary lines in the property elementName. In a grid that merges
+    formats, only elements from UCTE can have it; powsybl reports a missing property as an empty string.
 
     Parameters
     ----------
-    merged_net: Network
-        The merged powsybl network containing sub-networks of different formats.
+    elements : pd.DataFrame
+        The elements, with all attributes.
+    element_name_column : str
+        The column of the UCTE element name.
 
     Returns
     -------
-    list[str]
-        The list of CGMES IDs from the CGMES sub-network.
+    np.ndarray
+        True for the elements with a non-empty UCTE element name.
     """
-    cgmes_nets = []
-    for sub_net_id in merged_net.get_sub_networks().index.values:
-        sub_net = merged_net.get_sub_network(sub_net_id)
-        if sub_net._source_format == "CGMES":
-            cgmes_nets.append(sub_net)
-    if len(cgmes_nets) == 0:
-        raise ValueError("No CGMES sub-network found in the merged network.")
-    if len(cgmes_nets) > 1:
-        logger.warning(
-            f"Multiple CGMES sub-networks found in the merged network. Returning IDs from the first one. "
-            f"Sub-network IDs: {[net.get_id() for net in cgmes_nets]}"
-        )
-    return cgmes_nets[0].get_identifiables().index.tolist()
+    if element_name_column not in elements.columns:
+        return np.zeros(len(elements), dtype=bool)
+    element_names = elements[element_name_column]
+    return (element_names.notna() & (element_names != "")).to_numpy(dtype=bool)
+
+
+def get_display_names(elements: pd.DataFrame, element_name_column: str) -> np.ndarray:
+    """Name elements of a grid that merges formats, element by element.
+
+    An element with a UCTE element name is named ``"<id>: <element name>"``, any other element by its name, or by its id
+    if it has no name.
+
+    Parameters
+    ----------
+    elements : pd.DataFrame
+        The elements, with the column ``name`` and, if any element is from UCTE, the element name column.
+    element_name_column : str
+        The column of the UCTE element name.
+
+    Returns
+    -------
+    np.ndarray
+        The display name of every element.
+    """
+    names = elements["name"].fillna("")
+    own_names = np.where(names != "", names, elements.index)
+    is_ucte = has_ucte_element_name(elements, element_name_column)
+    if not is_ucte.any():
+        return own_names
+    return np.where(is_ucte, elements.index + ": " + elements[element_name_column].fillna(""), own_names)
 
 
 def get_p_max(net: Network, fillna: float = 99999.0) -> pd.DataFrame:
@@ -304,11 +324,7 @@ def get_trafos(net: Network, net_pu: Optional[Network] = None) -> pat.DataFrame[
     elif net._source_format == "CGMES":
         trafos["name"] = trafos.name
     elif net._source_format == "hybrid":
-        cgmes_ids = get_cgmes_ids(net)
-        is_cgmes = trafos.index.isin(cgmes_ids)
-        ucte_name = trafos.index + ": " + trafos.elementName
-        cgmes_name = trafos.name
-        trafos["name"] = np.where(is_cgmes, cgmes_name, ucte_name)
+        trafos["name"] = get_display_names(trafos, "elementName")
 
     else:
         trafos["name"] = (
@@ -499,11 +515,10 @@ def get_tie_lines(net: Network, net_pu: Optional[Network] = None) -> pat.DataFra
     elif net._source_format == "CGMES":
         tie_lines["name"] = tie_lines["name_d1"] + " ## " + tie_lines["name_d2"]
     elif net._source_format == "hybrid":
-        cgmes_ids = get_cgmes_ids(net)
-        is_cgmes = tie_lines.boundary_line1_id.isin(cgmes_ids) | tie_lines.boundary_line2_id.isin(cgmes_ids)
-        ucte_name = tie_lines.index
-        cgmes_name = tie_lines["name_d1"] + " ## " + tie_lines["name_d2"]
-        tie_lines["name"] = np.where(is_cgmes, cgmes_name, ucte_name)
+        is_ucte = has_ucte_element_name(tie_lines, "elementName_nopu_d1") | has_ucte_element_name(
+            tie_lines, "elementName_nopu_d2"
+        )
+        tie_lines["name"] = np.where(is_ucte, tie_lines.index, tie_lines["name_d1"] + " ## " + tie_lines["name_d2"])
     else:
         tie_lines["name"] = (
             tie_lines["bus_breaker_bus_id_nopu_d1"]
@@ -554,11 +569,7 @@ def get_lines(net: Network, net_pu: Optional[Network] = None) -> pat.DataFrame[B
     elif net._source_format == "CGMES":
         lines["name"] = lines.name
     elif net._source_format == "hybrid":
-        cgmes_ids = get_cgmes_ids(net)
-        is_cgmes = lines.index.isin(cgmes_ids)
-        ucte_name = lines.index + ": " + lines.elementName_nopu
-        cgmes_name = lines.name
-        lines["name"] = np.where(is_cgmes, cgmes_name, ucte_name)
+        lines["name"] = get_display_names(lines, "elementName_nopu")
     else:
         lines["name"] = (
             lines["bus_breaker_bus1_id_nopu"]

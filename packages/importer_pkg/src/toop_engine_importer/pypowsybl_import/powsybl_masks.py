@@ -23,25 +23,25 @@ from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool
 from pypowsybl.network.impl.network import Network
-from toop_engine_grid_helpers.powsybl.powsybl_helpers import sort_powsybl_element_frame_by_id
+from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
+    get_voltage_level_ids_in_area,
+    sort_powsybl_element_frame_by_id,
+)
 from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, TRAFO3W_LEG_SUFFIXES
 from toop_engine_importer.contingency_from_power_factory.contingency_from_file import (
     get_contingencies_from_file,
     match_contingencies,
     match_contingencies_with_suffix,
 )
-from toop_engine_importer.pypowsybl_import.cgmes.cgmes_toolset import get_region_for_df
-from toop_engine_importer.pypowsybl_import.cgmes.powsybl_masks_cgmes import get_switchable_buses_cgmes
 from toop_engine_importer.pypowsybl_import.contingency_from_file.contingency_file_models import ContingencyImportSchema
 from toop_engine_importer.pypowsybl_import.contingency_from_file.helper_functions import get_all_element_names
+from toop_engine_importer.pypowsybl_import.relevant_stations import get_switchable_buses
 from toop_engine_interfaces.filesystem_helper import save_numpy_filesystem
 from toop_engine_interfaces.folder_structure import (
     NETWORK_MASK_NAMES,
     PREPROCESSING_PATHS,
 )
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    CgmesImporterParameters,
-)
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import ImporterParameters
 from toop_engine_interfaces.network_masks import NetworkMasks, create_default_network_masks
 
 logger = structlog.get_logger(__name__)
@@ -80,29 +80,32 @@ def log_branch_mask_exclusions(
         )
 
 
-def get_mask_for_area_codes(element_df: pd.DataFrame, area_codes: list[str], *columns: str) -> np.ndarray:
-    """Return the mask for the given area codes.
+def get_mask_for_area_codes(
+    network: Network, element_df: pd.DataFrame, area_codes: list[str], *voltage_level_columns: str
+) -> np.ndarray:
+    """Return the mask of the elements with a voltage level in the area.
 
     Parameters
     ----------
+    network: Network
+        The network of the elements.
     element_df: pd.DataFrame
-        The DataFrame to get the mask from. Must contain the column "column"."
+        The elements, with the voltage level id columns.
     area_codes: list[str]
-        The area codes to consider. e.g. ["D2", "D4", "D7", "D8"] for Germany.
-    columns: str
-        The columns to check for the area codes. If you check multiple columns their results are "or"ed
+        The area codes, see ``AreaSettings``, e.g. ``["D8", "B", "LU"]``.
+    voltage_level_columns: str
+        The voltage level id columns to check. If you check multiple columns their results are "or"ed
 
     Returns
     -------
     mask: np.ndarray
-        The mask for the given area codes.
+        True for the elements with at least one of the voltage levels in the area.
     """
-    if element_df.empty:
-        return np.array([], dtype=bool)
+    voltage_level_ids_in_area = get_voltage_level_ids_in_area(network, area_codes)
     area_mask = np.zeros(len(element_df), dtype=bool)
-    for column in columns:
-        area_mask |= element_df[column].str.startswith(tuple(area_codes))
-    return area_mask.values
+    for column in voltage_level_columns:
+        area_mask |= element_df[column].isin(voltage_level_ids_in_area).to_numpy(dtype=bool)
+    return area_mask
 
 
 def validate_network_masks(network_masks: NetworkMasks, default_mask: NetworkMasks) -> bool:
@@ -175,7 +178,7 @@ def get_border_line_mask(
     side_1_in_area: Bool[np.ndarray, " n_lines"],
     side_2_in_area: Bool[np.ndarray, " n_lines"],
     hv_line_mask: Bool[np.ndarray, " n_lines"],
-    area_codes: list[str],
+    voltage_level_ids_in_area: pd.Index,
 ) -> tuple[Bool[np.ndarray, " n_lines"], Bool[np.ndarray, " n_lines"]]:
     """Filter border lines in UCTE.
 
@@ -198,8 +201,8 @@ def get_border_line_mask(
         Boolean array of length n_lines that depicts if the side 2 is inside the border
     hv_line_mask: Bool[np.ndarray, " n_lines"]
         Boolean array of length n_lines that depicts if the line is high voltage
-    area_codes: list[str]
-        A list of area codes that are considered as part of the network
+    voltage_level_ids_in_area: pd.Index
+        The voltage levels that are considered as part of the area
 
     Returns
     -------
@@ -230,7 +233,7 @@ def get_border_line_mask(
         if n_areas >= min_areas_to_be_border:
             # If the line connects less than 2 areas, it is not a border line. This can be the case
             # e.g. for DC lines that are modeled as gens
-            in_area = lines_in_area.str.startswith(tuple(area_codes))
+            in_area = lines_in_area.isin(voltage_level_ids_in_area)
             if all(in_area):
                 inner_border_line_idx.extend(lines_in_area.index[in_area])
                 # These are lines that connect different TSO-areas inside the same optimized region.
@@ -244,7 +247,7 @@ def get_border_line_mask(
 def update_line_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the line masks in NetworkMasks for the given network state and import parameters.
@@ -255,7 +258,7 @@ def update_line_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters of the current import, containing nminus1_area, control_area,
         cutoffvoltage and border_line_weight
     blacklisted_ids: list[str]
@@ -276,13 +279,11 @@ def update_line_masks(
 
     lines_with_limits = get_element_has_limits_mask(network, lines_df)
 
-    lines_df = get_region_for_df(df=lines_df, network=network)
-    region_colums = ["region_1", "region_2"]
-
-    side_1_in_n1_area = get_mask_for_area_codes(lines_df, importer_parameters.area_settings.nminus1_area, region_colums[0])
-    side_2_in_n1_area = get_mask_for_area_codes(lines_df, importer_parameters.area_settings.nminus1_area, region_colums[1])
-    side_1_in_view_area = get_mask_for_area_codes(lines_df, importer_parameters.area_settings.view_area, region_colums[0])
-    side_2_in_view_area = get_mask_for_area_codes(lines_df, importer_parameters.area_settings.view_area, region_colums[1])
+    area_settings = importer_parameters.area_settings
+    side_1_in_n1_area = get_mask_for_area_codes(network, lines_df, area_settings.nminus1_area, "voltage_level1_id")
+    side_2_in_n1_area = get_mask_for_area_codes(network, lines_df, area_settings.nminus1_area, "voltage_level2_id")
+    side_1_in_view_area = get_mask_for_area_codes(network, lines_df, area_settings.view_area, "voltage_level1_id")
+    side_2_in_view_area = get_mask_for_area_codes(network, lines_df, area_settings.view_area, "voltage_level2_id")
 
     # Create N-1 and optimization masks based on nminus1_area and view_area
     nminus1_area_mask = side_1_in_n1_area | side_2_in_n1_area
@@ -302,7 +303,7 @@ def update_line_masks(
 
     # Create disconnectable mask based on control_area
     control_area_mask = get_mask_for_area_codes(
-        lines_df, importer_parameters.area_settings.control_area, region_colums[0], region_colums[1]
+        network, lines_df, area_settings.control_area, "voltage_level1_id", "voltage_level2_id"
     )
     is_disconnectable = _is_disconnectable(network=network, grid_model_id=lines_df.index.tolist())
     disconnectable_mask = control_area_mask & hv_line_mask & is_disconnectable
@@ -335,7 +336,7 @@ def update_line_masks(
         side_1_in_n1_area,
         side_2_in_n1_area,
         hv_line_mask,
-        area_codes=importer_parameters.area_settings.nminus1_area,
+        voltage_level_ids_in_area=get_voltage_level_ids_in_area(network, importer_parameters.area_settings.nminus1_area),
     )
     # Lines leaving the n-1 area must not get worse, but are not healed. With border_line_factors set, limits are
     # derived from the loadflow later, so lines without limits are included as well.
@@ -414,7 +415,7 @@ def get_tie_line_has_limits_mask(network: Network, tie_line_df: pd.DataFrame) ->
 def update_trafo_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the trafo masks in the NetworkMasks for the given network state and import parameters.
@@ -425,7 +426,7 @@ def update_trafo_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
         The import parameters including nminus1_area, cutoff_voltage and optionally dso_trafo_factors and dso_trafo_weight
     blacklisted_ids: list[str]
         The ids of the branches that are blacklisted.
@@ -457,17 +458,10 @@ def update_trafo_masks(
     trafos_with_limits = get_element_has_limits_mask(network, trafos_df)
 
     # Create N-1 and optimization masks based on nminus1_area
-    trafos_df = get_region_for_df(df=trafos_df, network=network)
-    region_colums = ["region_1", "region_2"]
-    nminus1_area_mask = get_mask_for_area_codes(
-        trafos_df, importer_parameters.area_settings.nminus1_area, region_colums[0], region_colums[1]
-    )
-    control_area_mask = get_mask_for_area_codes(
-        trafos_df, importer_parameters.area_settings.control_area, region_colums[0], region_colums[1]
-    )
-    view_area_mask = get_mask_for_area_codes(
-        trafos_df, importer_parameters.area_settings.view_area, region_colums[0], region_colums[1]
-    )
+    sides = ("voltage_level1_id", "voltage_level2_id")
+    nminus1_area_mask = get_mask_for_area_codes(network, trafos_df, importer_parameters.area_settings.nminus1_area, *sides)
+    control_area_mask = get_mask_for_area_codes(network, trafos_df, importer_parameters.area_settings.control_area, *sides)
+    view_area_mask = get_mask_for_area_codes(network, trafos_df, importer_parameters.area_settings.view_area, *sides)
     is_disconnectable = _is_disconnectable(network=network, grid_model_id=trafos_df.index.tolist())
     disconnectable_mask = control_area_mask & hv_trafos & is_disconnectable & ~is_3w_lower_leg
     control_area_hv_trafo_mask = control_area_mask & hv_trafos
@@ -555,7 +549,7 @@ def update_trafo_masks(
 def update_bus_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the bus masks for the network.
@@ -566,7 +560,7 @@ def update_bus_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters including control_area and cutoff_voltage
     blacklisted_ids: list[str]
         Blacklisted ids that should be excluded from relevant_subs when they match station/voltage-level ids.
@@ -579,7 +573,7 @@ def update_bus_masks(
     buses = network.get_buses()
     busbar_sections = network.get_busbar_sections(attributes=["bus_id", "voltage_level_id"])
     relevant_subs = buses.index.isin(
-        get_switchable_buses_cgmes(
+        get_switchable_buses(
             net=network,
             area_codes=importer_parameters.area_settings.control_area,
             cutoff_voltage=importer_parameters.area_settings.cutoff_voltage,
@@ -587,12 +581,11 @@ def update_bus_masks(
             relevant_station_rules=importer_parameters.relevant_station_rules,
         )
     )
-    substation_ids = buses["name"].str[:-2].values
-    busbar_sections = get_region_for_df(df=busbar_sections, network=network)
+    # Stations are blacklisted by voltage level id or by the bus name without its "_<n>" suffix
+    substation_ids = buses["voltage_level_id"].values
+    bus_name_stems = buses["name"].str[:-2].values
     busbar_area_mask = get_mask_for_area_codes(
-        busbar_sections,
-        importer_parameters.area_settings.nminus1_area,
-        "region",
+        network, busbar_sections, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
     if importer_parameters.select_by_voltage_level_id_list is None:
@@ -608,10 +601,10 @@ def update_bus_masks(
             .to_numpy(dtype=bool)
         )
 
-    blacklisted_substations = np.isin(substation_ids, blacklisted_ids)
+    blacklisted_substations = np.isin(substation_ids, blacklisted_ids) | np.isin(bus_name_stems, blacklisted_ids)
     relevant_subs = relevant_subs & ~blacklisted_substations
-    busbar_substation_ids = pd.Series(substation_ids, index=buses.index).reindex(busbar_sections["bus_id"]).to_numpy()
-    busbar_for_nminus1 = np.logical_and(busbar_for_nminus1, ~np.isin(busbar_substation_ids, blacklisted_ids))
+    busbar_blacklisted = pd.Series(blacklisted_substations, index=buses.index).reindex(busbar_sections["bus_id"])
+    busbar_for_nminus1 = np.logical_and(busbar_for_nminus1, ~busbar_blacklisted.fillna(False).to_numpy(dtype=bool))
 
     return replace(
         network_masks,
@@ -623,7 +616,7 @@ def update_bus_masks(
 def update_tie_and_dangling_line_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the dangling line and tie line masks in the NetworkMasks for the given network and import parameters.
@@ -637,7 +630,7 @@ def update_tie_and_dangling_line_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage and border_line_weight
     blacklisted_ids: list[str]
         The ids that should be excluded from masks.
@@ -657,10 +650,8 @@ def update_tie_and_dangling_line_masks(
         get_voltage_from_voltage_level_id(network, dangling_lines_df["voltage_level_id"])
         >= importer_parameters.area_settings.cutoff_voltage
     )
-    dangling_lines_df = get_region_for_df(df=dangling_lines_df, network=network)
-    region_colums = ["region"]
     nminus1_area_dangling_mask = get_mask_for_area_codes(
-        dangling_lines_df, importer_parameters.area_settings.nminus1_area, region_colums[0]
+        network, dangling_lines_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
     # This includes dangling lines that can be considered branches (part of tielines)
@@ -740,7 +731,7 @@ def update_tie_and_dangling_line_masks(
 def update_load_and_generation_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the load and generation masks.
@@ -751,7 +742,7 @@ def update_load_and_generation_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage
     blacklisted_ids: list[str]
         The ids that should be excluded from masks.
@@ -764,17 +755,13 @@ def update_load_and_generation_masks(
     generators_df = network.get_generators(attributes=["voltage_level_id"])
     load_df = network.get_loads(attributes=["voltage_level_id"])
 
-    generators_df = get_region_for_df(df=generators_df, network=network)
-    load_df = get_region_for_df(df=load_df, network=network)
-    region_colums = ["region"]
-
     # Update Generator masks
     generator_hv_mask = (
         get_voltage_from_voltage_level_id(network, generators_df.voltage_level_id)
         >= importer_parameters.area_settings.cutoff_voltage
     )
     generator_nminus1_mask = generator_hv_mask & get_mask_for_area_codes(
-        generators_df, importer_parameters.area_settings.nminus1_area, region_colums[0]
+        network, generators_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
     # Update Load masks
@@ -783,7 +770,7 @@ def update_load_and_generation_masks(
         >= importer_parameters.area_settings.cutoff_voltage
     )
     load_nminus1_mask = load_hv_mask & get_mask_for_area_codes(
-        load_df, importer_parameters.area_settings.nminus1_area, region_colums[0]
+        network, load_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
     blacklisted_generators = generators_df.index.isin(blacklisted_ids)
@@ -802,7 +789,7 @@ def update_load_and_generation_masks(
 def update_switch_masks(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the switch masks.
@@ -816,7 +803,7 @@ def update_switch_masks(
         The network mask object to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage
     blacklisted_ids: list[str]
         The ids that should be excluded from masks.
@@ -828,14 +815,14 @@ def update_switch_masks(
     """
     # Load relevant data
     switch_df = network.get_switches(attributes=["voltage_level_id"])
-    switch_df = get_region_for_df(df=switch_df, network=network)
-    region_colums = ["region"]
     switch_hv_mask = (
         get_voltage_from_voltage_level_id(network, switch_df["voltage_level_id"])
         >= importer_parameters.area_settings.cutoff_voltage
     )
     switch_with_limits = get_element_has_limits_mask(network, switch_df)
-    nminus1_area_mask = get_mask_for_area_codes(switch_df, importer_parameters.area_settings.nminus1_area, region_colums[0])
+    nminus1_area_mask = get_mask_for_area_codes(
+        network, switch_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
+    )
 
     blacklisted_switches = switch_df.index.isin(blacklisted_ids)
     relieve_mask = nminus1_area_mask & switch_hv_mask & switch_with_limits & ~blacklisted_switches
@@ -850,7 +837,7 @@ def update_switch_masks(
 def make_masks(
     network: Network,
     slack_id: str,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     filesystem: AbstractFileSystem = None,
     blacklisted_ids: list[str] | None = None,
 ) -> NetworkMasks:
@@ -862,7 +849,7 @@ def make_masks(
         The network to get the masks for.
     slack_id: str
         The id of the slack bus in the network. This is needed to exclude the slack bus from the relevant_subs mask.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters including control_area, nminus1_area, cutoff_voltage
         Optional: border_line_factors, border_line_weight, dso_trafo_factors, dso_trafo_weight
     filesystem: AbstractFileSystem
@@ -1000,7 +987,7 @@ def remove_slack_busbar_sections(network_masks: NetworkMasks, network: Network, 
 def update_masks_from_power_factory_contingency_list_file(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     filesystem: AbstractFileSystem,
     process_multi_outages: bool = False,
 ) -> NetworkMasks:
@@ -1015,7 +1002,7 @@ def update_masks_from_power_factory_contingency_list_file(
         The network masks to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters of the current import, containing nminus1_area, control_area,
         cutoffvoltage, border_line_weight and the contingency list file
     filesystem: AbstractFileSystem
@@ -1052,10 +1039,6 @@ def update_masks_from_power_factory_contingency_list_file(
 
     generators_df = network.get_generators(attributes=["voltage_level_id"])
     load_df = network.get_loads(attributes=["voltage_level_id"])
-
-    generators_df = get_region_for_df(df=generators_df, network=network)
-    load_df = get_region_for_df(df=load_df, network=network)
-    _region_colums = ["region"]
 
     # Update Generator masks
     generator_hv_mask = (
@@ -1122,7 +1105,7 @@ def update_masks_from_power_factory_contingency_list_file(
 def update_masks_from_contingency_list_file(
     network_masks: NetworkMasks,
     network: Network,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     filesystem: AbstractFileSystem,
     process_multi_outages: bool = False,
 ) -> NetworkMasks:
@@ -1139,7 +1122,7 @@ def update_masks_from_contingency_list_file(
         The network masks to update.
     network: Network
         The network to get the masks for.
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         The import parameters of the current import, containing nminus1_area, control_area,
         cutoffvoltage, border_line_weight and the contingency list file
     filesystem: AbstractFileSystem

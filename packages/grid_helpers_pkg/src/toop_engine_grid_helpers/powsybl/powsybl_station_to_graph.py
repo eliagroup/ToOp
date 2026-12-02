@@ -7,10 +7,11 @@
 
 """Convert a pypowsybl network to a NetworkGraph."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from string import ascii_lowercase
 
 import networkx as nx
+import numpy as np
 import pandas as pd
 import pandera.typing as pat
 import structlog
@@ -46,6 +47,7 @@ from toop_engine_grid_helpers.network_graph.network_graph_helper_functions impor
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _get_busbar_sections_with_in_service,
     get_all_element_names,
+    get_bus_breaker_master_asset_topology,
     get_list_of_busbars_from_df,
     get_list_of_coupler_from_df,
 )
@@ -60,7 +62,7 @@ from toop_engine_interfaces.asset_topology.assets import (
     InjectionAsset,
 )
 from toop_engine_interfaces.asset_topology.topology_conversion import validate_complete_master_asset_topology
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import ImporterParameters
 from toop_engine_interfaces.network_masks import NetworkMasks
 
 logger = structlog.get_logger(__name__)
@@ -1187,7 +1189,7 @@ def get_node_assets(
 def _master_asset_topology_from_structural_station_views(
     network: Network,
     relevant_voltage_level_with_region: pd.DataFrame,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
 ) -> MasterAssetTopology:
     """Build canonical master data from structural station views.
 
@@ -1197,7 +1199,7 @@ def _master_asset_topology_from_structural_station_views(
         Source powsybl network.
     relevant_voltage_level_with_region : pd.DataFrame
         Relevant voltage-level rows enriched with naming and region metadata.
-    importer_parameters : CgmesImporterParameters
+    importer_parameters : ImporterParameters
         Import configuration providing the topology identifier and source file name.
 
     Returns
@@ -1265,7 +1267,7 @@ def _master_asset_topology_from_structural_station_views(
 def get_node_breaker_master_asset_topology(
     network: Network,
     network_masks: "NetworkMasks",
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
 ) -> MasterAssetTopology:
     """Return canonical master data derived directly from node-breaker graph extraction.
 
@@ -1275,7 +1277,7 @@ def get_node_breaker_master_asset_topology(
         Source powsybl network.
     network_masks : NetworkMasks
         Precomputed masks defining the relevant stations.
-    importer_parameters : CgmesImporterParameters
+    importer_parameters : ImporterParameters
         Import configuration providing the topology identifier and source file name.
 
     Returns
@@ -1289,6 +1291,72 @@ def get_node_breaker_master_asset_topology(
         relevant_voltage_level_with_region=relevant_voltage_level_with_region,
         importer_parameters=importer_parameters,
     )
+
+
+def get_master_asset_topology(
+    network: Network,
+    network_masks: "NetworkMasks",
+    importer_parameters: ImporterParameters,
+) -> MasterAssetTopology:
+    """Return the master asset topology of the relevant stations, reading each voltage level by its topology kind.
+
+    Node-breaker voltage levels are read from their switch graph, bus-breaker voltage levels from their bus-breaker
+    buses and switches. One grid may mix both.
+
+    Parameters
+    ----------
+    network : Network
+        Source powsybl network.
+    network_masks : NetworkMasks
+        Precomputed masks defining the relevant stations.
+    importer_parameters : ImporterParameters
+        Import configuration providing the topology identifier and source file name.
+
+    Returns
+    -------
+    MasterAssetTopology
+        The bus groups of both topology kinds, with every asset once.
+    """
+    topology_kinds = network.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
+    bus_topology_kinds = network.get_buses(attributes=["voltage_level_id"])["voltage_level_id"].map(topology_kinds)
+    is_node_breaker_bus = (bus_topology_kinds == "NODE_BREAKER").to_numpy()
+    relevant_subs = np.asarray(network_masks.relevant_subs, dtype=bool)
+
+    topologies = [
+        get_node_breaker_master_asset_topology(
+            network=network,
+            network_masks=replace(network_masks, relevant_subs=relevant_subs & is_node_breaker_bus),
+            importer_parameters=importer_parameters,
+        )
+    ]
+    bus_breaker_relevant_subs = relevant_subs & ~is_node_breaker_bus
+    if bus_breaker_relevant_subs.any():
+        topologies.append(
+            get_bus_breaker_master_asset_topology(
+                network=network,
+                relevant_stations=bus_breaker_relevant_subs,
+                topology_id=importer_parameters.grid_model_file.name,
+                grid_model_file=str(importer_parameters.grid_model_file.name),
+            )
+        )
+
+    branch_assets_by_id: dict[str, BranchAsset] = {}
+    injection_assets_by_id: dict[str, InjectionAsset] = {}
+    for topology in topologies:
+        for asset in topology.branch_assets:
+            branch_assets_by_id.setdefault(asset.grid_model_id, asset)
+        for asset in topology.injection_assets:
+            injection_assets_by_id.setdefault(asset.grid_model_id, asset)
+    master_data = MasterAssetTopology(
+        topology_id=importer_parameters.grid_model_file.name,
+        grid_model_file=str(importer_parameters.grid_model_file.name),
+        bus_groups=[bus_group for topology in topologies for bus_group in topology.bus_groups],
+        branch_assets=list(branch_assets_by_id.values()),
+        injection_assets=list(injection_assets_by_id.values()),
+        asset_bays=[asset_bay for topology in topologies for asset_bay in topology.asset_bays],
+    )
+    validate_complete_master_asset_topology(master_data)
+    return master_data
 
 
 def get_relevant_voltage_levels(network: Network, network_masks: "NetworkMasks") -> pd.DataFrame:

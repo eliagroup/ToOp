@@ -88,6 +88,8 @@ def apply_ignore_list(
 ) -> PreProcessingStatistics:
     """Read the ignore list into the black list ids of the statistics.
 
+    Deprecated: the import no longer applies white, black or ignore lists.
+
     Parameters
     ----------
     statistics : PreProcessingStatistics

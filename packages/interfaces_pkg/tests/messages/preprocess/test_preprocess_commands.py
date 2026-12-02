@@ -16,6 +16,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     Command,
     DoubleLimits,
+    ImporterParameters,
     LimitAdjustmentParameters,
     PreprocessParameters,
     ShutdownCommand,
@@ -249,3 +250,70 @@ def test_importer_parameters_trafo3w_leg_monitoring_defaults_to_all_legs_and_rou
     configured = params.model_copy(update={"trafo3w_leg_monitoring": leg_monitoring})
     assert f'"trafo3w_leg_monitoring":"{leg_monitoring.value}"' in configured.model_dump_json()
     assert CgmesImporterParameters.model_validate_json(configured.model_dump_json()).trafo3w_leg_monitoring == leg_monitoring
+
+
+def _importer_parameters_dict(**extra: object) -> dict:
+    return {
+        "data_folder": "/some/path",
+        "grid_model_file": "/some/grid/model.xiidm",
+        "area_settings": {"control_area": ["1"], "view_area": ["LU"], "nminus1_area": ["D8"]},
+        **extra,
+    }
+
+
+def test_area_settings_accepts_iso_ucte_and_entsoe_codes_when_mixed() -> None:
+    area_settings = AreaSettings(control_area=["D8", "B", "LU"], view_area=["D8", "DE"], nminus1_area=[""])
+
+    assert area_settings.control_area == ["D8", "B", "LU"]
+    assert area_settings.view_area == ["D8", "DE"]
+
+
+@pytest.mark.parametrize("code", ["D6", "X", "S3", "BEL"])
+def test_area_settings_rejects_code_when_it_matches_no_substation_attribute(code: str) -> None:
+    with pytest.raises(ValidationError):
+        AreaSettings(control_area=[code], view_area=[], nminus1_area=[])
+
+
+def test_importer_parameters_need_area_settings_when_constructed() -> None:
+    with pytest.raises(ValidationError, match="area_settings"):
+        ImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.xiidm"))
+
+
+def test_importer_parameters_have_no_data_type_when_constructed() -> None:
+    params = ImporterParameters.model_validate(_importer_parameters_dict())
+
+    assert params.data_type is None
+    assert params.area_settings.control_area == ["1"]
+
+
+def test_cgmes_importer_parameters_warn_when_constructed() -> None:
+    with pytest.warns(DeprecationWarning, match="CgmesImporterParameters is deprecated"):
+        params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.zip"))
+
+    assert isinstance(params, ImporterParameters)
+
+
+def test_start_preprocessing_command_validates_importer_parameters_when_data_type_missing() -> None:
+    command = StartPreprocessingCommand.model_validate(
+        {"importer_parameters": _importer_parameters_dict(), "preprocess_id": "test_id"}
+    )
+
+    assert type(command.importer_parameters) is ImporterParameters
+
+
+def test_start_preprocessing_command_keeps_former_cgmes_default_areas_when_data_type_cgmes() -> None:
+    raw_parameters = {"data_folder": "/some/path", "grid_model_file": "/some/grid/model.zip", "data_type": "cgmes"}
+
+    with pytest.warns(DeprecationWarning):
+        command = StartPreprocessingCommand.model_validate({"importer_parameters": raw_parameters, "preprocess_id": "x"})
+
+    assert type(command.importer_parameters) is CgmesImporterParameters
+    assert command.importer_parameters.area_settings.control_area == ["BE"]
+
+
+def test_start_preprocessing_command_round_trips_importer_parameters_when_serialized() -> None:
+    command = StartPreprocessingCommand.model_validate(
+        {"importer_parameters": _importer_parameters_dict(), "preprocess_id": "test_id"}
+    )
+
+    assert StartPreprocessingCommand.model_validate_json(command.model_dump_json()) == command

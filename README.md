@@ -135,7 +135,9 @@ The full documentation lives at **[eliagroup.github.io/ToOp](https://eliagroup.g
 * [Usage](./docs/usage.md) – the two ways to use ToOp: from Python or through Kafka
 * [Topology optimizer](./docs/topology_optimizer/intro.md) – the ideas behind the optimizer
 * [DC solver](./docs/dc_solver/intro.md) – the GPU load flow solver and the batch dimensions it supports
+<!-- markdown-link-check-disable -->
 * Talks at LF Energy: [2025](https://www.youtube.com/watch?v=XteDpNsX75A) and [2024](https://lfenergy.org/lf-energy-summit-recap-and-video-a-gpu-native-approach-on-tackling-grid-topology-optimization/)
+<!-- markdown-link-check-enable -->
 
 ## Working together
 

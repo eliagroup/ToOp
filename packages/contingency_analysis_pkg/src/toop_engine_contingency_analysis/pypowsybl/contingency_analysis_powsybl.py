@@ -37,6 +37,7 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers_polars import (
     get_node_results_polars,
     get_post_contingency_results,
     get_va_diff_results_polars,
+    set_vm_basecase_deviation_polars,
     update_basename_polars,
 )
 from toop_engine_contingency_analysis.pypowsybl.raw_results import (
@@ -155,13 +156,27 @@ def _add_bus_voltage_levels_by_contingency(
     OpenLoadFlow reports a contingency with monitored elements of its own from those alone, without the ones monitored
     in every contingency, so each of these lists repeats the common elements. Contingencies with the same voltage
     levels share a list.
+
+    The base case reports the voltage levels of the contingencies of this analysis, the ones without elements
+    included, which get their rows from it. The analysis with the base case of the result reports the voltage levels of
+    every contingency of the definition: a contingency in another batch or with another slack reads its base case
+    values there.
     """
     monitored = n_minus_1_definition.monitored_elements
     common = set(monitored["voltage_levels"])
-    outage_ids = {contingency.id for contingency in n_minus_1_definition.contingencies if contingency.elements}
+    contingencies = n_minus_1_definition.contingencies
+    outage_ids = {contingency.id for contingency in contingencies if contingency.elements}
+    own_ids = {contingency.id for contingency in contingencies}
+    has_base_case_of_result = any(
+        contingency.is_basecase() and n_minus_1_definition.basecase_id in (None, contingency.id)
+        for contingency in contingencies
+    )
     by_voltage_levels: dict[tuple[str, ...], list[str]] = {}
+    in_base_case: set[str] = set()
     for contingency_id, voltage_levels in n_minus_1_definition.bus_voltage_levels_by_contingency.items():
         extra = tuple(sorted(set(voltage_levels) - common))
+        if has_base_case_of_result or contingency_id in own_ids:
+            in_base_case.update(extra)
         if extra and contingency_id in outage_ids:
             by_voltage_levels.setdefault(extra, []).append(contingency_id)
     for extra, contingency_ids in by_voltage_levels.items():
@@ -172,15 +187,13 @@ def _add_bus_voltage_levels_by_contingency(
             three_windings_transformer_ids=monitored["trafo3w"],
             voltage_level_ids=[*monitored["voltage_levels"], *extra],
         )
-    if by_voltage_levels:
+    if in_base_case:
         # The base case reports them too, for the deviation of a voltage from its base case value
         analysis.add_monitored_elements(
             contingency_context_type=pypowsybl.security.ContingencyContextType.NONE,
             branch_ids=monitored["branches"],
             three_windings_transformer_ids=monitored["trafo3w"],
-            voltage_level_ids=sorted(
-                {*monitored["voltage_levels"], *(level for extra in by_voltage_levels for level in extra)}
-            ),
+            voltage_level_ids=sorted({*monitored["voltage_levels"], *in_base_case}),
         )
 
 
@@ -282,7 +295,8 @@ def _security_analysis_raw(
     # A contingency without elements is not passed to powsybl and cannot change the grid. One with elements that powsybl
     # leaves out is only filled when asked for.
     without_elements = {contingency.id for contingency in pow_n1_definition.contingencies if not contingency.elements}
-    # The base case reports the voltage levels of single contingencies for all of them, see _add_contingency_voltage_levels
+    # The base case reports the voltage levels of single contingencies for all of them, see
+    # _add_bus_voltage_levels_by_contingency
     common_voltage_levels = set(pow_n1_definition.monitored_elements["voltage_levels"])
     own_voltage_levels = {
         contingency_id: set(voltage_levels) - common_voltage_levels
@@ -698,7 +712,7 @@ def run_contingency_analysis_powsybl(  # noqa: PLR0913
             security_analysis_params.load_flow_parameters, resolve_slack_buses(net, slack_ids)
         )
         parts.append((definition, slack_params))
-    # The filter needs the base case rows, which only the first part has
+    # The filter needs the base case rows, which only the first part has, and the deviations from them
     filter_per_part = result_filter if len(parts) == 1 else None
     part_results = [
         run_contingency_analysis_polars(
@@ -715,8 +729,14 @@ def run_contingency_analysis_powsybl(  # noqa: PLR0913
         for definition, params in parts
     ]
     lf_result = part_results[0] if len(part_results) == 1 else concatenate_loadflow_results_polars(part_results)
+    basecase = n_minus_1_definition.base_case
+    if by_slack and basecase is not None:
+        # Each analysis reads the deviation against its own base case, the result holds the one of the first part
+        other_slack_ids = [contingency.id for definition in by_slack.values() for contingency in definition.contingencies]
+        lf_result = lf_result.model_copy(
+            update={"node_results": set_vm_basecase_deviation_polars(lf_result.node_results, basecase.id, other_slack_ids)}
+        )
     if result_filter is not None and filter_per_part is None:
-        basecase = n_minus_1_definition.base_case
         lf_result = apply_result_filter(lf_result, result_filter, basecase.id if basecase is not None else None)
     if not polars:
         lf_result = convert_polars_loadflow_results_to_pandas(lf_result)

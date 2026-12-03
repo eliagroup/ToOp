@@ -12,8 +12,12 @@ import pytest
 from pypowsybl.loadflow import ComponentMode
 from toop_engine_contingency_analysis.pypowsybl.contingency_analysis_powsybl import (
     run_contingency_analysis_powsybl,
+    run_powsybl_analysis,
 )
-from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import PowsyblAnalysisOptions
+from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
+    PowsyblAnalysisOptions,
+    translate_nminus1_for_powsybl,
+)
 from toop_engine_contingency_analysis.pypowsybl.raw_results import (
     BRANCH_RESULT_SCHEMA,
     BUS_RESULT_SCHEMA,
@@ -25,6 +29,11 @@ from toop_engine_contingency_analysis.pypowsybl.raw_results import (
     resolve_slack_buses,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_single_slack_parameters
+from toop_engine_interfaces.loadflow_result_filter import (
+    BranchLoadflowResultFilter,
+    LoadflowResultFilter,
+    NodeLoadflowResultFilter,
+)
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, GridElement, MonitoredElement, Nminus1Definition
 
@@ -45,6 +54,8 @@ def _run(
     net: pypowsybl.network.Network,
     definition: Nminus1Definition,
     lf_params: pypowsybl.loadflow.Parameters = SINGLE_SLACK,
+    batch_size: int | None = None,
+    result_filter: LoadflowResultFilter | None = None,
     **options: object,
 ) -> LoadflowResultsPolars:
     return run_contingency_analysis_powsybl(
@@ -53,6 +64,8 @@ def _run(
         job_id="j",
         timestep=0,
         polars=True,
+        batch_size=batch_size,
+        result_filter=result_filter,
         security_analysis_params=_security(lf_params),
         options=PowsyblAnalysisOptions(**options),
     )
@@ -290,6 +303,70 @@ def test_run_contingency_analysis_powsybl_filters_the_results_of_every_slack() -
     assert branches.height == branches.unique(subset=["contingency", "element", "side"]).height
 
 
+def test_run_contingency_analysis_powsybl_reads_the_deviation_of_another_slack_against_the_base_case_of_the_result() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = _definition(net, [_outage("L2-3-1"), _outage("L6-13-1")])
+    lf_params = pypowsybl.loadflow.Parameters(distributed_slack=False, dc_use_transformer_ratio=True, read_slack_bus=False)
+
+    res = _run(net, definition, lf_params, slack_by_contingency={"L2-3-1": ["B8-G"]})
+
+    nodes = res.node_results.collect().filter(pl.col("vm").is_not_nan())
+    base = _vm(res, "BASECASE")
+    for contingency in ("L2-3-1", "L6-13-1"):
+        rows = nodes.filter(pl.col("contingency") == contingency)
+        assert rows.height == 14, contingency
+        expected = {
+            element: abs(vm - base[element]) / base[element] * 100.0 for element, vm in _vm(res, contingency).items()
+        }
+        assert dict(rows.select("element", "vm_basecase_deviation").iter_rows()) == pytest.approx(expected, abs=1e-9)
+
+
+def test_run_contingency_analysis_powsybl_keeps_the_deviation_of_another_slack_when_there_is_no_base_case() -> None:
+    net = pypowsybl.network.create_ieee14()
+    with_base_case = _definition(net, [_outage("L2-3-1")])
+    without_base_case = with_base_case.model_copy(update={"contingencies": with_base_case.contingencies[1:]})
+    lf_params = pypowsybl.loadflow.Parameters(distributed_slack=False, dc_use_transformer_ratio=True, read_slack_bus=False)
+    moved_params = pypowsybl.loadflow.Parameters(
+        distributed_slack=False,
+        dc_use_transformer_ratio=True,
+        read_slack_bus=False,
+        provider_parameters={"slackBusSelectionMode": "NAME", "slackBusesIds": net.get_generators().loc["B8-G", "bus_id"]},
+    )
+
+    def deviations(res: LoadflowResultsPolars) -> dict[str, float]:
+        nodes = res.node_results.collect().filter(pl.col("vm").is_not_nan())
+        assert set(nodes["contingency"]) == {"L2-3-1"}
+        return dict(nodes.select("element", "vm_basecase_deviation").iter_rows())
+
+    res = _run(net, without_base_case, lf_params, slack_by_contingency={"L2-3-1": ["B8-G"]})
+
+    # The deviation from the base case of the analysis with that slack, as there is no base case in the result
+    expected = deviations(_run(net, without_base_case, moved_params))
+    assert len(expected) == 14
+    assert deviations(res) == pytest.approx(expected, abs=1e-9)
+
+
+def test_run_contingency_analysis_powsybl_filters_another_slack_by_the_deviation_from_the_base_case_of_the_result() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = _definition(net, [_outage("L2-3-1")])
+    lf_params = pypowsybl.loadflow.Parameters(distributed_slack=False, dc_use_transformer_ratio=True, read_slack_bus=False)
+    options = {"slack_by_contingency": {"L2-3-1": ["B8-G"]}}
+    unfiltered = _run(net, definition, lf_params, **options).node_results.collect().filter(pl.col("vm").is_not_nan())
+    outage = unfiltered.filter(pl.col("contingency") == "L2-3-1").sort("vm_basecase_deviation")
+    # A threshold between two deviations that are read against the base case of the result
+    threshold = (outage["vm_basecase_deviation"][-1] + outage["vm_basecase_deviation"][-2]) / 2
+    result_filter = LoadflowResultFilter(
+        branch_filters=BranchLoadflowResultFilter(),
+        node_filters=NodeLoadflowResultFilter(vm_loading_above=10.0, vm_basecase_deviation_above=threshold),
+    )
+
+    res = _run(net, definition, lf_params, result_filter=result_filter, **options)
+
+    kept = res.node_results.collect().filter((pl.col("contingency") == "L2-3-1") & pl.col("vm").is_not_nan())
+    assert kept["element"].to_list() == [outage["element"][-1]]
+    assert kept["vm_basecase_deviation"].to_list() == pytest.approx([outage["vm_basecase_deviation"][-1]])
+
+
 def test_resolve_slack_buses_returns_the_bus_of_an_injection_and_of_a_bus_breaker_bus() -> None:
     net = pypowsybl.network.create_ieee14()
 
@@ -467,6 +544,66 @@ def test_run_contingency_analysis_powsybl_reports_the_base_case_deviation_of_bus
     deviations = dict(nodes.filter(pl.col("contingency") == "L2-3-1").select("element", "vm_basecase_deviation").iter_rows())
     assert len(deviations) == 3
     assert not any(value is None or np.isnan(value) for value in deviations.values())
+
+
+def test_run_contingency_analysis_powsybl_gives_an_empty_contingency_its_bus_voltage_levels() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = _definition(net, [Contingency(id="nothing", elements=[]), _outage("L2-3-1")])
+
+    res = _run(
+        net, definition, bus_voltage_levels=["VL1", "VL2", "VL3"], bus_voltage_levels_by_contingency={"nothing": ["VL12"]}
+    )
+
+    nodes = res.node_results.collect().filter((pl.col("element") == "B12") & pl.col("vm").is_not_nan())
+    by_contingency = dict(nodes.select("contingency", "vm").iter_rows())
+    assert set(by_contingency) == {"BASECASE", "nothing"}
+    assert by_contingency["nothing"] == pytest.approx(by_contingency["BASECASE"])
+    assert dict(nodes.select("contingency", "vm_basecase_deviation").iter_rows())["nothing"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize(
+    "run_options",
+    [{"batch_size": 1}, {"slack_by_contingency": {"L6-13-1": ["B8-G"]}}],
+    ids=["later_batch", "other_slack"],
+)
+def test_run_contingency_analysis_powsybl_reports_the_base_case_of_bus_voltage_levels_of_every_security_analysis(
+    run_options: dict,
+) -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = _definition(net, [_outage("L2-3-1"), _outage("L6-13-1")])
+    lf_params = pypowsybl.loadflow.Parameters(distributed_slack=False, dc_use_transformer_ratio=True, read_slack_bus=False)
+
+    res = _run(
+        net,
+        definition,
+        lf_params,
+        bus_voltage_levels=["VL1", "VL2", "VL3"],
+        bus_voltage_levels_by_contingency={"L6-13-1": ["VL12"]},
+        **run_options,
+    )
+
+    nodes = res.node_results.collect().filter((pl.col("element") == "B12") & pl.col("vm").is_not_nan())
+    vm = dict(nodes.select("contingency", "vm").iter_rows())
+    assert set(vm) == {"BASECASE", "L6-13-1"}
+    deviation = dict(nodes.select("contingency", "vm_basecase_deviation").iter_rows())["L6-13-1"]
+    assert deviation == pytest.approx(abs(vm["L6-13-1"] - vm["BASECASE"]) / vm["BASECASE"] * 100.0, abs=1e-9)
+    assert deviation > 0.0
+
+
+def test_run_powsybl_analysis_reports_only_its_own_bus_voltage_levels_when_it_has_no_base_case_of_the_result() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = _definition(net, [_outage("L2-3-1"), _outage("L6-13-1")])
+    options = PowsyblAnalysisOptions(
+        bus_voltage_levels=["VL1"], bus_voltage_levels_by_contingency={"L2-3-1": ["VL12"], "L6-13-1": ["VL13"]}
+    )
+    translated = translate_nminus1_for_powsybl(definition, net, options=options)
+    later_batch = translated.model_copy(update={"contingencies": [translated.contingencies[2]]})
+    assert [contingency.id for contingency in later_batch.contingencies] == ["L6-13-1"]
+
+    result, _ = run_powsybl_analysis(net, later_batch, _security(SINGLE_SLACK), "ac")
+
+    buses = result.bus_results.reset_index()
+    assert set(buses.loc[buses["contingency_id"] == "", "voltage_level_id"]) == {"VL1", "VL13"}
 
 
 def test_run_contingency_analysis_powsybl_fills_a_voltage_level_of_one_contingency_only_in_that_contingency() -> None:

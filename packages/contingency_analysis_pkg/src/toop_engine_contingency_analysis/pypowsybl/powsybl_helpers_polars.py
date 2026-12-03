@@ -15,7 +15,7 @@ import pandera.pandas as pa
 import pandera.polars as pal
 import pandera.typing.polars as patpl
 import polars as pl
-from beartype.typing import Any, Literal, Optional, Sequence
+from beartype.typing import Any, Collection, Literal, Optional, Sequence
 from pypowsybl.network import Network
 from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     BRANCH_LIMIT_NAMES,
@@ -37,6 +37,61 @@ from toop_engine_interfaces.loadflow_results_polars import (
     VADiffResultSchemaPolars,
 )
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
+
+
+def _vm_basecase_deviation() -> pl.Expr:
+    """Deviation of ``vm`` from ``vm_basecase`` in percent, NaN where one of them is missing."""
+    return (
+        pl.when(
+            pl.col("vm").is_not_null()
+            & pl.col("vm").is_not_nan()
+            & pl.col("vm_basecase").is_not_null()
+            & pl.col("vm_basecase").is_not_nan()
+            & (pl.col("vm_basecase") != 0)
+        )
+        .then(((pl.col("vm") - pl.col("vm_basecase")).abs() / pl.col("vm_basecase").abs()) * 100.0)
+        .otherwise(pl.lit(float("nan")))
+    )
+
+
+def set_vm_basecase_deviation_polars(
+    node_results: pl.LazyFrame, basecase_id: str, contingency_ids: Collection[str]
+) -> pl.LazyFrame:
+    """Read the ``vm_basecase_deviation`` of some contingencies against the base case rows of the node results.
+
+    A security analysis reads the deviation against its own base case. Contingencies solved in another analysis than
+    the one the base case rows are from, e.g. with another slack, get the deviation from those rows with this.
+
+    Parameters
+    ----------
+    node_results : pl.LazyFrame
+        Node results holding the base case rows under *basecase_id*.
+    basecase_id : str
+        The contingency id of the base case.
+    contingency_ids : Collection[str]
+        The contingencies to set the deviation of. The others keep theirs.
+
+    Returns
+    -------
+    pl.LazyFrame
+        The node results with the same columns. A bus without a voltage in the base case has NaN.
+    """
+    columns = node_results.collect_schema().names()
+    basecase_vm = (
+        node_results.filter(pl.col("contingency") == basecase_id)
+        .select("timestep", "element", pl.col("vm").alias("vm_basecase"))
+        .unique(subset=["timestep", "element"], keep="first")
+    )
+    return (
+        node_results.join(basecase_vm, on=["timestep", "element"], how="left")
+        .with_columns(
+            pl.when(pl.col("contingency").is_in(list(contingency_ids)))
+            .then(_vm_basecase_deviation())
+            .otherwise(pl.col("vm_basecase_deviation"))
+            .alias("vm_basecase_deviation")
+        )
+        .select(columns)
+    )
 
 
 @pa.check_types
@@ -171,18 +226,7 @@ def get_node_results_polars(
         .otherwise(pl.col("deviation_to_min"))  # keep original vm
         .alias("vm_loading")
     )
-    node_results = node_results.with_columns(
-        pl.when(
-            pl.col("vm").is_not_null()
-            & pl.col("vm").is_not_nan()
-            & pl.col("vm_basecase").is_not_null()
-            & pl.col("vm_basecase").is_not_nan()
-            & (pl.col("vm_basecase") != 0)
-        )
-        .then(((pl.col("vm") - pl.col("vm_basecase")).abs() / pl.col("vm_basecase").abs()) * 100.0)
-        .otherwise(pl.lit(float("nan")))
-        .alias("vm_basecase_deviation")
-    )
+    node_results = node_results.with_columns(_vm_basecase_deviation().alias("vm_basecase_deviation"))
 
     failed_node_results = get_failed_node_results_polars(timestep, failed_outages, monitored_buses)
 

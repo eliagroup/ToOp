@@ -82,7 +82,17 @@ distributed slack the remaining generators take over and no other slack is neede
 
 Contingencies with the same slack share one security analysis, so the number of analyses is the number of
 different slacks plus one. Each analysis solves its own base case with its slack; the base case of the result is
-the one with the slack of the load flow parameters.
+the one with the slack of the load flow parameters. The `vm_basecase_deviation` of every contingency is the deviation
+from that base case, so it matches the base case rows of the result and the
+[result filter](result_filtering.md) reads one base case for all contingencies. An N-1 definition without a base
+case has no such rows: a contingency with a slack of its own then keeps the deviation from the base case of its own
+analysis.
+
+The base case rows a contingency with a slack of its own is given, as a
+[contingency without a result](#contingencies-without-a-result-of-powsybl) or for an
+[untouched component](#other-synchronous-components), are the ones of its own analysis. They are the state with that
+slack, so their deviation from the base case of the result can be above zero. Where the base case of the result has
+no voltage, e.g. because it did not converge, the deviation is NaN.
 
 ## Contingencies without a result of powsybl
 
@@ -99,7 +109,10 @@ values, the voltage angle differences of the monitored switches included.
 Bus results are the largest part of a security analysis result. `bus_voltage_levels` sets the voltage levels
 whose buses are reported in every contingency, in place of the ones the translation of the N-1 definition picks.
 `bus_voltage_levels_by_contingency` adds voltage levels for single contingencies. They are reported in those
-contingencies and in the base case, so the deviation of a voltage from its base case value is there.
+contingencies and in the base case, so the deviation of a voltage from its base case value is there. This holds for
+a contingency in a later batch, one with a slack of its own and one without elements, which gets the base case rows
+of its voltage levels. As for every bus result, a contingency reports a voltage level in another synchronous
+component only as described under [other synchronous components](#other-synchronous-components).
 
 A monitored bus has results only where its voltage level is reported. A monitored bus whose voltage level is in
 neither option is logged with the warning `powsybl_monitored_bus_without_bus_voltage_level`.

@@ -15,11 +15,12 @@ import pandera.pandas as pa
 import pandera.polars as pal
 import pandera.typing.polars as patpl
 import polars as pl
-from beartype.typing import Any, Literal, Optional, Sequence
+from beartype.typing import Any, Collection, Literal, Optional, Sequence
 from pypowsybl.network import Network
 from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     BRANCH_LIMIT_NAMES,
     get_monitored_branch_ids_for_powsybl,
+    get_monitored_trafo3w_ids_for_powsybl,
     resolve_branch_limits_for_powsybl,
 )
 from toop_engine_interfaces.loadflow_result_helpers import get_failed_branch_results, get_failed_node_results
@@ -36,6 +37,61 @@ from toop_engine_interfaces.loadflow_results_polars import (
     VADiffResultSchemaPolars,
 )
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
+
+
+def _vm_basecase_deviation() -> pl.Expr:
+    """Deviation of ``vm`` from ``vm_basecase`` in percent, NaN where one of them is missing."""
+    return (
+        pl.when(
+            pl.col("vm").is_not_null()
+            & pl.col("vm").is_not_nan()
+            & pl.col("vm_basecase").is_not_null()
+            & pl.col("vm_basecase").is_not_nan()
+            & (pl.col("vm_basecase") != 0)
+        )
+        .then(((pl.col("vm") - pl.col("vm_basecase")).abs() / pl.col("vm_basecase").abs()) * 100.0)
+        .otherwise(pl.lit(float("nan")))
+    )
+
+
+def set_vm_basecase_deviation_polars(
+    node_results: pl.LazyFrame, basecase_id: str, contingency_ids: Collection[str]
+) -> pl.LazyFrame:
+    """Read the ``vm_basecase_deviation`` of some contingencies against the base case rows of the node results.
+
+    A security analysis reads the deviation against its own base case. Contingencies solved in another analysis than
+    the one the base case rows are from, e.g. with another slack, get the deviation from those rows with this.
+
+    Parameters
+    ----------
+    node_results : pl.LazyFrame
+        Node results holding the base case rows under *basecase_id*.
+    basecase_id : str
+        The contingency id of the base case.
+    contingency_ids : Collection[str]
+        The contingencies to set the deviation of. The others keep theirs.
+
+    Returns
+    -------
+    pl.LazyFrame
+        The node results with the same columns. A bus without a voltage in the base case has NaN.
+    """
+    columns = node_results.collect_schema().names()
+    basecase_vm = (
+        node_results.filter(pl.col("contingency") == basecase_id)
+        .select("timestep", "element", pl.col("vm").alias("vm_basecase"))
+        .unique(subset=["timestep", "element"], keep="first")
+    )
+    return (
+        node_results.join(basecase_vm, on=["timestep", "element"], how="left")
+        .with_columns(
+            pl.when(pl.col("contingency").is_in(list(contingency_ids)))
+            .then(_vm_basecase_deviation())
+            .otherwise(pl.col("vm_basecase_deviation"))
+            .alias("vm_basecase_deviation")
+        )
+        .select(columns)
+    )
 
 
 @pa.check_types
@@ -87,12 +143,43 @@ def get_node_results_polars(
     )  # m:1 join
     node_results = node_results.drop_nulls("bus_breaker_bus_id")
 
-    monitored_bus_map = bus_map.filter(pl.col("id").is_in(monitored_buses))
-    bus_to_element_map = monitored_bus_map.select(
+    # A monitored bus the analysis reports by its own id takes exactly that row: a contingency can open a switch inside
+    # its bus breaker bus, and then another busbar section of that bus breaker bus is no longer the same electrical bus.
+    own_rows = node_results.filter(pl.col("bus_id").is_in(monitored_buses)).with_columns(pl.col("bus_id").alias("element"))
+    own_ids = own_rows.select("element").unique()
+
+    # The others are reported per bus breaker bus (or by other busbar sections of it). Several busbar sections can
+    # share a bus breaker bus; they are one electrical bus, so one row per bus breaker bus is enough.
+    # The analysis does not report every contingency the same way: with several threads a voltage level can come back
+    # per bus breaker bus in one contingency and per busbar section in the others. A bus reported by its own id
+    # elsewhere is therefore read from its bus breaker bus where its voltage level reports no busbar section at all.
+    # Where the voltage level does report busbar sections and this one is not among them, it has no result.
+    shared_rows = node_results.filter(pl.struct("contingency", "bus_breaker_bus_id").is_first_distinct())
+    bus_to_element_map = bus_map.filter(pl.col("id").is_in(monitored_buses)).select(
         pl.col("bus_breaker_bus_id"),
         pl.col("id").alias("element"),
     )
-    node_results = node_results.join(bus_to_element_map, on=["bus_breaker_bus_id"], how="left")
+    shared_rows = shared_rows.join(bus_to_element_map, on=["bus_breaker_bus_id"], how="left")
+    busbar_sections = bus_map.filter(pl.col("id") != pl.col("bus_breaker_bus_id")).select(pl.col("id").alias("bus_id"))
+    reported_per_section = (
+        node_results.join(busbar_sections, on="bus_id", how="semi").select("contingency", "voltage_level_id").unique()
+    )
+    reported_by_own_id = shared_rows.join(own_ids, on="element", how="semi")
+    shared_rows = pl.concat(
+        [
+            shared_rows.drop_nulls("element").join(own_ids, on="element", how="anti"),
+            reported_by_own_id.filter(pl.col("element") != pl.col("bus_breaker_bus_id")).join(
+                reported_per_section, on=["contingency", "voltage_level_id"], how="anti"
+            ),
+            # A monitored bus breaker bus is reported by its own id in one contingency and by a busbar section of it
+            # in another. Everything in it is one electrical bus, so where its own row is missing that row is its.
+            reported_by_own_id.filter(pl.col("element") == pl.col("bus_breaker_bus_id")).join(
+                own_rows.select("contingency", "element"), on=["contingency", "element"], how="anti"
+            ),
+        ],
+        how="vertical_relaxed",
+    )
+    node_results = pl.concat([own_rows, shared_rows], how="diagonal_relaxed")
     # remove not monitored buses
     node_results = node_results.drop_nulls("element")
 
@@ -139,18 +226,7 @@ def get_node_results_polars(
         .otherwise(pl.col("deviation_to_min"))  # keep original vm
         .alias("vm_loading")
     )
-    node_results = node_results.with_columns(
-        pl.when(
-            pl.col("vm").is_not_null()
-            & pl.col("vm").is_not_nan()
-            & pl.col("vm_basecase").is_not_null()
-            & pl.col("vm_basecase").is_not_nan()
-            & (pl.col("vm_basecase") != 0)
-        )
-        .then(((pl.col("vm") - pl.col("vm_basecase")).abs() / pl.col("vm_basecase").abs()) * 100.0)
-        .otherwise(pl.lit(float("nan")))
-        .alias("vm_basecase_deviation")
-    )
+    node_results = node_results.with_columns(_vm_basecase_deviation().alias("vm_basecase_deviation"))
 
     failed_node_results = get_failed_node_results_polars(timestep, failed_outages, monitored_buses)
 
@@ -239,7 +315,12 @@ def get_monitored_branch_limits_polars(
         The limits of the monitored branch sides, one row per branch side and limit name.
     """
     monitored_branch_ids = get_monitored_branch_ids_for_powsybl(nminus1_definition, net.get_branches(attributes=["type"]))
-    prepared_limits = resolve_branch_limits_for_powsybl(net, monitored_branches=monitored_branch_ids)
+    monitored_trafo3w_ids = get_monitored_trafo3w_ids_for_powsybl(
+        nminus1_definition, net.get_3_windings_transformers(attributes=[]).index
+    )
+    prepared_limits = resolve_branch_limits_for_powsybl(
+        net, monitored_branches=[*monitored_branch_ids, *monitored_trafo3w_ids]
+    )
     return get_branch_limits_polars(pl.from_pandas(prepared_limits, include_index=True, nan_to_null=False).lazy(), timestep)
 
 
@@ -361,7 +442,12 @@ def get_branch_results_polars(
 
 @pa.check_types
 def get_va_diff_results_polars(
-    bus_results: pl.LazyFrame, outages: list[str], va_diff_with_buses: pl.LazyFrame, bus_map: pl.LazyFrame, timestep: int
+    bus_results: pl.LazyFrame,
+    outages: list[str],
+    va_diff_with_buses: pl.LazyFrame,
+    bus_map: pl.LazyFrame,
+    timestep: int,
+    bus_components: Optional[pl.LazyFrame] = None,
 ) -> patpl.LazyFrame[VADiffResultSchemaPolars]:
     """Get the voltage angle difference results for the given outages and bus results.
 
@@ -378,6 +464,10 @@ def get_va_diff_results_polars(
         in the Node Breaker model.
     timestep : int
         The timestep of the results.
+    bus_components : Optional[pl.LazyFrame]
+        The synchronous component of the bus result ids (``bus_id``, ``synchronous_component``), for results that span
+        several islands. Two buses in different islands have no angle difference: each island has its own angle
+        reference.
 
     Returns
     -------
@@ -385,7 +475,10 @@ def get_va_diff_results_polars(
         The dataframe containing the voltage angle difference results for the given outages.
     """
     basecase_in_result = ""
-    iteration_va_diff = va_diff_with_buses.filter(pl.col("contingency").is_in([basecase_in_result, *outages]))
+    # A switch without bus breaker buses of its own (not retained) comes without bus ids: keep the keys strings
+    iteration_va_diff = va_diff_with_buses.filter(pl.col("contingency").is_in([basecase_in_result, *outages])).with_columns(
+        pl.col("bus_breaker_bus1_id").cast(pl.String), pl.col("bus_breaker_bus2_id").cast(pl.String)
+    )
 
     iteration_va_diff = iteration_va_diff.with_columns(timestep=pl.lit(timestep).cast(pl.Int64))
     # Map busbar sections where there are any. For the rest use the bus_breaker_bus_id from the results (here the bus id)
@@ -397,29 +490,38 @@ def get_va_diff_results_polars(
         pl.col("contingency_id").cast(pl.String),
         pl.col("bus_id").cast(pl.String),
     )
+    if bus_components is None:
+        bus_results = bus_results.with_columns(pl.lit(None, dtype=pl.Int64).alias("synchronous_component"))
+    else:
+        bus_results = bus_results.join(
+            bus_components.select(pl.col("bus_id").cast(pl.String), "synchronous_component").unique(subset=["bus_id"]),
+            on="bus_id",
+            how="left",
+        )
     bus_results = bus_results.join(bus_map_for_join, left_on=["bus_id"], right_on=["id"], how="left")  # m:1 join
     bus_results = bus_results.with_columns(pl.coalesce("bus_breaker_bus_id", "bus_id").alias("bus_breaker_bus_id"))
 
     # get the voltage angles for both buses in the va_diff definition
-    iteration_va_diff = iteration_va_diff.join(
-        bus_results.select("contingency_id", "bus_breaker_bus_id", "v_angle"),
-        left_on=["contingency", "bus_breaker_bus1_id"],
-        right_on=["contingency_id", "bus_breaker_bus_id"],
-        how="left",
-    )  # m:1 join
-    iteration_va_diff = iteration_va_diff.rename({"v_angle": "v_angle_1"})
-    iteration_va_diff = iteration_va_diff.join(
-        bus_results.select("contingency_id", "bus_breaker_bus_id", "v_angle"),
-        left_on=["contingency", "bus_breaker_bus2_id"],
-        right_on=["contingency_id", "bus_breaker_bus_id"],
-        how="left",
-    )  # m:1 join
-    iteration_va_diff = iteration_va_diff.rename({"v_angle": "v_angle_2"})
+    bus_angles = bus_results.select("contingency_id", "bus_breaker_bus_id", "v_angle", "synchronous_component")
+    for side in ("1", "2"):
+        iteration_va_diff = iteration_va_diff.join(
+            bus_angles.rename({"v_angle": f"v_angle_{side}", "synchronous_component": f"component_{side}"}),
+            left_on=["contingency", f"bus_breaker_bus{side}_id"],
+            right_on=["contingency_id", "bus_breaker_bus_id"],
+            how="left",
+        )  # m:1 join
 
-    # Calculate the voltage angle difference
-    iteration_va_diff = iteration_va_diff.with_columns(
-        (pl.col("v_angle_1") - pl.col("v_angle_2")).cast(pl.Float64).alias("va_diff")
+    # Calculate the voltage angle difference; there is none between two islands
+    same_island = (
+        pl.col("component_1").is_null() | pl.col("component_2").is_null() | (pl.col("component_1") == pl.col("component_2"))
     )
+    iteration_va_diff = iteration_va_diff.with_columns(
+        pl.when(same_island)
+        .then(pl.col("v_angle_1") - pl.col("v_angle_2"))
+        .otherwise(None)
+        .cast(pl.Float64)
+        .alias("va_diff")
+    ).drop("component_1", "component_2")
 
     # drop duplicates
     iteration_va_diff = iteration_va_diff.unique()

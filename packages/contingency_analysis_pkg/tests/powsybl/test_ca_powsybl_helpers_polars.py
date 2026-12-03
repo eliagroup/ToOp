@@ -14,6 +14,7 @@ from toop_engine_contingency_analysis.pypowsybl import (
     get_va_diff_results_polars,
     update_basename_polars,
 )
+from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers_polars import set_vm_basecase_deviation_polars
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.loadflow_results import (
     BranchResultSchema,
@@ -194,6 +195,41 @@ def test_get_node_results_polars_keeps_absolute_ac_voltage() -> None:
 
     assert node_results.filter(pl.col("element") == "bus_1").select("vm").item() == 224.4
     assert node_results.filter(pl.col("element") == "bus_2").select("vm").item() == 224.8
+
+
+def _deviations_against_the_base_case_rows() -> dict[tuple[str, str], float]:
+    """Deviations of "other_slack" set against the base case rows; bus_2 has no base case row, bus_3 no voltage."""
+    node_results = pl.LazyFrame(
+        {
+            "timestep": [0, 0, 0, 0, 0, 0],
+            "contingency": ["BASECASE", "BASECASE", "other_slack", "other_slack", "other_slack", "same_slack"],
+            "element": ["bus_1", "bus_3", "bus_1", "bus_2", "bus_3", "bus_1"],
+            "vm": [220.0, 400.0, 231.0, 213.75, float("nan"), 209.0],
+            "vm_basecase_deviation": [0.0, 0.0, 1.0, 2.0, 4.0, 3.0],
+        }
+    )
+    result = set_vm_basecase_deviation_polars(node_results, "BASECASE", ["other_slack"]).collect()
+    assert result.columns == node_results.collect_schema().names()
+    return {(row["contingency"], row["element"]): row["vm_basecase_deviation"] for row in result.iter_rows(named=True)}
+
+
+def test_set_vm_basecase_deviation_polars_reads_the_given_contingencies_against_the_base_case_rows() -> None:
+    assert _deviations_against_the_base_case_rows()[("other_slack", "bus_1")] == 5.0
+
+
+def test_set_vm_basecase_deviation_polars_keeps_the_deviation_of_the_other_contingencies() -> None:
+    deviations = _deviations_against_the_base_case_rows()
+
+    assert deviations[("same_slack", "bus_1")] == 3.0
+    assert deviations[("BASECASE", "bus_1")] == 0.0
+
+
+def test_set_vm_basecase_deviation_polars_gives_nan_when_the_base_case_has_no_row_for_the_bus() -> None:
+    assert np.isnan(_deviations_against_the_base_case_rows()[("other_slack", "bus_2")])
+
+
+def test_set_vm_basecase_deviation_polars_gives_nan_when_the_contingency_has_no_voltage() -> None:
+    assert np.isnan(_deviations_against_the_base_case_rows()[("other_slack", "bus_3")])
 
 
 def test_get_node_results_polars_computes_vm_basecase_deviation() -> None:
@@ -1007,3 +1043,123 @@ def test_translate_element_names():
         "The element_name column should contain the translated name"
     )
     assert (va_diff_df.collect()["element_name"] == "").all(), "Nothing should change in the original dataframe"
+
+
+def _node_results_of_two_busbar_sections(bus_results: pl.LazyFrame) -> dict[tuple[str, str], float]:
+    """(contingency, element) -> vm for two monitored busbar sections that share the bus breaker bus VL_1_0."""
+    voltage_levels = pl.LazyFrame(
+        {"id": ["VL_1"], "nominal_v": [225.0], "high_voltage_limit": [245.0], "low_voltage_limit": [205.0]}
+    )
+    bus_map = pl.LazyFrame({"id": ["BBS_1", "BBS_2", "VL_1_0"], "bus_breaker_bus_id": ["VL_1_0", "VL_1_0", "VL_1_0"]})
+    node_results = get_node_results_polars(
+        bus_results, ["BBS_1", "BBS_2"], bus_map, voltage_levels, failed_outages=[], timestep=0, method="ac"
+    ).collect()
+    return {(row["contingency"], row["element"]): row["vm"] for row in node_results.iter_rows(named=True)}
+
+
+def test_get_node_results_polars_reads_a_contingency_reported_per_bus_breaker_bus() -> None:
+    # with several threads the analysis reports some contingencies per busbar section and others per bus breaker bus
+    bus_results = pl.LazyFrame(
+        {
+            "contingency_id": ["", "", "per_section", "per_section", "per_bus"],
+            "operator_strategy_id": [""] * 5,
+            "voltage_level_id": ["VL_1"] * 5,
+            "bus_id": ["BBS_1", "BBS_2", "BBS_1", "BBS_2", "VL_1_0"],
+            "v_mag": [224.0, 224.0, 223.0, 222.0, 221.0],
+            "v_angle": [0.0] * 5,
+        }
+    )
+
+    vm = _node_results_of_two_busbar_sections(bus_results)
+
+    assert vm[("per_section", "BBS_1")] == 223.0
+    assert vm[("per_section", "BBS_2")] == 222.0
+    assert vm[("per_bus", "BBS_1")] == 221.0
+    assert vm[("per_bus", "BBS_2")] == 221.0
+    assert len(vm) == 6
+
+
+def test_get_node_results_polars_decides_per_voltage_level_how_a_contingency_is_reported() -> None:
+    # a monitored bus breaker bus of another voltage level is reported by its own id in every contingency; that must
+    # not hide that VL_1 came back per bus breaker bus
+    bus_results = pl.LazyFrame(
+        {
+            "contingency_id": ["", "", "", "per_bus", "per_bus"],
+            "operator_strategy_id": [""] * 5,
+            "voltage_level_id": ["VL_1", "VL_1", "VL_2", "VL_1", "VL_2"],
+            "bus_id": ["BBS_1", "BBS_2", "VL_2_0", "VL_1_0", "VL_2_0"],
+            "v_mag": [224.0, 224.0, 110.0, 221.0, 109.0],
+            "v_angle": [0.0] * 5,
+        }
+    )
+    voltage_levels = pl.LazyFrame(
+        {
+            "id": ["VL_1", "VL_2"],
+            "nominal_v": [225.0, 110.0],
+            "high_voltage_limit": [245.0, 123.0],
+            "low_voltage_limit": [205.0, 99.0],
+        }
+    )
+    bus_map = pl.LazyFrame(
+        {"id": ["BBS_1", "BBS_2", "VL_1_0", "VL_2_0"], "bus_breaker_bus_id": ["VL_1_0", "VL_1_0", "VL_1_0", "VL_2_0"]}
+    )
+
+    node_results = get_node_results_polars(
+        bus_results, ["BBS_1", "BBS_2", "VL_2_0"], bus_map, voltage_levels, failed_outages=[], timestep=0, method="ac"
+    ).collect()
+
+    vm = {(row["contingency"], row["element"]): row["vm"] for row in node_results.iter_rows(named=True)}
+    assert vm[("per_bus", "BBS_1")] == 221.0
+    assert vm[("per_bus", "BBS_2")] == 221.0
+    assert vm[("per_bus", "VL_2_0")] == 109.0
+    assert len(vm) == 6
+
+
+def test_get_node_results_polars_leaves_out_a_busbar_section_without_a_result_of_its_own() -> None:
+    # BBS_2 is dead after the contingency: the row of BBS_1, which shared its bus breaker bus, is not its voltage
+    bus_results = pl.LazyFrame(
+        {
+            "contingency_id": ["", "", "contingency_1"],
+            "operator_strategy_id": [""] * 3,
+            "voltage_level_id": ["VL_1"] * 3,
+            "bus_id": ["BBS_1", "BBS_2", "BBS_1"],
+            "v_mag": [224.0, 224.0, 223.0],
+            "v_angle": [0.0] * 3,
+        }
+    )
+
+    vm = _node_results_of_two_busbar_sections(bus_results)
+
+    assert ("contingency_1", "BBS_2") not in vm
+    assert vm[("contingency_1", "BBS_1")] == 223.0
+
+
+def test_get_node_results_polars_reads_a_monitored_bus_breaker_bus_from_its_busbar_section() -> None:
+    # the analysis reports a bus breaker bus by its own id in one contingency and by its busbar section in another
+    bus_results = pl.LazyFrame(
+        {
+            "contingency_id": ["", "own", "own", "section", "nothing"],
+            "operator_strategy_id": [""] * 5,
+            "voltage_level_id": ["VL_1"] * 4 + ["VL_2"],
+            "bus_id": ["VL_1_0", "VL_1_0", "BBS_1", "BBS_1", "VL_2_0"],
+            "v_mag": [224.0, 223.0, 999.0, 222.0, 110.0],
+            "v_angle": [0.0, 1.0, 9.0, 2.0, 0.0],
+        }
+    )
+    voltage_levels = pl.LazyFrame(
+        {
+            "id": ["VL_1", "VL_2"],
+            "nominal_v": [225.0, 110.0],
+            "high_voltage_limit": [245.0, 123.0],
+            "low_voltage_limit": [205.0, 99.0],
+        }
+    )
+    bus_map = pl.LazyFrame({"id": ["BBS_1", "VL_1_0", "VL_2_0"], "bus_breaker_bus_id": ["VL_1_0", "VL_1_0", "VL_2_0"]})
+
+    node_results = get_node_results_polars(
+        bus_results, ["VL_1_0"], bus_map, voltage_levels, failed_outages=[], timestep=0, method="ac"
+    ).collect()
+
+    va = {row["contingency"]: row["va"] for row in node_results.iter_rows(named=True)}
+    # its own row where it has one, the row of its busbar section where it has not, and nothing where neither is
+    assert va == {"": 0.0, "own": 1.0, "section": 2.0}

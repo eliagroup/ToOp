@@ -17,8 +17,10 @@ from beartype.typing import Literal, Optional, Sequence, Union
 from pypowsybl.network import Network
 from pypowsybl.security import SecurityAnalysisResult
 from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
+    PowsyblAnalysisOptions,
     PowsyblNMinus1Definition,
     add_name_column,
+    convert_powsybl_status,
     fingerprint_current_limits_for_powsybl,
     get_convergence_result_df,
     get_current_branch_limits_for_powsybl,
@@ -35,7 +37,18 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers_polars import (
     get_node_results_polars,
     get_post_contingency_results,
     get_va_diff_results_polars,
+    set_vm_basecase_deviation_polars,
     update_basename_polars,
+)
+from toop_engine_contingency_analysis.pypowsybl.raw_results import (
+    RawSecurityResults,
+    SynchronousComponents,
+    conform_raw_results,
+    copy_basecase_rows,
+    fill_untouched_components,
+    get_synchronous_components,
+    resolve_slack_buses,
+    with_slack_buses,
 )
 from toop_engine_contingency_analysis.result_filter import apply_result_filter
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
@@ -52,6 +65,7 @@ from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_result_helpers import convert_polars_loadflow_results_to_pandas
 from toop_engine_interfaces.loadflow_result_helpers_polars import concatenate_loadflow_results_polars
 from toop_engine_interfaces.loadflow_results import (
+    ConvergenceStatus,
     LoadflowResults,
 )
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
@@ -134,6 +148,55 @@ def build_branch_limit_cache(
     )
 
 
+def _add_bus_voltage_levels_by_contingency(
+    analysis: pypowsybl.security.SecurityAnalysis, n_minus_1_definition: PowsyblNMinus1Definition
+) -> None:
+    """Monitor the voltage levels a contingency reports on top of the common ones.
+
+    OpenLoadFlow reports a contingency with monitored elements of its own from those alone, without the ones monitored
+    in every contingency, so each of these lists repeats the common elements. Contingencies with the same voltage
+    levels share a list.
+
+    The base case reports the voltage levels of the contingencies of this analysis, the ones without elements
+    included, which get their rows from it. The analysis with the base case of the result reports the voltage levels of
+    every contingency of the definition: a contingency in another batch or with another slack reads its base case
+    values there.
+    """
+    monitored = n_minus_1_definition.monitored_elements
+    common = set(monitored["voltage_levels"])
+    contingencies = n_minus_1_definition.contingencies
+    outage_ids = {contingency.id for contingency in contingencies if contingency.elements}
+    own_ids = {contingency.id for contingency in contingencies}
+    has_base_case_of_result = any(
+        contingency.is_basecase() and n_minus_1_definition.basecase_id in (None, contingency.id)
+        for contingency in contingencies
+    )
+    by_voltage_levels: dict[tuple[str, ...], list[str]] = {}
+    in_base_case: set[str] = set()
+    for contingency_id, voltage_levels in n_minus_1_definition.bus_voltage_levels_by_contingency.items():
+        extra = tuple(sorted(set(voltage_levels) - common))
+        if has_base_case_of_result or contingency_id in own_ids:
+            in_base_case.update(extra)
+        if extra and contingency_id in outage_ids:
+            by_voltage_levels.setdefault(extra, []).append(contingency_id)
+    for extra, contingency_ids in by_voltage_levels.items():
+        analysis.add_monitored_elements(
+            contingency_context_type=pypowsybl.security.ContingencyContextType.SPECIFIC,
+            contingency_ids=contingency_ids,
+            branch_ids=monitored["branches"],
+            three_windings_transformer_ids=monitored["trafo3w"],
+            voltage_level_ids=[*monitored["voltage_levels"], *extra],
+        )
+    if in_base_case:
+        # The base case reports them too, for the deviation of a voltage from its base case value
+        analysis.add_monitored_elements(
+            contingency_context_type=pypowsybl.security.ContingencyContextType.NONE,
+            branch_ids=monitored["branches"],
+            three_windings_transformer_ids=monitored["trafo3w"],
+            voltage_level_ids=sorted({*monitored["voltage_levels"], *in_base_case}),
+        )
+
+
 def run_powsybl_analysis(
     net: Network,
     n_minus_1_definition: PowsyblNMinus1Definition,
@@ -159,6 +222,7 @@ def run_powsybl_analysis(
         The security analysis result from powsybl containing the monitored elements and the results of the contingencies.
     basecase_id : str | None
         The name of the basecase contingency, if it is included in the run. Otherwise None.
+        Contingencies without elements other than the base case are not passed to powsybl; they have no impact.
     """
     # Run the actual loadflow computation
     analysis = pypowsybl.security.create_analysis()
@@ -167,14 +231,16 @@ def run_powsybl_analysis(
         three_windings_transformer_ids=n_minus_1_definition.monitored_elements["trafo3w"],
         voltage_level_ids=n_minus_1_definition.monitored_elements["voltage_levels"],
     )
+    _add_bus_voltage_levels_by_contingency(analysis, n_minus_1_definition)
     basecase_id = None
     for contingency in n_minus_1_definition.contingencies:
         outages = contingency.elements
         if len(outages) > 1:
             analysis.add_multiple_elements_contingency(outages, contingency_id=contingency.id)
         elif len(outages) == 0:
-            # If there are no outages, we add the basecase contingency
-            basecase_id = contingency.id
+            # Without a declared base case the empty contingency is the base case, as it always was
+            if n_minus_1_definition.basecase_id in (None, contingency.id):
+                basecase_id = contingency.id
         else:
             analysis.add_single_element_contingency(outages[0], contingency_id=contingency.id)
 
@@ -185,51 +251,105 @@ def run_powsybl_analysis(
     return res, basecase_id
 
 
-def _run_contingency_analysis_polars(
+def _outage_ids(pow_n1_definition: PowsyblNMinus1Definition, basecase_id: str | None) -> list[str]:
+    """Every contingency of the definition except the base case."""
+    return [
+        contingency.id
+        for contingency in pow_n1_definition.contingencies
+        if not (contingency.is_basecase() and contingency.id == basecase_id)
+    ]
+
+
+def _security_analysis_raw(
     net: Network,
     pow_n1_definition: PowsyblNMinus1Definition,
-    job_id: str,
     timestep: int,
     security_analysis_params: pypowsybl.security.Parameters,
-    method: Literal["ac", "dc"] = "dc",
-) -> LoadflowResultsPolars:
-    """Compute the N-0 + N-1 power flow for the network.
+    method: Literal["ac", "dc"],
+    components: Optional[SynchronousComponents],
+) -> tuple[RawSecurityResults, pd.DataFrame, list[str], str | None, pl.LazyFrame]:
+    """Run the security analysis and complete its raw results.
 
-    Parameters
-    ----------
-    net : Network
-        The powsybl network to compute the Contingency Analysis for
-    pow_n1_definition : PowsyblNMinus1Definition
-        The N-1 definition to use for the contingency analysis. Contains outages and monitored elements
-    job_id : str
-        The job id of the current job
-    timestep : int
-        The timestep to use for the contingency analysis
-    security_analysis_params : pypowsybl.security.Parameters
-        The security analysis parameters, used as they are, see get_monitored_security_analysis_params. The
-        parallelization is done by OpenLoadFlow via the provider parameter threadCount.
-    method : Literal["ac", "dc"], optional
-        Whether to compute the AC or DC power flow, by default "dc"
-
-    Returns
-    -------
-    LoadflowResultsPolars
-        The results of the loadflow computation. Invalid or otherwise failed results will be set to NaN.
+    Contingencies without elements get the base case rows and status, and with ``fill_no_impact_contingencies`` of the
+    definition so do the contingencies powsybl reports no result for (it leaves out contingencies that do not change
+    the network). With *components*, the solved contingencies also get the base case rows of the synchronous
+    components they do not change, which OpenLoadFlow leaves out. The last value returned is the connectivity result
+    of the analysis.
     """
-    monitored_elements = pow_n1_definition.monitored_elements
     ca_result, basecase_id = run_powsybl_analysis(
         net, pow_n1_definition, security_analysis_params=security_analysis_params, method=method
     )
-    bus_results = get_ca_bus_results(ca_result, lazy=True)
-    branch_results = get_ca_branch_results(ca_result, lazy=True)
-    three_windings_transformer_results = get_ca_three_windings_transformer_results(ca_result, lazy=True)
+    raw = conform_raw_results(
+        RawSecurityResults(
+            get_ca_bus_results(ca_result, lazy=True),
+            get_ca_branch_results(ca_result, lazy=True),
+            get_ca_three_windings_transformer_results(ca_result, lazy=True),
+        )
+    )
     post_contingency_results = ca_result.post_contingency_results
     pre_contingency_result = ca_result.pre_contingency_result
-
-    all_outage_ids = [contingency.id for contingency in pow_n1_definition.contingencies if not contingency.is_basecase()]
+    outage_ids = _outage_ids(pow_n1_definition, basecase_id)
     convergence_df, failed_outages = get_convergence_result_df(
-        post_contingency_results, pre_contingency_result, all_outage_ids, timestep, basecase_id
+        post_contingency_results, pre_contingency_result, outage_ids, timestep, basecase_id
     )
+    # A contingency without elements is not passed to powsybl and cannot change the grid. One with elements that powsybl
+    # leaves out is only filled when asked for.
+    without_elements = {contingency.id for contingency in pow_n1_definition.contingencies if not contingency.elements}
+    # The base case reports the voltage levels of single contingencies for all of them, see
+    # _add_bus_voltage_levels_by_contingency
+    common_voltage_levels = set(pow_n1_definition.monitored_elements["voltage_levels"])
+    own_voltage_levels = {
+        contingency_id: set(voltage_levels) - common_voltage_levels
+        for contingency_id, voltage_levels in pow_n1_definition.bus_voltage_levels_by_contingency.items()
+    }
+    no_impact = [
+        outage
+        for outage in outage_ids
+        if outage not in post_contingency_results
+        and (outage in without_elements or pow_n1_definition.fill_no_impact_contingencies)
+    ]
+    if no_impact:
+        basecase_status = convert_powsybl_status(pre_contingency_result.status)
+        convergence_df.loc[[(timestep, outage) for outage in no_impact], "status"] = basecase_status
+        if basecase_status == ConvergenceStatus.CONVERGED.value:
+            failed_outages = [outage for outage in failed_outages if outage not in no_impact]
+            raw = copy_basecase_rows(raw, no_impact, own_voltage_levels)
+    if components is not None:
+        not_to_fill = {*failed_outages, *no_impact}
+        solved = {
+            contingency.id: contingency.elements
+            for contingency in pow_n1_definition.contingencies
+            if contingency.elements and contingency.id not in not_to_fill
+        }
+        raw = fill_untouched_components(raw, solved, components, own_voltage_levels)
+    connectivity_result = get_connectivity_results(get_post_contingency_results(list(post_contingency_results.values())))
+    return raw, convergence_df, failed_outages, basecase_id, connectivity_result
+
+
+# pylint: disable-next=too-many-positional-arguments
+def _shape_results(
+    raw: RawSecurityResults,
+    convergence_df: pd.DataFrame,
+    failed_outages: list[str],
+    basecase_id: str | None,
+    pow_n1_definition: PowsyblNMinus1Definition,
+    job_id: str,
+    timestep: int,
+    method: Literal["ac", "dc"],
+    connectivity_result: Optional[pl.LazyFrame] = None,
+    components: Optional[SynchronousComponents] = None,
+) -> LoadflowResultsPolars:
+    """Turn raw security analysis frames into the loadflow result tables.
+
+    With *components*, the rows span several synchronous components: there is no voltage angle difference between two
+    of them.
+    """
+    monitored_elements = pow_n1_definition.monitored_elements
+    bus_results = raw.bus_results
+    branch_results = raw.branch_results
+    three_windings_transformer_results = raw.three_windings_transformer_results
+    all_outage_ids = _outage_ids(pow_n1_definition, basecase_id)
+
     add_name_column(convergence_df, pow_n1_definition.contingency_name_mapping, index_level="contingency")
     convergence_df = pl.from_pandas(convergence_df, include_index=True, nan_to_null=False).lazy()
 
@@ -253,7 +373,6 @@ def _run_contingency_analysis_polars(
         timestep,
         method,
     )
-    connectivity_result = get_connectivity_results(get_post_contingency_results(list(post_contingency_results.values())))
     regulating_elements_df = get_regulating_element_results(
         monitored_elements["buses"], timestep=timestep, basecase_name=basecase_id
     )
@@ -264,6 +383,7 @@ def _run_contingency_analysis_polars(
         va_diff_with_buses=pl.from_pandas(pow_n1_definition.blank_va_diff, include_index=True, nan_to_null=False).lazy(),
         bus_map=pl.from_pandas(pow_n1_definition.bus_map, include_index=True, nan_to_null=False).lazy(),
         timestep=timestep,
+        bus_components=components.bus_frame() if components is not None else None,
     )
     branch_results_df = update_basename_polars(branch_results_df, basecase_id)
     branch_results_df = add_name_column_polars(
@@ -297,7 +417,7 @@ def _run_contingency_analysis_polars(
         va_diff_results_df, pow_n1_definition.contingency_name_mapping, index_level="contingency"
     )
 
-    lf_results = LoadflowResultsPolars(
+    return LoadflowResultsPolars(
         job_id=job_id,
         branch_results=branch_results_df,
         branch_limits=branch_limits_df,
@@ -309,9 +429,60 @@ def _run_contingency_analysis_polars(
         warnings=[],
         lazy=True,
     )
-    return lf_results
 
 
+def _run_contingency_analysis_polars(
+    net: Network,
+    pow_n1_definition: PowsyblNMinus1Definition,
+    job_id: str,
+    timestep: int,
+    security_analysis_params: pypowsybl.security.Parameters,
+    method: Literal["ac", "dc"] = "dc",
+    components: Optional[SynchronousComponents] = None,
+) -> LoadflowResultsPolars:
+    """Compute the N-0 + N-1 power flow for the network.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network to compute the Contingency Analysis for
+    pow_n1_definition : PowsyblNMinus1Definition
+        The N-1 definition to use for the contingency analysis. Contains outages and monitored elements
+    job_id : str
+        The job id of the current job
+    timestep : int
+        The timestep to use for the contingency analysis
+    security_analysis_params : pypowsybl.security.Parameters
+        The security analysis parameters, used as they are, see get_monitored_security_analysis_params. The
+        parallelization is done by OpenLoadFlow via the provider parameter threadCount.
+    method : Literal["ac", "dc"], optional
+        Whether to compute the AC or DC power flow, by default "dc"
+    components : Optional[SynchronousComponents], optional
+        If given, contingencies get the base case values of the synchronous components they do not change.
+
+    Returns
+    -------
+    LoadflowResultsPolars
+        The results of the loadflow computation. Invalid or otherwise failed results will be set to NaN.
+    """
+    raw, convergence_df, failed_outages, basecase_id, connectivity_result = _security_analysis_raw(
+        net, pow_n1_definition, timestep, security_analysis_params, method, components
+    )
+    return _shape_results(
+        raw,
+        convergence_df,
+        failed_outages,
+        basecase_id,
+        pow_n1_definition,
+        job_id,
+        timestep,
+        method,
+        connectivity_result,
+        components,
+    )
+
+
+# pylint: disable-next=too-many-positional-arguments
 def run_contingency_analysis_polars(
     net: Network,
     pow_n1_definition: PowsyblNMinus1Definition,
@@ -321,6 +492,7 @@ def run_contingency_analysis_polars(
     method: Literal["ac", "dc"] = "dc",
     result_filter: Optional[LoadflowResultFilter] = None,
     batch_size: Optional[int] = None,
+    components: Optional[SynchronousComponents] = None,
 ) -> LoadflowResultsPolars:
     """Compute N-0 + N-1 power flows, optionally processing outages in sequential batches.
 
@@ -343,6 +515,8 @@ def run_contingency_analysis_polars(
     batch_size : int, optional
         Maximum number of outage contingencies per sequential Powsybl analysis. The N-0 basecase, if present, is run
         with the first batch and does not count towards this limit. If None, all contingencies are processed together.
+    components : Optional[SynchronousComponents], optional
+        If given, contingencies get the base case values of the synchronous components they do not change.
 
     Returns
     -------
@@ -354,14 +528,19 @@ def run_contingency_analysis_polars(
     ValueError
         If batch_size is not positive.
     """
-    basecase_contingencies = [contingency for contingency in pow_n1_definition.contingencies if contingency.is_basecase()]
+    basecase_contingencies = [
+        contingency
+        for contingency in pow_n1_definition.contingencies
+        if contingency.is_basecase() and pow_n1_definition.basecase_id in (None, contingency.id)
+    ]
+    basecase_ids = {contingency.id for contingency in basecase_contingencies}
     if batch_size is None:
         contingency_batches = [pow_n1_definition.contingencies]
     else:
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         outage_contingencies = [
-            contingency for contingency in pow_n1_definition.contingencies if not contingency.is_basecase()
+            contingency for contingency in pow_n1_definition.contingencies if contingency.id not in basecase_ids
         ]
         outage_batches = [
             outage_contingencies[start : start + batch_size] for start in range(0, len(outage_contingencies), batch_size)
@@ -379,6 +558,7 @@ def run_contingency_analysis_polars(
             timestep,
             security_analysis_params,
             method,
+            components,
         )
         for contingencies in contingency_batches
     ]
@@ -414,7 +594,26 @@ def get_monitored_security_analysis_params(
     return security_analysis_params
 
 
-def run_contingency_analysis_powsybl(
+def _split_by_slack(
+    pow_n1_definition: PowsyblNMinus1Definition,
+) -> tuple[PowsyblNMinus1Definition, dict[tuple[str, ...], PowsyblNMinus1Definition]]:
+    """Split a definition into the contingencies with the slack of the parameters and the ones of each other slack."""
+    main, by_slack = [], {}
+    for contingency in pow_n1_definition.contingencies:
+        slack_ids = pow_n1_definition.slack_by_contingency.get(contingency.id)
+        if slack_ids and not contingency.is_basecase():
+            by_slack.setdefault(tuple(slack_ids), []).append(contingency)
+        else:
+            main.append(contingency)
+
+    def subset(contingencies: list) -> PowsyblNMinus1Definition:
+        return pow_n1_definition.model_copy(update={"contingencies": contingencies})
+
+    return subset(main), {slack_ids: subset(contingencies) for slack_ids, contingencies in by_slack.items()}
+
+
+# pylint: disable-next=too-many-positional-arguments
+def run_contingency_analysis_powsybl(  # noqa: PLR0913
     net: Network,
     n_minus_1_definition: Nminus1Definition,
     job_id: str,
@@ -426,8 +625,14 @@ def run_contingency_analysis_powsybl(
     result_filter: Optional[LoadflowResultFilter] = None,
     batch_size: Optional[int] = None,
     security_analysis_params: Optional[pypowsybl.security.Parameters] = None,
+    options: Optional[PowsyblAnalysisOptions] = None,
 ) -> Union[LoadflowResults, LoadflowResultsPolars]:
     """Compute the Contingency Analysis for the network.
+
+    Every contingency is solved by the security analysis of powsybl. What is reported beyond its results, and which
+    slack a contingency is solved with, is set by *options*. Which synchronous components are solved is set by the
+    component mode of the load flow parameters: with ALL_CONNECTED (AC), a contingency also gets the base case rows of
+    the components it does not change, which OpenLoadFlow leaves out.
 
     Parameters
     ----------
@@ -461,12 +666,23 @@ def run_contingency_analysis_powsybl(
         are defined: with contingencyPropagation "false", they have to be propagated already, see
         propagate_busbar_contingencies. If None, get_cgmes_distributed_slack_parameters (AC) or
         get_single_slack_parameters (DC) is used with a single thread and the contingency propagation of powsybl.
+    options : Optional[PowsyblAnalysisOptions]
+        Contingencies without impact, a slack per contingency and the voltage levels whose buses are reported, see
+        PowsyblAnalysisOptions. If None, the results are the ones of the security analysis.
 
     Returns
     -------
     Union[LoadflowResults, LoadflowResultsPolars]
         The results of the loadflow computation.
+
+    Raises
+    ------
+    ValueError
+        If an option that needs an AC analysis is given with method "dc".
     """
+    options = options or PowsyblAnalysisOptions()
+    if method != "ac" and options.slack_by_contingency:
+        raise ValueError("slack_by_contingency needs method='ac'")
     if security_analysis_params is None:
         security_analysis_params = pypowsybl.security.Parameters(
             load_flow_parameters=get_cgmes_distributed_slack_parameters()
@@ -476,21 +692,52 @@ def run_contingency_analysis_powsybl(
         )
     security_analysis_params = get_monitored_security_analysis_params(security_analysis_params, method)
     pow_n1_definition = translate_nminus1_for_powsybl(
-        n_minus_1_definition,
-        net,
-        branch_limit_cache=branch_limit_cache,
+        n_minus_1_definition, net, branch_limit_cache=branch_limit_cache, options=options
     )
 
-    lf_result = run_contingency_analysis_polars(
-        net=net,
-        pow_n1_definition=pow_n1_definition,
-        job_id=job_id,
-        timestep=timestep,
-        method=method,
-        security_analysis_params=security_analysis_params,
-        result_filter=result_filter,
-        batch_size=batch_size,
-    )
+    components = None
+    all_components = pypowsybl.loadflow.ComponentMode.ALL_CONNECTED
+    if method == "ac" and security_analysis_params.load_flow_parameters.component_mode == all_components:
+        # OpenLoadFlow then solves every component in the base case, but each contingency only in the ones it
+        # changes: the other components get their base case rows
+        components = get_synchronous_components(net)
+        if len(set(components.bus.values())) <= 1:
+            components = None  # nothing to fill
+
+    main, by_slack = _split_by_slack(pow_n1_definition)
+    parts = [(main, security_analysis_params)]
+    for slack_ids, definition in by_slack.items():
+        slack_params = deepcopy(security_analysis_params)
+        slack_params.load_flow_parameters = with_slack_buses(
+            security_analysis_params.load_flow_parameters, resolve_slack_buses(net, slack_ids)
+        )
+        parts.append((definition, slack_params))
+    # The filter needs the base case rows, which only the first part has, and the deviations from them
+    filter_per_part = result_filter if len(parts) == 1 else None
+    part_results = [
+        run_contingency_analysis_polars(
+            net=net,
+            pow_n1_definition=definition,
+            job_id=job_id,
+            timestep=timestep,
+            method=method,
+            security_analysis_params=params,
+            result_filter=filter_per_part,
+            batch_size=batch_size,
+            components=components,
+        )
+        for definition, params in parts
+    ]
+    lf_result = part_results[0] if len(part_results) == 1 else concatenate_loadflow_results_polars(part_results)
+    basecase = n_minus_1_definition.base_case
+    if by_slack and basecase is not None:
+        # Each analysis reads the deviation against its own base case, the result holds the one of the first part
+        other_slack_ids = [contingency.id for definition in by_slack.values() for contingency in definition.contingencies]
+        lf_result = lf_result.model_copy(
+            update={"node_results": set_vm_basecase_deviation_polars(lf_result.node_results, basecase.id, other_slack_ids)}
+        )
+    if result_filter is not None and filter_per_part is None:
+        lf_result = apply_result_filter(lf_result, result_filter, basecase.id if basecase is not None else None)
     if not polars:
         lf_result = convert_polars_loadflow_results_to_pandas(lf_result)
     missing_element_warnings = [

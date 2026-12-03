@@ -21,6 +21,7 @@
 ::: toop_engine_grid_helpers.powsybl
 ::: toop_engine_grid_helpers.powsybl.example_grids
 ::: toop_engine_grid_helpers.powsybl.loadflow_parameters
+::: toop_engine_grid_helpers.powsybl.outage_groups
 ::: toop_engine_grid_helpers.powsybl.powsybl_asset_topo
 ::: toop_engine_grid_helpers.powsybl.powsybl_helpers
 ::: toop_engine_grid_helpers.powsybl.powsybl_station_to_graph

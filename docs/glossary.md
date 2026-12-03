@@ -123,7 +123,8 @@ out of service.
 The set of elements that are de-energised together because breakers isolate them with a contingency. Several contingencies can map
 to the same outage group.
 
-- **Code:** `outage_group_id`, `element_outage_group_id` (loadflow results), `apply_outage_grouping`.
+- **Code:** `outage_group_id`, `element_outage_group_id` (loadflow results), `apply_outage_grouping`;
+  `toop_engine_grid_helpers.pandapower.outage_group` and `toop_engine_grid_helpers.powsybl.outage_groups` (`get_outage_groups`).
 - **See:** [Contingency propagation](contingency_analysis/propagation.md).
 
 ### Busbar outage

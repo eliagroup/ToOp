@@ -7,6 +7,7 @@
 
 import json
 import math
+from collections import UserList
 
 import pytest
 from toop_engine_topology_optimizer.interfaces.messages.commands import (
@@ -19,9 +20,51 @@ from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
     DCOptimizerParameters,
     DescriptorDef,
     LoadflowSolverParameters,
+    TargetMetric,
 )
 from toop_engine_topology_optimizer.interfaces.messages.heartbeats import Heartbeat, IdleHeartbeat
 from toop_engine_topology_optimizer.interfaces.messages.results import OptimizationStoppedResult, Result
+
+
+def test_target_metrics_accepts_legacy_pairs() -> None:
+    # Works from json
+    params = BatchedMEParameters.model_validate(
+        {"target_metrics": [["split_subs", 2.0], ("overload_energy_artificial_limit_n_1", 1)]}
+    )
+    assert params.target_metrics == (
+        TargetMetric(metric="split_subs", weight=2.0),
+        TargetMetric(metric="overload_energy_artificial_limit_n_1", weight=1.0),
+    )
+
+    # And from list
+    params = BatchedMEParameters.model_validate({"target_metrics": UserList([UserList(["split_subs", 2.0])])})
+    assert params.target_metrics == (TargetMetric(metric="split_subs", weight=2.0),)
+
+
+def test_target_metrics_serialises_as_objects_when_dumped() -> None:
+    params = BatchedMEParameters(target_metrics=(TargetMetric(metric="split_subs", weight=2.0),))
+
+    dumped = json.loads(params.model_dump_json())
+
+    assert dumped["target_metrics"] == [{"metric": "split_subs", "weight": 2.0}]
+    assert BatchedMEParameters.model_validate_json(params.model_dump_json()) == params
+
+
+def test_target_metrics_rejects_unknown_metric_and_wrong_length() -> None:
+    with pytest.raises(ValueError):
+        BatchedMEParameters.model_validate({"target_metrics": [["not_a_metric", 1.0]]})
+    with pytest.raises(ValueError):
+        BatchedMEParameters.model_validate({"target_metrics": [["split_subs", 1.0, 2.0]]})
+
+
+def test_target_metric_tuples_returns_hashable_pairs_when_called() -> None:
+    params = BatchedMEParameters(
+        target_metrics=(TargetMetric(metric="split_subs", weight=2.0), TargetMetric(metric="fitness", weight=0.5))
+    )
+
+    assert params.target_metric_tuples() == (("split_subs", 2.0), ("fitness", 0.5))
+    assert isinstance(hash(params.target_metric_tuples()), int)
+    assert isinstance(hash(params.target_metrics), int)
 
 
 def test_infer_missing_observed_metrics():

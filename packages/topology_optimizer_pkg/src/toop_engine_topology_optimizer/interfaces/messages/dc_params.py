@@ -12,6 +12,7 @@ the names of the kafka streams) and are included in the command line start param
 """
 
 import math
+import warnings
 from collections.abc import Sequence
 
 from pydantic import (
@@ -42,8 +43,17 @@ class TargetMetric(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def accept_legacy_pair(cls, data: object) -> object:
-        """Accept the former `(metric, weight)` pair, as stored in older configurations and messages."""
+        """Accept the former `(metric, weight)` pair, as stored in older configurations and messages.
+
+        Deprecated: keep until all stored config jsons have expired and were regenerated.
+        """
         if isinstance(data, Sequence) and not isinstance(data, (str, bytes)):
+            warnings.warn(
+                "Passing a target metric as a (metric, weight) pair is deprecated, "
+                "use {'metric': ..., 'weight': ...} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
             if len(data) != 2:
                 raise ValueError(f"A target metric must be a (metric, weight) pair, got {len(data)} items.")
             return {"metric": data[0], "weight": data[1]}

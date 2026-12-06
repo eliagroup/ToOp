@@ -7,6 +7,7 @@
 
 import json
 import math
+import warnings
 from collections import UserList
 
 import pytest
@@ -27,7 +28,16 @@ from toop_engine_topology_optimizer.interfaces.messages.results import Optimizat
 
 
 def test_target_metrics_accepts_legacy_pairs() -> None:
-    # Works from json
+    # From a JSON string, as old stored configs and Kafka messages arrive
+    params = BatchedMEParameters.model_validate_json(
+        '{"target_metrics": [["split_subs", 2.0], ["overload_energy_artificial_limit_n_1", 1]]}'
+    )
+    assert params.target_metrics == (
+        TargetMetric(metric="split_subs", weight=2.0),
+        TargetMetric(metric="overload_energy_artificial_limit_n_1", weight=1.0),
+    )
+
+    # From python lists and tuples
     params = BatchedMEParameters.model_validate(
         {"target_metrics": [["split_subs", 2.0], ("overload_energy_artificial_limit_n_1", 1)]}
     )
@@ -36,9 +46,18 @@ def test_target_metrics_accepts_legacy_pairs() -> None:
         TargetMetric(metric="overload_energy_artificial_limit_n_1", weight=1.0),
     )
 
-    # And from list
+    # From other sequence types, as handed over by config loaders such as OmegaConf
     params = BatchedMEParameters.model_validate({"target_metrics": UserList([UserList(["split_subs", 2.0])])})
     assert params.target_metrics == (TargetMetric(metric="split_subs", weight=2.0),)
+
+
+def test_target_metrics_warns_only_when_legacy_pair_given() -> None:
+    with pytest.warns(DeprecationWarning, match="pair is deprecated"):
+        BatchedMEParameters.model_validate({"target_metrics": [["split_subs", 2.0]]})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        BatchedMEParameters.model_validate({"target_metrics": [{"metric": "split_subs", "weight": 2.0}]})
 
 
 def test_target_metrics_serialises_as_objects_when_dumped() -> None:

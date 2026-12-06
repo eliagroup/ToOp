@@ -10,7 +10,7 @@
 from typing import TYPE_CHECKING
 
 import numpy as np
-from beartype.typing import Any, Iterator, Literal, Optional, TypeAlias
+from beartype.typing import Any, Iterator, Literal, Mapping, Optional, Self, TypeAlias
 from numpydantic import NDArray, Shape
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from toop_engine_interfaces.asset_topology._model_utils import merged_round_trip_payload
@@ -207,7 +207,7 @@ class MasterBusGroup(BaseModel):
     injection_connectivity: Optional[BusGroupSwitchingArray] = None
     """Physically possible injection-to-busbar assignments for the bus group."""
 
-    def model_copy(self, *, update: Optional[dict[str, Any]] = None, deep: bool = False) -> "MasterBusGroup":
+    def model_copy(self, *, update: Optional[Mapping[str, Any]] = None, deep: bool = False) -> Self:
         """Copy and revalidate the bus group.
 
         Parameters

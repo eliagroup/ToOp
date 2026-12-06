@@ -8,13 +8,13 @@
 
 from copy import deepcopy
 
-from beartype.typing import Any, Optional
+from beartype.typing import Any, Mapping, Optional
 from pydantic import BaseModel
 
 
 def merged_round_trip_payload(
     model: BaseModel,
-    update: Optional[dict[str, Any]],
+    update: Optional[Mapping[str, Any]],
     *,
     deep: bool = False,
 ) -> dict[str, Any]:
@@ -24,7 +24,7 @@ def merged_round_trip_payload(
     ----------
     model : BaseModel
         Model instance that should be copied.
-    update : Optional[dict[str, Any]]
+    update : Optional[Mapping[str, Any]]
         Field updates to merge into the copied payload.
     deep : bool, default=False
         Whether nested values should be deep-copied before validation.

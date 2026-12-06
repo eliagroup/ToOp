@@ -16,7 +16,7 @@ specialized projections:
 """
 
 import numpy as np
-from beartype.typing import Any, Iterator, Literal, Optional
+from beartype.typing import Any, Iterator, Literal, Mapping, Optional, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from toop_engine_interfaces.asset_topology._model_utils import merged_round_trip_payload
 from toop_engine_interfaces.asset_topology.asset_topology import (
@@ -216,7 +216,7 @@ class RuntimeBusGroup(BaseModel):
 
     @field_validator("busbars", mode="before")
     @classmethod
-    def normalize_runtime_busbars(cls, v: object) -> list[RuntimeBusbar]:
+    def normalize_runtime_busbars(cls, v: object) -> object:
         """Validate bus-group busbars as runtime busbars."""
         if not isinstance(v, list):
             return v
@@ -249,7 +249,7 @@ class RuntimeBusGroup(BaseModel):
 
     @field_validator("couplers", mode="before")
     @classmethod
-    def normalize_runtime_couplers(cls, v: object) -> list[RuntimeBusbarCoupler]:
+    def normalize_runtime_couplers(cls, v: object) -> object:
         """Validate bus-group couplers as runtime couplers."""
         if not isinstance(v, list):
             return v
@@ -371,7 +371,7 @@ class RuntimeBusGroup(BaseModel):
         """
         if not isinstance(other, RuntimeBusGroup):
             return False
-        return (
+        equal: bool = (
             self.bus_group_id == other.bus_group_id
             and self.voltage_level_id == other.voltage_level_id
             and self.region == other.region
@@ -393,8 +393,9 @@ class RuntimeBusGroup(BaseModel):
                 else self.injection_connectivity == other.injection_connectivity
             )
         )
+        return equal
 
-    def model_copy(self, *, update: Optional[dict[str, Any]] = None, deep: bool = False) -> "RuntimeBusGroup":
+    def model_copy(self, *, update: Optional[Mapping[str, Any]] = None, deep: bool = False) -> Self:
         """Copy and revalidate the station.
 
         Parameters

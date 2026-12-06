@@ -18,7 +18,7 @@ import numpy as np
 import pandapower as pp
 import pandas as pd
 import structlog
-from beartype.typing import Any, List, get_args
+from beartype.typing import Any, List, TypeVar
 from toop_engine_grid_helpers.asset_topology_helpers import (
     get_list_of_busbars_from_df,
     get_list_of_coupler_from_df,
@@ -33,7 +33,7 @@ from toop_engine_grid_helpers.pandapower.station_extraction import (
     get_coupler_from_station as _get_coupler_from_station,
 )
 from toop_engine_interfaces.asset_topology.asset_topology import BusGroupAssetConnection, MasterAssetTopology, MasterBusGroup
-from toop_engine_interfaces.asset_topology.asset_types import AssetBranchType, AssetInjectionType
+from toop_engine_interfaces.asset_topology.asset_types import is_asset_branch_type, is_asset_injection_type
 from toop_engine_interfaces.asset_topology.assets import (
     AssetBay,
     BranchAsset,
@@ -81,16 +81,13 @@ def _get_optional_asset_name(asset_payload: dict[str, Any]) -> str | None:
 def _build_canonical_asset(asset_payload: dict[str, Any]) -> BranchAsset | InjectionAsset:
     """Build a canonical branch or injection asset from one prepared payload."""
     asset_type = _get_asset_type(asset_payload)
-    asset_kwargs = {
-        "grid_model_id": str(asset_payload["grid_model_id"]),
-        "asset_type": asset_type,
-        "name": _get_optional_asset_name(asset_payload),
-    }
-    if asset_type in get_args(AssetBranchType):
-        return BranchAsset(**asset_kwargs)
-    if asset_type in get_args(AssetInjectionType):
-        return InjectionAsset(**asset_kwargs)
-    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {asset_kwargs['grid_model_id']}")
+    grid_model_id = str(asset_payload["grid_model_id"])
+    name = _get_optional_asset_name(asset_payload)
+    if is_asset_branch_type(asset_type):
+        return BranchAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    if is_asset_injection_type(asset_type):
+        return InjectionAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {grid_model_id}")
 
 
 def _structural_station_suffix(group_index: int) -> str:
@@ -171,10 +168,13 @@ def _get_structural_station_bus_groups(station_bus_ids: list[int], network: pp.p
     return [group for group in structural_groups if group]
 
 
+_PayloadT = TypeVar("_PayloadT")
+
+
 def _register_unique_payload(
-    payloads_by_id: dict[str, object],
+    payloads_by_id: dict[str, _PayloadT],
     payload_id: str,
-    payload: object,
+    payload: _PayloadT,
     payload_kind: str,
 ) -> None:
     """Register one topology-owned payload and reject conflicting duplicates.
@@ -267,7 +267,7 @@ def _build_station_assets_and_connections(
     branch_connections: list[BusGroupAssetConnection] = []
     injection_connections: list[BusGroupAssetConnection] = []
     asset_bays: list[AssetBay] = []
-    for asset, asset_terminal, asset_bay, is_branch in zip(
+    for asset, asset_terminal, asset_bay, _is_branch in zip(
         switchable_assets,
         asset_terminals,
         asset_connection_path,
@@ -281,7 +281,7 @@ def _build_station_assets_and_connections(
             branch_end=asset_terminal,
             asset_bay_id=asset_bay.asset_bay_id if asset_bay is not None else None,
         )
-        if is_branch:
+        if isinstance(asset, BranchAsset):
             branch_assets.append(asset.model_copy(deep=True))
             branch_connections.append(connection)
         else:

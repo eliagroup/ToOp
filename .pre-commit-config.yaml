@@ -120,6 +120,13 @@ repos:
         args: [-q]
   - repo: local
     hooks:
+      - id: ty
+        name: "ty: static type check"
+        description: Type-checks the package sources listed in ty.toml.
+        entry: uv run ty check --error-on-warning
+        language: system
+        types: [python]
+        pass_filenames: false
       - id: check-sensitive-files
         name: Check for sensitive file types
         description: Blocks potentially sensitive file types (.uct, .xml, .zip, .json, .xiidm, .veragrid, .hdf5) unless whitelisted

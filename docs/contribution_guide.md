@@ -278,6 +278,15 @@ Good names make most review comments unnecessary. Before you open a PR, read you
   `from_node` / `to_node` for branch ends, `UPPER_SNAKE_CASE` for module constants.
 - Booleans read as a statement: `is_monitored`, `has_converged`, `enable_bb_outages`.
 
+### Type hints
+
+- The package sources are type-checked with [ty](https://docs.astral.sh/ty/) as part of the pre-commit hooks
+  (`uv run ty check`). `ty.toml` lists the checked sources.
+- Where ty cannot infer a type, for example the result of a pandas, JAX or pypowsybl call, annotate the variable where
+  it is defined (`limits: pd.DataFrame = ...`) instead of ignoring the diagnostic or weakening the return type.
+- Annotated variables are checked at runtime by beartype in the tests, so the annotation has to be true.
+- Keep a `# ty: ignore[<rule>]` for library limitations only, scoped to the rule and followed by the reason.
+
 ### Docstrings and comments
 
 - Every public function has a NumPy-style docstring with `Parameters`, `Returns` and `Raises` where applicable

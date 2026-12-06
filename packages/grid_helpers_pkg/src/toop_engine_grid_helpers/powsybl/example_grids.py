@@ -11,9 +11,10 @@ from pathlib import Path
 
 import numpy as np
 import pandapower
+import pandapower.networks
 import pandas as pd
 import pypowsybl
-from beartype.typing import Optional
+from beartype.typing import Any, Optional
 from pypowsybl.network import Network
 from toop_engine_grid_helpers.asset_topology_helpers import (
     save_asset_topology_bus_groups,
@@ -610,8 +611,7 @@ def basic_node_breaker_network_powsybl() -> Network:
     lines["b2"] = 0
     lines["position_order_1"] = 1
     lines["position_order_2"] = 1
-    for i, _ in lines.iterrows():
-        lines.loc[i, "id"] = f"L{i + 1}"
+    lines["id"] = [f"L{position + 1}" for position in range(len(lines))]
     lines = lines.set_index("id")
     pypowsybl.network.create_line_bays(net, lines)
 
@@ -747,8 +747,7 @@ def basic_node_breaker_network_powsybl_v2() -> Network:
     lines["b2"] = 0
     lines["position_order_1"] = 1
     lines["position_order_2"] = 1
-    for i, _ in lines.iterrows():
-        lines.loc[i, "id"] = f"L{i + 1}"
+    lines["id"] = [f"L{position + 1}" for position in range(len(lines))]
     lines = lines.set_index("id")
 
     # display(lines)
@@ -898,17 +897,18 @@ def create_busbar_b_in_ieee(net: pypowsybl.network.Network) -> None:
     net : pypowsybl.network.Network
         The network to create the busbar Bs in, will be modified in place
     """
-    for index, bus in net.get_bus_breaker_view_buses().iterrows():
+    buses = net.get_bus_breaker_view_buses()
+    for bus_id, voltage_level_id in zip(buses.index.astype(str), buses["voltage_level_id"], strict=True):
         net.create_buses(
-            id=index + "_b",
-            voltage_level_id=bus.voltage_level_id,
-            name=bus.name + "_b",
+            id=bus_id + "_b",
+            voltage_level_id=voltage_level_id,
+            name=bus_id + "_b",
         )
         net.create_switches(
-            id="SWITCH-" + index,
-            bus1_id=index,
-            bus2_id=index + "_b",
-            voltage_level_id=bus.voltage_level_id,
+            id="SWITCH-" + bus_id,
+            bus1_id=bus_id,
+            bus2_id=bus_id + "_b",
+            voltage_level_id=voltage_level_id,
             kind="BREAKER",
             open=False,
             retained=True,
@@ -1462,7 +1462,7 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
         "VL_MV_load",
     ]
 
-    def _create_busbars(voltage_list: list, kwargs: dict) -> None:
+    def _create_busbars(voltage_list: list[Any], kwargs: dict[str, Any]) -> None:
         for vl in voltage_list:
             pypowsybl.network.create_voltage_level_topology(network=n, id=vl, **kwargs)
             if kwargs["aligned_buses_or_busbar_count"] == 2 or kwargs["aligned_buses_or_busbar_count"] == 3:
@@ -1593,7 +1593,7 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
 
     # MV (110 kV)
     mv_short = {"r": 1.8, "x": 5.1, "g1": 0.0, "b1": 3.3058e-06, "g2": 0.0, "b2": 3.3058e-06}
-    mv_long = {"r": 4.8, "x": 20.5, "g1": 0.0, "b1": 9.9174e-06, "g2": 0.0, "b2": 9.9174e-06}
+    mv_long: dict[str, Any] = {"r": 4.8, "x": 20.5, "g1": 0.0, "b1": 9.9174e-06, "g2": 0.0, "b2": 9.9174e-06}
 
     # HV (380 kV)
     hv_short = {"r": 0.8, "x": 8.8, "g1": 0.0, "b1": 3.4626e-07, "g2": 0.0, "b2": 3.4626e-07}
@@ -2942,8 +2942,9 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
     # Set Slack bus
     slack_voltage_id = "VL_HV_gen"
     slack_bus_id = "VL_HV_gen_0"
-    dict_slack = {"voltage_level_id": slack_voltage_id, "bus_id": slack_bus_id}
-    pypowsybl.network.Network.create_extensions(n, extension_name="slackTerminal", **dict_slack)
+    pypowsybl.network.Network.create_extensions(
+        n, extension_name="slackTerminal", voltage_level_id=slack_voltage_id, bus_id=slack_bus_id
+    )
 
     pypowsybl.loadflow.run_ac(n)
     i1 = abs(n.get_lines()["i1"])
@@ -4041,8 +4042,7 @@ def grouped_pst_grid_example(linear_pst: Optional[list[bool]]) -> pypowsybl.netw
     lines["b2"] = 0
     lines["position_order_1"] = 1
     lines["position_order_2"] = 1
-    for i, _ in lines.iterrows():
-        lines.loc[i, "id"] = f"L{i + 1}"
+    lines["id"] = [f"L{position + 1}" for position in range(len(lines))]
     lines = lines.set_index("id")
     pypowsybl.network.create_line_bays(net, lines)
 
@@ -4166,8 +4166,9 @@ def grouped_pst_grid_example(linear_pst: Optional[list[bool]]) -> pypowsybl.netw
     net.create_operational_limits(limits)
     slack_voltage_id = "VL1"
     slack_bus_id = "VL1_0"
-    dict_slack = {"voltage_level_id": slack_voltage_id, "bus_id": slack_bus_id}
-    pypowsybl.network.Network.create_extensions(net, extension_name="slackTerminal", **dict_slack)
+    pypowsybl.network.Network.create_extensions(
+        net, extension_name="slackTerminal", voltage_level_id=slack_voltage_id, bus_id=slack_bus_id
+    )
     # set taps to neutral position
     net.update_phase_tap_changers(id="PST_1_group_1", tap=-9)
     net.update_phase_tap_changers(id="PST_2_group_1", tap=-9)

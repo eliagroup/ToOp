@@ -129,6 +129,23 @@ OtherMetric: TypeAlias = Literal[
 
 MetricType: TypeAlias = Literal[MatrixMetric, OperationMetric, OtherMetric]
 
+
+def is_metric_type(value: object) -> TypeIs[MetricType]:
+    """Check whether a value is a known metric.
+
+    Parameters
+    ----------
+    value : object
+        The value to check, e.g. a metric name built from its parts.
+
+    Returns
+    -------
+    TypeIs[MetricType]
+        True if the value is a known metric.
+    """
+    return value in get_args(MetricType)
+
+
 # The scopes the AC metrics are computed against.
 MetricLimitScope: TypeAlias = Literal["permanent", "artificial_limit"]
 

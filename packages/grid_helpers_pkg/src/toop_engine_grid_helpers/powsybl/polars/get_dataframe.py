@@ -13,7 +13,7 @@ leveraging the Polars library for DataFrame operations.
 
 """
 
-from beartype.typing import Union
+from beartype.typing import Literal, Union, overload
 from polars import DataFrame, LazyFrame
 from pypowsybl import _pypowsybl
 from pypowsybl._pypowsybl import JavaHandle
@@ -47,6 +47,18 @@ def _to_handle(security_analysis: SecurityAnalysisHandle) -> JavaHandle:
     if isinstance(security_analysis, SecurityAnalysisResult):
         return security_analysis._handle
     return security_analysis
+
+
+@overload
+def get_df_from_series_array(series_array: _pypowsybl.SeriesArray, lazy: Literal[True] = True) -> LazyFrame: ...
+
+
+@overload
+def get_df_from_series_array(series_array: _pypowsybl.SeriesArray, lazy: Literal[False]) -> DataFrame: ...
+
+
+@overload
+def get_df_from_series_array(series_array: _pypowsybl.SeriesArray, lazy: bool = True) -> Union[DataFrame, LazyFrame]: ...
 
 
 def get_df_from_series_array(series_array: _pypowsybl.SeriesArray, lazy: bool = True) -> Union[DataFrame, LazyFrame]:
@@ -83,6 +95,20 @@ def get_df_from_series_array(series_array: _pypowsybl.SeriesArray, lazy: bool = 
     return df
 
 
+@overload
+def get_ca_branch_results(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[True] = True) -> LazyFrame: ...
+
+
+@overload
+def get_ca_branch_results(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[False]) -> DataFrame: ...
+
+
+@overload
+def get_ca_branch_results(
+    security_analysis_result: SecurityAnalysisHandle, lazy: bool = True
+) -> Union[DataFrame, LazyFrame]: ...
+
+
 def get_ca_branch_results(
     security_analysis_result: SecurityAnalysisHandle, lazy: bool = True
 ) -> Union[DataFrame, LazyFrame]:
@@ -103,6 +129,20 @@ def get_ca_branch_results(
     return get_df_from_series_array(_pypowsybl.get_branch_results(_to_handle(security_analysis_result)), lazy=lazy)
 
 
+@overload
+def get_ca_bus_results(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[True] = True) -> LazyFrame: ...
+
+
+@overload
+def get_ca_bus_results(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[False]) -> DataFrame: ...
+
+
+@overload
+def get_ca_bus_results(
+    security_analysis_result: SecurityAnalysisHandle, lazy: bool = True
+) -> Union[DataFrame, LazyFrame]: ...
+
+
 def get_ca_bus_results(security_analysis_result: SecurityAnalysisHandle, lazy: bool = True) -> Union[DataFrame, LazyFrame]:
     """Get the bus results from the contingency analysis result.
 
@@ -119,6 +159,24 @@ def get_ca_bus_results(security_analysis_result: SecurityAnalysisHandle, lazy: b
         A Polars DataFrame containing the bus results.
     """
     return get_df_from_series_array(_pypowsybl.get_bus_results(_to_handle(security_analysis_result)), lazy=lazy)
+
+
+@overload
+def get_ca_three_windings_transformer_results(
+    security_analysis_result: SecurityAnalysisHandle, lazy: Literal[True] = True
+) -> LazyFrame: ...
+
+
+@overload
+def get_ca_three_windings_transformer_results(
+    security_analysis_result: SecurityAnalysisHandle, lazy: Literal[False]
+) -> DataFrame: ...
+
+
+@overload
+def get_ca_three_windings_transformer_results(
+    security_analysis_result: SecurityAnalysisHandle, lazy: bool = True
+) -> Union[DataFrame, LazyFrame]: ...
 
 
 def get_ca_three_windings_transformer_results(
@@ -141,6 +199,20 @@ def get_ca_three_windings_transformer_results(
     return get_df_from_series_array(
         _pypowsybl.get_three_windings_transformer_results(_to_handle(security_analysis_result)), lazy=lazy
     )
+
+
+@overload
+def get_ca_limit_violations(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[True] = True) -> LazyFrame: ...
+
+
+@overload
+def get_ca_limit_violations(security_analysis_result: SecurityAnalysisHandle, lazy: Literal[False]) -> DataFrame: ...
+
+
+@overload
+def get_ca_limit_violations(
+    security_analysis_result: SecurityAnalysisHandle, lazy: bool = True
+) -> Union[DataFrame, LazyFrame]: ...
 
 
 def get_ca_limit_violations(

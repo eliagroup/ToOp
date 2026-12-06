@@ -7,6 +7,11 @@ include = [
     "packages/interfaces_pkg/src",
     "packages/importer_pkg/src",
     "packages/dc_solver_pkg/src",
+    "packages/contingency_analysis_pkg/src",
+]
+exclude = [
+    # The pandapower contingency analysis is not type-checked yet
+    "packages/contingency_analysis_pkg/src/toop_engine_contingency_analysis/pandapower",
 ]
 
 [rules]

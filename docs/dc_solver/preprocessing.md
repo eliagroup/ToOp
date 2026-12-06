@@ -33,7 +33,7 @@ The same processed grid folder is therefore both an input and an output of [`loa
 
 A branch is *monitored* if its [loading constraint](../glossary.md#loading-constraint-branch) is not `unconstrained`. Only monitored branches appear in the loadflow results, limits and metrics.
 
-The DC solver does not use the loading constraint itself. It only takes effect through the [artificial limit](../importer/pypowsybl/artificial_limits.md#artificial-limit-by-loading-constraint) that the importer derives for every monitored branch, which the solver reads as `branch_limits.max_mw_flow` and `max_mw_flow_n_1`.
+The DC solver uses the loading constraint to select the monitored branches (`MONITORED_CONSTRAINTS`). All other effects of the loading constraint come through the [artificial limit](../importer/pypowsybl/artificial_limits.md#artificial-limit-by-loading-constraint) that the importer derives for every monitored branch, which the solver reads as `branch_limits.max_mw_flow` and `max_mw_flow_n_1`.
 
 | Step | Where the loading constraint lives |
 | --- | --- |

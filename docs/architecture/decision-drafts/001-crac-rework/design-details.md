@@ -8,11 +8,13 @@ This document holds the terminology, examples and the details that are to be con
 Note that this terminology is preliminary, we plan to rename them in a second refactor later.
 
 - **LoadingConstraint:** How the optimization may treat the loading of a monitored element. It decides the artificial
-  limit of the element, the solver does not read it directly. Elements that are not monitored do not appear in the
-  loadflow results.
+  limit of the element; the DC solver reads it only to select the monitored elements. Elements that are not
+  monitored do not appear in the loadflow results.
   - `RELIEVE`: the element is healed when it exceeds its limit.
   - `HOLD`: the element is not healed, but its loading must not rise.
   - `RELIEVE_HOLD`: the element is healed when it exceeds its limit; below its limit, its loading must not rise.
+  - `CAP`: the element is not healed. Below the lower double limit its loading may rise up to it; above it, its
+    loading must not rise. This implements the [lightly loaded elements](#rules-for-limits) rule.
   - `UNCONSTRAINED`: the element appears in the loadflow results, but the optimization neither heals nor limits it.
 - **CRAC:** ***C***ontingency list, ***R***emedial ***A***ctions and additional ***C***onstraints - basically all the
   configs that go into ToOp

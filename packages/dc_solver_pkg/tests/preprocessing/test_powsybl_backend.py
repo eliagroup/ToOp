@@ -128,7 +128,7 @@ def _replace_importer_definition(folder: Path, *contingencies: Contingency) -> N
 def test_monitored_flags_and_weights_are_read_from_nminus1_definition(powsybl_case57_folder_xiidm: Path) -> None:
     definition_path = powsybl_case57_folder_xiidm / PREPROCESSING_PATHS["nminus1_definition_file_path"]
     branch_ids = PowsyblBackend(DirFileSystem(str(powsybl_case57_folder_xiidm))).get_branch_ids()
-    relieve_id, hold_id, relieve_hold_id, unmonitored_id = branch_ids[:4]
+    relieve_id, hold_id, relieve_hold_id, cap_id, unmonitored_id = branch_ids[:5]
     definition = load_nminus1_definition(definition_path)
     monitored_elements = [
         MonitoredElement(
@@ -142,6 +142,7 @@ def test_monitored_flags_and_weights_are_read_from_nminus1_definition(powsybl_ca
             loading_constraint=LoadingConstraint.RELIEVE_HOLD,
             weight=4.0,
         ),
+        MonitoredElement(id=cap_id, type="LINE", kind="branch", loading_constraint=LoadingConstraint.CAP, weight=5.0),
     ]
     save_nminus1_definition(definition_path, definition.model_copy(update={"monitored_elements": monitored_elements}))
 
@@ -153,11 +154,13 @@ def test_monitored_flags_and_weights_are_read_from_nminus1_definition(powsybl_ca
     assert loading_constraints[relieve_id] == LoadingConstraint.RELIEVE
     assert loading_constraints[hold_id] == LoadingConstraint.HOLD
     assert loading_constraints[relieve_hold_id] == LoadingConstraint.RELIEVE_HOLD
+    assert loading_constraints[cap_id] == LoadingConstraint.CAP
     assert loading_constraints[unmonitored_id] == LoadingConstraint.UNCONSTRAINED
-    assert set(ids[backend.get_monitored_branch_mask()]) == {relieve_id, hold_id, relieve_hold_id}
+    assert set(ids[backend.get_monitored_branch_mask()]) == {relieve_id, hold_id, relieve_hold_id, cap_id}
     assert weights[relieve_id] == 2.0
     assert weights[hold_id] == 3.0
     assert weights[relieve_hold_id] == 4.0
+    assert weights[cap_id] == 5.0
     assert weights[unmonitored_id] == 1.0
 
 

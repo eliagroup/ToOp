@@ -88,9 +88,11 @@ from toop_engine_interfaces.network_masks import NetworkMasks
 from toop_engine_interfaces.nminus1_definition import (
     CONSTRAINT_BY_MASKS,
     HOLD_CONSTRAINTS,
+    MONITORED_CONSTRAINTS,
     RELIEVE_CONSTRAINTS,
     Contingency,
     GridElement,
+    LoadingConstraint,
     MonitoredElement,
     Nminus1Definition,
     get_monitored_station_elements,
@@ -1064,11 +1066,16 @@ def fill_statistics_for_nminus1_definition(
         The N-1 definition, generated from the masks or given as input.
     """
     branches = [element for element in nminus1_definition.monitored_elements if element.kind == "branch"]
-    statistics.import_result.n_branches_monitored = len(branches)
+    statistics.import_result.n_branches_monitored = sum(
+        element.loading_constraint in MONITORED_CONSTRAINTS for element in branches
+    )
     statistics.import_result.n_branches_relieve = sum(
         element.loading_constraint in RELIEVE_CONSTRAINTS for element in branches
     )
     statistics.import_result.n_branches_hold = sum(element.loading_constraint in HOLD_CONSTRAINTS for element in branches)
+    statistics.import_result.n_branches_cap = sum(
+        element.loading_constraint == LoadingConstraint.CAP for element in branches
+    )
 
 
 def fill_statistics_for_network_masks(

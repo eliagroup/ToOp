@@ -9,7 +9,7 @@
 
 import numpy as np
 import pandas as pd
-from beartype.typing import Callable, Optional, Sequence
+from beartype.typing import AbstractSet, Callable, Mapping, Optional, Sequence, TypeVar
 from numpy.random import Generator as Rng
 from toop_engine_interfaces.types import MetricType, OperationMetric
 from toop_engine_topology_optimizer.ac.storage import BaseDBTopology
@@ -18,16 +18,19 @@ from toop_engine_topology_optimizer.interfaces.models.base_storage import (
     metrics_dataframe,
 )
 
+TopologyT = TypeVar("TopologyT", bound=BaseDBTopology)
+MetricNameT = TypeVar("MetricNameT", bound=str)
+
 
 def select_strategy(
     rng: Rng,
-    repertoire: list[BaseDBTopology],
-    candidates: list[BaseDBTopology],
+    repertoire: Sequence[BaseDBTopology],
+    candidates: Sequence[TopologyT],
     interest_scorer: Callable[[pd.DataFrame], pd.Series],
     batch_size: int = 1,
     lower_scores_are_better: bool = False,
     filter_strategy: Optional[FilterStrategy] = None,
-) -> list[BaseDBTopology]:
+) -> list[TopologyT]:
     """Select promising unevaluated topologies from the candidate pool.
 
     Make sure the repertoire only contains topologies with the right optimizer type and optimization id
@@ -37,9 +40,9 @@ def select_strategy(
     ----------
     rng : Rng
         The random number generator to use
-    repertoire : list[BaseDBTopology]
+    repertoire : Sequence[BaseDBTopology]
         The filtered repertoire with all individuals of the optimization in all optimizer types
-    candidates : list[BaseDBTopology]
+    candidates : Sequence[TopologyT]
         Candidates which have not yet been evaluated. For a pull operation this will only include DC candidates without an
         AC parent.
     interest_scorer : Callable[[pd.DataFrame], pd.Series]
@@ -57,7 +60,7 @@ def select_strategy(
 
     Returns
     -------
-    list[BaseDBTopology]
+    list[TopologyT]
         The selected topologies sampled from the candidate pool.
         If no topology could be selected because the candidate pool is empty,
         return an empty list
@@ -138,10 +141,9 @@ def filter_metrics_df(
         discriminator_df=discriminator_df,
         filter_strategy=filter_strategy,
     )
+    filtered_df: pd.DataFrame = metrics_df[repertoire_mask]
     # make sure that the metrics_df is not empty after filtering
-    if len(metrics_df[repertoire_mask]) != 0:
-        metrics_df = metrics_df[repertoire_mask]
-    return metrics_df
+    return filtered_df if len(filtered_df) != 0 else metrics_df
 
 
 def get_repertoire_filter_mask(
@@ -327,8 +329,8 @@ def get_dominator_mask(
 def get_discriminator_mask(
     metrics_df: pd.DataFrame,
     discriminator_df: pd.DataFrame,
-    metric_distances: dict[str, set[float | int]],
-    metric_multiplier: Optional[dict[str, float | int]] = None,
+    metric_distances: Mapping[MetricNameT, AbstractSet[float | int]],
+    metric_multiplier: Optional[Mapping[MetricNameT, float | int]] = None,
 ) -> np.ndarray:
     """Get a mask for rows in metrics_df that are within a certain distance from the discriminator_df.
 
@@ -344,7 +346,7 @@ def get_discriminator_mask(
         The DataFrame containing the metrics to filter.
     discriminator_df : pd.DataFrame
         The DataFrame containing the discriminator metrics.
-    metric_distances : dict[str, set[float | int]]
+    metric_distances : Mapping[MetricNameT, AbstractSet[float | int]]
         A dictionary defining the metric distances for filtering.
         The keys are metric names and the values are sets of distances.
         example:
@@ -354,7 +356,7 @@ def get_discriminator_mask(
             "fitness": {-0.1, 0.1},
         }
         Note: the fitness is treated as a percentage.
-    metric_multiplier : Optional[dict[str, float | int]], optional
+    metric_multiplier : Optional[Mapping[MetricNameT, float | int]], optional
         A dictionary defining multiplier for the metric distances.
         The keys are metric names and the values are multipliers.
         If None, defaults to an empty dictionary.
@@ -460,6 +462,5 @@ def get_discriminator_df(metrics_df: pd.DataFrame, target_metrics: Sequence[str]
     """
     if metrics_df.empty:
         return pd.DataFrame()
-    discriminator_df = metrics_df[[*target_metrics, "fitness_dc"]]
-    discriminator_df.rename(columns={"fitness_dc": "fitness"}, inplace=True)
-    return discriminator_df
+    discriminator_df: pd.DataFrame = metrics_df[[*target_metrics, "fitness_dc"]]
+    return discriminator_df.rename(columns={"fitness_dc": "fitness"})

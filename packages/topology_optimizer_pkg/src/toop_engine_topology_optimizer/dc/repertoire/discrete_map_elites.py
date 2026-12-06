@@ -14,24 +14,40 @@ from functools import partial
 
 import jax
 import jax.numpy as jnp
-from beartype.typing import Callable, Optional, Tuple
+from beartype.typing import Callable, Tuple
 from jaxtyping import PRNGKeyArray, PyTree
 from pydantic import PositiveInt
-from qdax.core.emitters.emitter import Emitter, EmitterState
 from qdax.custom_types import (
     Descriptor,
-    ExtraScores,
     Fitness,
     Metrics,
 )
+from toop_engine_topology_optimizer.dc.ga_helpers import MixingEmitterState, TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
+    ExtraScores,
     add_to_repertoire,
     init_repertoire,
 )
 
-EmitterScores = PyTree
+EmitterScores = ExtraScores
+
+
+def max_fitness_metrics(repertoire: DiscreteMapElitesRepertoire) -> Metrics:
+    """Report the highest fitness in the repertoire, like qdax's default_ga_metrics.
+
+    Parameters
+    ----------
+    repertoire : DiscreteMapElitesRepertoire
+        The repertoire after an update.
+
+    Returns
+    -------
+    Metrics
+        The highest fitness as max_fitness.
+    """
+    return {"max_fitness": jnp.max(repertoire.fitnesses, axis=0)}
 
 
 class DiscreteMapElites:
@@ -43,7 +59,7 @@ class DiscreteMapElites:
             [Genotype, PRNGKeyArray, PyTree],
             Tuple[Fitness, Descriptor, ExtraScores, EmitterScores, PRNGKeyArray, Genotype],
         ],
-        emitter: Emitter,
+        emitter: TrackingMixingEmitter,
         metrics_function: Callable[[DiscreteMapElitesRepertoire], Metrics],
         n_cells_per_dim: tuple[int, ...],
         cell_depth: PositiveInt = 1,
@@ -61,7 +77,7 @@ class DiscreteMapElites:
         genotypes: Genotype,
         random_key: PRNGKeyArray,
         scoring_data: PyTree,
-    ) -> Tuple[DiscreteMapElitesRepertoire, Optional[EmitterState], PRNGKeyArray]:
+    ) -> Tuple[DiscreteMapElitesRepertoire, MixingEmitterState, PRNGKeyArray]:
         """Initialize a Map-Elites repertoire with an initial population of genotypes.
 
         Requires the definition of centroids that can be computed with any method
@@ -135,10 +151,10 @@ class DiscreteMapElites:
     def update(
         self,
         repertoire: DiscreteMapElitesRepertoire,
-        emitter_state: Optional[EmitterState],
+        emitter_state: MixingEmitterState,
         random_key: PRNGKeyArray,
         scoring_data: PyTree,
-    ) -> Tuple[DiscreteMapElitesRepertoire, Optional[EmitterState], Metrics, PRNGKeyArray]:
+    ) -> Tuple[DiscreteMapElitesRepertoire, MixingEmitterState, Metrics, PRNGKeyArray]:
         """Perform one iteration of the MAP-Elites algorithm.
 
         1. A batch of genotypes is sampled in the repertoire and the genotypes

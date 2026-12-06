@@ -70,15 +70,15 @@ def deduplicate_genotypes(
 
     genotype_flat = jnp.concatenate(genotype_parts, axis=1)
 
-    _, indices = jnp.unique(
+    indices: Int[Array, " n_unique"] = jnp.unique(
         genotype_flat,
         axis=0,
         return_index=True,
         size=desired_size,
         # fill_value takes the minimum flattened topology by default
         # it also corresponds to the first index in the list
-    )
-    unique_genotypes = jax.tree_util.tree_map(lambda x: x[indices], genotypes)
+    )[1]
+    unique_genotypes: Genotype = jax.tree_util.tree_map(lambda x: x[indices], genotypes)
     return unique_genotypes, indices
 
 

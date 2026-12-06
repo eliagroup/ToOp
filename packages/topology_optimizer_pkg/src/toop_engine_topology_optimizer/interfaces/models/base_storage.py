@@ -15,7 +15,7 @@ import hashlib
 from datetime import datetime
 
 import pandas as pd
-from beartype.typing import Optional
+from beartype.typing import Optional, Self, Sequence
 from sqlalchemy import UniqueConstraint
 from sqlmodel import JSON, Field, SQLModel
 from toop_engine_interfaces.messages.lf_service.loadflow_results import StoredLoadflowReference
@@ -114,13 +114,18 @@ class BaseDBTopology(SQLModel):
             return None
         return StoredLoadflowReference.model_validate_json(self.stored_loadflow_reference)
 
-    def set_loadflow_reference(self, loadflow_reference: Optional[StoredLoadflowReference]) -> "BaseDBTopology":
+    def set_loadflow_reference(self, loadflow_reference: Optional[StoredLoadflowReference]) -> Self:
         """Set the loadflow reference from a StoredLoadflowReference object
 
         Parameters
         ----------
         loadflow_reference : Optional[StoredLoadflowReference]
             The loadflow reference to set, or None to unset it
+
+        Returns
+        -------
+        Self
+            The topology itself, with the loadflow reference set in place
         """
         if loadflow_reference is None:
             self.stored_loadflow_reference = None
@@ -291,12 +296,12 @@ def convert_db_topo_to_message_topo(topologies: list[BaseDBTopology]) -> list[St
     return strategies
 
 
-def metrics_dataframe(topologies: list[BaseDBTopology]) -> pd.DataFrame:
+def metrics_dataframe(topologies: Sequence[BaseDBTopology]) -> pd.DataFrame:
     """Convert a list of topologies to a pandas DataFrame, keeping only the metrics information
 
     Parameters
     ----------
-    topologies : list[BaseDBTopology]
+    topologies : Sequence[BaseDBTopology]
         The topologies to convert
 
     Returns
@@ -306,7 +311,7 @@ def metrics_dataframe(topologies: list[BaseDBTopology]) -> pd.DataFrame:
         including fitness as columns. Furthermore, the strategy hash and optimizer types will be included as a column.
     """
     if not topologies:
-        return pd.DataFrame(columns=["fitness", "strategy_hash", "optimizer_type"], index=["id"])
+        return pd.DataFrame(columns=pd.Index(["fitness", "strategy_hash", "optimizer_type"]), index=pd.Index(["id"]))
 
     metrics_df = pd.DataFrame.from_records(
         (

@@ -22,6 +22,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.mutation.mutate_nodal_i
     mutate_nodal_injections,
 )
 from toop_engine_topology_optimizer.dc.genetic_functions.mutation.mutate_substations import mutate_sub_splits
+from toop_engine_topology_optimizer.dc.genetic_functions.random_keys import split_key
 
 
 def mutate_topology(
@@ -69,7 +70,7 @@ def mutate_topology(
     PRNGKeyArray
         The mutated substation ids, actions, disconnections, and the updated random key
     """
-    random_key, substation_key, disconnection_key = jax.random.split(random_key, 3)
+    random_key, substation_key, disconnection_key = split_key(random_key, 3)
     max_num_splits = sub_ids.shape[0]
     # Randomly decide how many mutation steps should be applied to this substation, at least 1 and at most max_num_splits
     n_subs_mutated = jax.random.poisson(
@@ -78,7 +79,7 @@ def mutate_topology(
     n_subs_mutated = jnp.clip(n_subs_mutated, 1, max_num_splits)
 
     # Mutate sub_ids, action n_subs_mutated times
-    sub_ids, action, random_key = jax.lax.fori_loop(
+    mutated_splits: tuple[Int[Array, " max_num_splits"], Int[Array, " max_num_splits"], PRNGKeyArray] = jax.lax.fori_loop(
         0,
         n_subs_mutated,
         lambda _i, args: mutate_sub_splits(
@@ -94,6 +95,7 @@ def mutate_topology(
             substation_key,
         ),
     )
+    sub_ids, action, random_key = mutated_splits
     # mutate disconnections after the substations,
     # so that the disconnection mutation can take into account the mutated substation topology.
     if (disconnections_topo.size > 0) and mutate_config.disconnection_mutation_config.n_disconnectable_branches > 0:
@@ -145,7 +147,7 @@ def create_random_topology(
     PRNGKeyArray
         The mutated substation ids, actions, disconnections, and the updated random key
     """
-    unsplit_key, subs_key, actions_key, not_disc_key, disc_key, random_key = jax.random.split(random_key, 6)
+    unsplit_key, subs_key, actions_key, not_disc_key, disc_key, random_key = split_key(random_key, 6)
 
     # Extract the number of splits and disconnections to sample from the input,
     # so we can create a random topology with the same number of splits and disconnections as the input topology.
@@ -215,7 +217,7 @@ def mutate(
     # Repeat the topologies to increase the chance of getting unique mutations
     repeated_topologies = repeat_topologies(topologies, batch_size, mutation_config.mutation_repetition)
     n_mutations = batch_size * mutation_config.mutation_repetition
-    mutation_key, replacement_key, pst_key, random_key = jax.random.split(random_key, 4)
+    mutation_key, replacement_key, pst_key, random_key = split_key(random_key, 4)
     n_random_topologies = round(mutation_config.random_topo_prob * n_mutations)
     n_rel_subs = mutation_config.substation_mutation_config.n_rel_subs
     n_disconnectable_branches = mutation_config.disconnection_mutation_config.n_disconnectable_branches
@@ -285,7 +287,7 @@ def mutate(
                 jax.random.split(mutation_key, n_mutations),
             )
 
-            replacement_idx_key, replacement_topology_key = jax.random.split(replacement_key)
+            replacement_idx_key, replacement_topology_key = split_key(replacement_key)
             replacement_indices = jax.random.choice(
                 replacement_idx_key,
                 n_mutations,

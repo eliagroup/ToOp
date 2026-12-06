@@ -92,7 +92,7 @@ def mutate_psts(
     # Sample number of PSTs to adjust from a n_controllable_pst-dimensional uniform distribution
     key, key_mutate, key_reset = jax.random.split(random_key, 3)
 
-    if enable_parallel_pst_group_optim:
+    if enable_parallel_pst_group_optim and parallel_pst_group_mask is not None:
         n_parallel_groups = parallel_pst_group_mask.shape[0]
         group_indices_to_mutate = jax.random.bernoulli(key=key, p=pst_mutation_probability, shape=(n_parallel_groups,))
         mutation_samples = _sample_discrete_pst_steps(

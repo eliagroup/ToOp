@@ -16,12 +16,12 @@ balance the explore/exploit trade-off.
 
 import pandas as pd
 import structlog
-from beartype.typing import Collection, Optional
+from beartype.typing import Collection, Optional, Sequence
 from numpy.random import Generator as Rng
 from sqlalchemy import exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 from toop_engine_topology_optimizer.ac.select_strategy import select_strategy
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
@@ -36,7 +36,7 @@ def select_repertoire(
     optimizer_type: list[OptimizerType],
     without_children_on: list[OptimizerType],
     session: Session,
-) -> list[ACOptimTopology]:
+) -> Sequence[ACOptimTopology]:
     """Select the topologies that are suitable for mutation and crossover
 
     In this case, all topologies that satisfy the filter criteria are suitable, however a check after
@@ -58,13 +58,13 @@ def select_repertoire(
 
     Returns
     -------
-    list[ACOptimTopology]
+    Sequence[ACOptimTopology]
         The topologies that are suitable for mutation and crossover
     """
     # Query to select topologies suitable for mutation and crossover
     mutate_query = select(ACOptimTopology).where(
         ACOptimTopology.optimization_id == optimization_id,
-        ACOptimTopology.optimizer_type.in_(optimizer_type),
+        col(ACOptimTopology.optimizer_type).in_(optimizer_type),
         ACOptimTopology.unsplit == False,  # noqa: E712
     )
 
@@ -78,7 +78,7 @@ def select_repertoire(
                 .select_from(child)
                 .where(
                     child.parent_id == ACOptimTopology.id,
-                    child.optimizer_type.in_(without_children_on),
+                    col(child.optimizer_type).in_(without_children_on),
                     child.optimization_id == optimization_id,
                 )
             )
@@ -129,7 +129,8 @@ def default_scorer(metrics: pd.DataFrame) -> pd.Series:
     pd.Series
         The topology fitness values.
     """
-    return metrics["fitness"]
+    fitness: pd.Series = metrics["fitness"]
+    return fitness
 
 
 def get_contingency_indices_from_ids(case_ids: Collection[str], n_minus1_definition: Nminus1Definition) -> list[int]:
@@ -161,7 +162,7 @@ INF_FITNESS = 9999999.0
 
 def pull(
     selected_strategy: ACStrategy,
-    session: Session = None,
+    session: Optional[Session] = None,
 ) -> ACStrategy:
     """Pull a promising topology from the DC repertoire to AC
 
@@ -192,14 +193,14 @@ def pull(
     # Unsplit AC topology will be used to merge critical contingency cases. This topology is pushed in the repertoire
     # in the initialization phase of the AC optimizer.
     unsplit_ac_topo = get_unsplit_ac_topology(optimization_id=optimization_id, session=session) if session else None
-    worst_k_cont_ids_unsplit = set(unsplit_ac_topo.worst_k_contingency_cases) if unsplit_ac_topo else set()
+    worst_k_cont_ids_unsplit = set(unsplit_ac_topo.worst_k_contingency_cases or []) if unsplit_ac_topo else set()
     pulled_strategy = []
     for topo in selected_strategy:
         # Merge case_ids from DC and unsplit AC
-        merged_ids = sorted(set(topo.worst_k_contingency_cases) | worst_k_cont_ids_unsplit)
+        merged_ids = sorted(set(topo.worst_k_contingency_cases or []) | worst_k_cont_ids_unsplit)
 
         data = topo.model_dump(
-            include=[
+            include={
                 "actions",
                 "disconnections",
                 "pst_setpoints",
@@ -207,7 +208,7 @@ def pull(
                 "timestep",
                 "optimization_id",
                 "strategy_hash",
-            ]
+            }
         )
         metrics = topo.metrics
         metrics["fitness_dc"] = topo.fitness
@@ -220,9 +221,9 @@ def pull(
             metrics=metrics,
             worst_k_contingency_cases=merged_ids,
         )
-        new_topo.metrics["top_k_overloads_artificial_limit_n_1"] = (
-            unsplit_ac_topo.metrics.get("top_k_overloads_artificial_limit_n_1", None) if unsplit_ac_topo else None
-        )
+        unsplit_top_k = unsplit_ac_topo.metrics.get("top_k_overloads_artificial_limit_n_1") if unsplit_ac_topo else None
+        if unsplit_top_k is not None:
+            new_topo.metrics["top_k_overloads_artificial_limit_n_1"] = unsplit_top_k
         pulled_strategy.append(new_topo)
 
     return pulled_strategy

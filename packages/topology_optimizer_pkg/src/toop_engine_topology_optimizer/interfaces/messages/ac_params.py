@@ -105,7 +105,7 @@ class ACGAParameters(BaseModel):
 
     limit_scope: MetricLimitScope = "artificial_limit"
     """The limit that the AC fitness (the overload current in A) and the acceptance criteria are measured against.
-    The artificial limit exists only for optimized and non-worsening branches and is what the DC optimizer works with.
+    The artificial limit exists only for branches with loading_constraint and is what the DC optimizer works with.
     Backends without artificial limits, e.g. pandapower, need "permanent". Optimizing with a scope for which no branch
     has a limit raises an error."""
 

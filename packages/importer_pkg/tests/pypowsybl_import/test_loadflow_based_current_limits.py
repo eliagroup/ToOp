@@ -29,60 +29,77 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     DoubleLimits,
     LimitAdjustmentParameters,
 )
+from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.types import OperationalLimit
 
 
 def test_compute_artificial_limits() -> None:
-    # optimized, non_worsening, flow: limit is 100 in every case
+    # loading constraint, flow: limit is 100 in every case
     cases = [
-        (True, False, 80.0, 90.0),  # below lower limit -> lower limit
-        (True, False, 95.0, 95.0),  # between lower and upper limit -> flow
-        (True, False, 120.0, 100.0),  # above upper limit -> upper limit
-        (False, True, 80.0, 80.0),  # non-worsening -> flow
-        (False, True, 120.0, 120.0),  # non-worsening above the limit -> flow
-        (True, True, 80.0, 80.0),  # both below the limit -> flow
-        (True, True, 120.0, 100.0),  # both above the limit -> upper limit
-        (False, False, 80.0, np.nan),  # not monitored -> skipped
+        (LoadingConstraint.RELIEVE, 80.0, 90.0),  # below lower limit -> lower limit
+        (LoadingConstraint.RELIEVE, 95.0, 95.0),  # between lower and upper limit -> flow
+        (LoadingConstraint.RELIEVE, 120.0, 100.0),  # above upper limit -> upper limit
+        (LoadingConstraint.HOLD, 80.0, 80.0),  # hold -> flow
+        (LoadingConstraint.HOLD, 120.0, 120.0),  # hold above the limit -> flow
+        (LoadingConstraint.RELIEVE_HOLD, 80.0, 80.0),  # both below the limit -> flow
+        (LoadingConstraint.RELIEVE_HOLD, 120.0, 100.0),  # both above the limit -> upper limit
+        (LoadingConstraint.UNCONSTRAINED, 80.0, np.nan),  # unconstrained -> skipped
     ]
-    optimized, non_worsening, flow, expected = (np.array(column) for column in zip(*cases, strict=True))
+    loading_constraint, flow, expected = (list(column) for column in zip(*cases, strict=True))
     limits = compute_artificial_limits(
         flow=pd.Series(flow),
         limit=pd.Series(np.full(len(cases), 100.0)),
-        optimized=pd.Series(optimized.astype(bool)),
-        non_worsening=pd.Series(non_worsening.astype(bool)),
-        double_limits=DoubleLimits(lower=0.9, upper=1.0, non_worsening_margin=0.0),
+        loading_constraint=pd.Series(loading_constraint),
+        double_limits=DoubleLimits(lower=0.9, upper=1.0, hold_margin=0.0),
     )
-    np.testing.assert_allclose(limits.to_numpy(), expected.astype(float))
+    np.testing.assert_allclose(limits.to_numpy(), expected)
 
 
-def test_compute_artificial_limits_non_worsening_margin() -> None:
+def test_compute_artificial_limits_cap_allows_headroom_to_lower_limit_and_holds_above() -> None:
+    # flow: limit is 1000, lower limit 800, upper limit 900
+    cases = [
+        (500.0, 800.0),  # below the lower limit -> lower limit
+        (795.0, 802.95),  # just below the lower limit -> flow plus margin, as it exceeds the lower limit
+        (850.0, 858.5),  # between lower and upper limit -> flow plus margin
+        (995.0, 1000.0),  # not overloaded -> the margin stops at the physical limit
+        (1000.0, 1000.0),  # at the physical limit -> physical limit
+        (1000.5, 1010.505),  # just overloaded -> flow plus margin, not clipped
+        (1100.0, 1111.0),  # overloaded -> flow plus margin, not healed
+    ]
+    flow, expected = (list(column) for column in zip(*cases, strict=True))
+    limits = compute_artificial_limits(
+        flow=pd.Series(flow),
+        limit=pd.Series(np.full(len(cases), 1000.0)),
+        loading_constraint=pd.Series([LoadingConstraint.CAP] * len(cases)),
+        double_limits=DoubleLimits(lower=0.8, upper=0.9, minimum_hold_limit=0.4, hold_margin=0.01),
+    )
+    np.testing.assert_allclose(limits.to_numpy(), expected)
+
+
+def test_compute_artificial_limits_hold_margin() -> None:
     limits = compute_artificial_limits(
         flow=pd.Series([80.0, 99.5, 120.0]),
         limit=pd.Series([100.0, 100.0, 100.0]),
-        optimized=pd.Series([False, True, False]),
-        non_worsening=pd.Series([True, True, True]),
-        double_limits=DoubleLimits(non_worsening_margin=0.01),
+        loading_constraint=pd.Series([LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD, LoadingConstraint.HOLD]),
+        double_limits=DoubleLimits(hold_margin=0.01),
     )
-    # tolerance applied; capped at the physical limit when also optimized
+    # tolerance applied; capped at the physical limit for relieve_hold
     np.testing.assert_allclose(limits.to_numpy(), [80.8, 100.0, 121.2])
 
 
-def test_compute_artificial_limits_optimized_and_non_worsening_ignores_double_limits() -> None:
-    # optimized and non-worsening, flow: limit is 100, upper limit 90, minimum non-worsening limit 40
+def test_compute_artificial_limits_relieve_hold_ignores_double_limits() -> None:
+    # relieve_hold, flow: limit is 100, upper limit 90, minimum hold limit 40
     cases = [
         (95.0, 95.0),  # between upper limit and physical limit -> flow
-        (20.0, 40.0),  # below the minimum non-worsening limit -> minimum non-worsening limit
+        (20.0, 40.0),  # below the minimum hold limit -> minimum hold limit
         (120.0, 100.0),  # above the physical limit -> physical limit
     ]
     flow, expected = (np.array(column) for column in zip(*cases, strict=True))
     limits = compute_artificial_limits(
         flow=pd.Series(flow),
         limit=pd.Series(np.full(len(cases), 100.0)),
-        optimized=pd.Series(np.ones(len(cases), dtype=bool)),
-        non_worsening=pd.Series(np.ones(len(cases), dtype=bool)),
-        double_limits=DoubleLimits(
-            lower=0.8, upper=0.9, minimum_lower_physical_non_worsening_limit=0.4, non_worsening_margin=0.0
-        ),
+        loading_constraint=pd.Series([LoadingConstraint.RELIEVE_HOLD] * len(cases)),
+        double_limits=DoubleLimits(lower=0.8, upper=0.9, minimum_hold_limit=0.4, hold_margin=0.0),
     )
     np.testing.assert_allclose(limits.to_numpy(), expected)
 
@@ -91,8 +108,7 @@ def test_compute_artificial_limits_skips_missing_flow_and_limit() -> None:
     limits = compute_artificial_limits(
         flow=pd.Series([np.nan, 50.0]),
         limit=pd.Series([100.0, np.nan]),
-        optimized=pd.Series([True, True]),
-        non_worsening=pd.Series([True, True]),
+        loading_constraint=pd.Series([LoadingConstraint.RELIEVE_HOLD] * 2),
         double_limits=DoubleLimits(),
     )
     assert limits.isna().all()

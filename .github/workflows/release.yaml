@@ -54,17 +54,20 @@ jobs:
           echo "Developmental release: $isDevRelease"
 
       - name: Get new version
+        env:
+          BUMP_TYPE: ${{ inputs.bump_type }}
         run: |
-          if [ "$isDevRelease" = "true" ]; then
-            newVersion=$(uv run --no-sync cz --no-raise 21 bump --get-next --yes --devrelease $GITHUB_RUN_ID)
-          else
-            bumpType="${{ inputs.bump_type }}"
-            if [ "$bumpType" = "auto" ]; then
-              newVersion=$(uv run --no-sync cz --no-raise 21 bump --get-next --yes)
-            else
-              newVersion=$(uv run --no-sync cz --no-raise 21 bump --get-next --yes --increment "$bumpType")
-            fi
+          # "auto" derives the increment from the conventional commits; an explicit bump type overrides it,
+          # for stable and development releases alike.
+          bumpArgs=(--get-next --yes)
+          if [ -n "$BUMP_TYPE" ] && [ "$BUMP_TYPE" != "auto" ]; then
+            bumpArgs+=("--increment=$BUMP_TYPE")
           fi
+          if [ "$isDevRelease" = "true" ]; then
+            bumpArgs+=("--devrelease=$GITHUB_RUN_ID")
+          fi
+
+          newVersion=$(uv run --no-sync cz --no-raise 21 bump "${bumpArgs[@]}")
 
           if [[ -z "$newVersion" ]]; then
             echo "No new version to release. Exiting."

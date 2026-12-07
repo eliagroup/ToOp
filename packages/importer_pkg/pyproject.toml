@@ -46,7 +46,6 @@ dependencies = [
     "nbformat (>=5.10.4,<6.0.0)",
     "pydantic (>=2.8.2,<3.0.0)",
     "tyro (>=0.8.6,<0.9.0)",
-    "pypowsybl-jupyter",
     "pandera (>=0.32.0,<0.35.0)",
     "beartype (>=0.22.0,<0.24.0)",
     "structlog (>=24.4.0,<27.0.0)",

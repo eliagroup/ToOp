@@ -65,7 +65,6 @@ source = "uv-dynamic-versioning"
 
 [dependency-groups]
 dev = [
-    "pypowsybl-jupyter",
     "pep8-naming",
     "prek",
     "pre-commit-hooks",

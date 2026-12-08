@@ -366,6 +366,9 @@ def extract_topologies(optimizer_data: OptimizerData) -> list[Topology]:
     # Get grid_model_low_tap if nodal injection information is available
     nodal_inj_info = optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information
     grid_model_low_tap = nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None
+    if grid_model_low_tap is not None and optimizer_data.start_params.loadflow_solver_config.distributed:
+        # The distributed epoch replicates the dynamic information on every device
+        grid_model_low_tap = grid_model_low_tap[0]
 
     topologies = summarize_repo(
         optimizer_data.jax_data.repertoire,

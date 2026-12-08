@@ -171,15 +171,18 @@ def write_summary(
 
     # Here we assume that contingency_ids are the same for all topos in the repertoire
     contingency_ids = optimizer_data.solver_configs[0].contingency_ids
+    nodal_inj_info = optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information
+    grid_model_low_tap = nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None
+    if grid_model_low_tap is not None and cli_args.lf_config.distributed:
+        # The distributed epoch replicates the dynamic information on every device
+        grid_model_low_tap = grid_model_low_tap[0]
     summary = summarize(
         repertoire=repertoire,
         emitter_state=emitter_state,
         initial_fitness=optimizer_data.initial_fitness,
         initial_metrics=optimizer_data.initial_metrics,
         contingency_ids=contingency_ids,
-        grid_model_low_tap=optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information.grid_model_low_tap
-        if optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information is not None
-        else None,
+        grid_model_low_tap=grid_model_low_tap,
     )
     summary.update(
         {

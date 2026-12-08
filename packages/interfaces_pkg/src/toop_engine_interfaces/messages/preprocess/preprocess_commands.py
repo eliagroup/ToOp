@@ -9,10 +9,11 @@
 
 import uuid
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 
 from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
-from pydantic import BaseModel, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 from toop_engine_interfaces.types import LimitCase
 
 # deactivate formatting for the region type definitions
@@ -95,17 +96,20 @@ class LimitAdjustmentParameters(BaseModel):
 class DoubleLimits(BaseModel):
     """The relative lower and upper limit of the double limits."""
 
+    model_config = ConfigDict(extra="forbid")
+    """Reject other fields other than the ones defined here"""
+
     lower: PositiveFloat = 1.0
     """The new lower limit. 1.0 will leave it unchanged"""
 
     upper: PositiveFloat = 1.0
     """The new upper limit. 1.0 will leave it unchanged"""
 
-    minimum_lower_physical_non_worsening_limit: PositiveFloat = 0.4
-    """The minimum limit of non-worsening branches, relative to the physical limit. Keeps zero-flow branches above 0."""
+    minimum_hold_limit: PositiveFloat = 0.4
+    """The minimum limit of hold branches, relative to the physical limit. Keeps zero-flow branches above 0."""
 
-    non_worsening_margin: NonNegativeFloat = 0.01
-    """Relative margin added to the flow of non-worsening branches, so numerical noise does not count as overload."""
+    hold_margin: NonNegativeFloat = 0.01
+    """Relative margin added to the flow of hold branches, so numerical noise does not count as overload."""
 
     @model_validator(mode="after")
     def lower_not_above_upper(self) -> "DoubleLimits":
@@ -177,6 +181,26 @@ class RelevantStationRules(BaseModel):
     min_connected_elements: PositiveInt = 4
     """The minimum number of connected elements a substation must have to be considered relevant.
     This includes branches and injections (generators, loads, shunts, etc.)."""
+
+
+class Trafo3wLegMonitoring(str, Enum):
+    """How the legs of a **monitored** three-winding transformer are monitored.
+
+    The importer replaces every three-winding transformer by the two-winding legs ``<id>-Leg1``, ``<id>-Leg2`` and
+    ``<id>-Leg3``. The lead leg is the first of them, in that order, that has an operational limit, or Leg1 if no leg
+    has a limit.
+    """
+
+    ALL_LEGS = "trafo3w_all_legs_monitoring"
+    """Every leg inherits the loading constraint and the displayed flag of the three-winding transformer."""
+
+    SINGLE_LEG = "trafo3w_single_leg_monitoring"
+    """The lead leg inherits the loading constraint and the displayed flag. The other legs are not displayed. They are
+    hold if the three-winding transformer is a relieve branch and unconstrained otherwise."""
+
+    REMOVE_NON_LEAD_LEGS = "trafo3w_remove_non_lead_legs"
+    """The lead leg inherits the loading constraint and the displayed flag. The other legs are removed from the list of
+    monitored elements."""
 
 
 class BaseImporterParameters(BaseModel):
@@ -264,6 +288,13 @@ class BaseImporterParameters(BaseModel):
     ``nminus1_definition.json`` in the data folder, so the input file must not be stored there.
     """
 
+    trafo3w_leg_monitoring: Trafo3wLegMonitoring = Trafo3wLegMonitoring.ALL_LEGS
+    """How the legs of a **monitored** three-winding transformer are monitored after the conversion to two-winding legs.
+
+    Applies to the three-winding transformers in the list of monitored elements in the N-1 definition, see
+    :class:`Trafo3wLegMonitoring`. Contingencies and SPPS rules always use all three legs.
+    """
+
     @model_validator(mode="before")
     @classmethod
     def reject_renamed_nminus1_definition_file(cls, data: Any) -> Any:  # noqa: ANN401
@@ -320,6 +351,14 @@ class BaseImporterParameters(BaseModel):
     contingency_batch_size: Optional[PositiveInt] = None
     """Maximum number of outage contingencies per sequential Powsybl analysis in the import's AC security analysis.
     If None, all contingencies are processed together."""
+
+    contingency_propagation: bool = True
+    """Whether powsybl propagates every contingency to the breakers isolating it in the security analyses of the import:
+    the AC security analysis and the DC security analysis that sets the artificial limits.
+
+    If False, the contingencies are run as defined, with the busbar contingencies propagated like the DC solver models
+    busbar outages, see ``propagate_busbar_contingencies``. The artificial limits are derived from these analyses, so
+    the setting should match the ``contingency_propagation`` of the AC optimizer that runs on the imported grid."""
 
 
 class UcteImporterParameters(BaseImporterParameters):
@@ -454,13 +493,17 @@ class PreprocessParameters(BaseModel):
     # ---- Parameters for the initial loadflow -----
     # The initial AC loadflow is the security analysis of the import, see BaseImporterParameters.n_contingency_worker
 
-    minimum_initial_ac_overload_energy: Optional[NonNegativeFloat] = None
-    """Skip DC preprocessing when both initial AC N-0 and N-1 overload energies are at or below this value.
-    If None, the AC threshold check is disabled."""
+    minimum_initial_ac_overload_current: Optional[NonNegativeFloat] = None
+    """Skip DC preprocessing when both initial AC N-0 and N-1 overload currents, in A against the artificial limits,
+    are at or below this value. If None, the AC threshold check is disabled."""
 
     fail_on_non_convergence: bool = True
     """Whether to raise an error if the initial loadflow does not converge.
     If False, a warning is logged instead and the backend is initialized with the dc loadflow results."""
+
+    zero_reactances_threshold: NonNegativeFloat = 1e-6
+    """Branch reactances whose magnitude is below this value (in per unit) are set to it, to keep the PTDF finite.
+    Larger reactances, also negative ones, are kept. If 0, no replacement is done. Only used by the Powsybl backend."""
 
 
 class StartPreprocessingCommand(BaseModel):

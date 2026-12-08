@@ -15,7 +15,7 @@ import pandas as pd
 import pandera.typing as pat
 import pypowsybl as pp
 import structlog
-from beartype.typing import Literal, Optional, Sequence, Union
+from beartype.typing import Optional, Sequence, Union
 from fsspec import AbstractFileSystem
 from jaxtyping import Bool, Float, Int
 from toop_engine_dc_solver.preprocess.parallel_pst_groups import build_2d_pst_group_mask_and_labels
@@ -26,8 +26,9 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_p_max,
     get_tie_lines,
     get_trafos,
+    replace_small_reactances,
 )
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     materialize_runtime_bus_groups_from_network_state,
 )
@@ -41,7 +42,11 @@ from toop_engine_interfaces.folder_structure import (
     NETWORK_MASK_NAMES,
     PREPROCESSING_PATHS,
 )
-from toop_engine_interfaces.nminus1_definition import Contingency, load_nminus1_definition_fs
+from toop_engine_interfaces.nminus1_definition import (
+    Contingency,
+    LoadingConstraint,
+    load_nminus1_definition_fs,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -99,7 +104,7 @@ class PowsyblBackend(BackendInterface):
     - trafo_controllable.npy (a boolean mask of transformers whose phase shift can be controlled)
     - cross_coupler_limits.npy (a float mask of the cross coupler limits per node)
 
-    The outaged elements (contingencies), the optimized and non-worsening branches and the overload weights are
+    The outaged elements (contingencies), the loading constraints of the branches and the overload weights are
     read from the N-1 definition, not from masks. Tie lines have no mask files.
 
     Currently, the backend doesn't accept chronics, i.e. only a single timestep.
@@ -110,6 +115,7 @@ class PowsyblBackend(BackendInterface):
         data_folder_dirfs: AbstractFileSystem,
         lf_params: Optional[pp.loadflow.Parameters] = None,
         fail_on_non_convergence: bool = True,
+        zero_reactances_threshold: float = 1e-6,
     ) -> None:
         """Initiate the powsybl model by a given AbstractFileSystem.
 
@@ -123,6 +129,9 @@ class PowsyblBackend(BackendInterface):
         fail_on_non_convergence: bool
             Whether to raise an error if the initial loadflow does not converge.
             If False, a warning is logged instead and the backend is initialized with the dc loadflow results
+        zero_reactances_threshold: float
+            Branch reactances whose magnitude is below this value (in per unit) are set to it after the initial AC
+            loadflow, to keep the PTDF finite. If set to 0, no replacement is done.
 
         Raises
         ------
@@ -139,7 +148,7 @@ class PowsyblBackend(BackendInterface):
         )
 
         if lf_params is None:
-            lf_params = CGMES_DISTRIBUTED_SLACK
+            lf_params = get_cgmes_distributed_slack_parameters()
         self.lf_params = lf_params
         ac_results, *_ = pp.loadflow.run_ac(net, lf_params)
         if ac_results.status != pp.loadflow.ComponentStatus.CONVERGED:
@@ -151,6 +160,9 @@ class PowsyblBackend(BackendInterface):
         else:
             self.ac_p_values = net.get_branches(attributes=["p1"])["p1"]
 
+        # After the AC loadflow, so the AC reference stays untouched, and before the DC loadflow, so that its flows
+        # stem from the same reactances as the PTDF
+        replace_small_reactances(net, zero_reactances_threshold)
         dc_results = pp.loadflow.run_dc(net, lf_params)
         slack_terminal = net.get_extensions("slackTerminal")
         self.slack_id = slack_terminal.iloc[0].bus_id if not slack_terminal.empty else dc_results[0].reference_bus_id
@@ -343,16 +355,14 @@ class PowsyblBackend(BackendInterface):
         """Mask elements outaged alone; multi-outages are carried by :meth:`get_multi_outage_branches` only."""
         return element_ids.isin(self._project_contingencies_to_dc()[0])
 
-    def _get_monitored_flag_mask(
-        self, element_ids: pd.Index, flag: Literal["optimized", "non_worsening"]
-    ) -> Bool[np.ndarray, " n_element"]:
-        """Mask the branches that are monitored in the N-1 definition with the given flag set."""
-        flagged_ids = {
-            element.id
+    def _get_loading_constraint_values(self, element_ids: pd.Index) -> list[str]:
+        """Get the loading constraint value of the branches from the N-1 definition, unconstrained if not monitored."""
+        constraint_by_id = {
+            element.id: element.loading_constraint
             for element in self.nminus1_definition.monitored_elements
-            if element.kind == "branch" and getattr(element, flag)
+            if element.kind == "branch"
         }
-        return element_ids.isin(flagged_ids)
+        return [constraint_by_id.get(element_id, LoadingConstraint.UNCONSTRAINED).value for element_id in element_ids]
 
     def _get_monitored_weight(self, element_ids: pd.Index) -> Float[np.ndarray, " n_element"]:
         """Get the overload weight of the branches from the N-1 definition, 1.0 for unmonitored branches."""
@@ -370,8 +380,7 @@ class PowsyblBackend(BackendInterface):
 
         n_lines = len(lines)
         # Add N-1 and observation masks
-        lines["for_optimized"] = self._get_monitored_flag_mask(lines.index, "optimized")
-        lines["for_non_worsening"] = self._get_monitored_flag_mask(lines.index, "non_worsening")
+        lines["loading_constraint"] = self._get_loading_constraint_values(lines.index)
         lines["for_nminus1"] = self._get_single_outage_mask(lines.index)
         lines["overload_weight"] = self._get_monitored_weight(lines.index)
         lines["disconnectable"] = self._get_mask(NETWORK_MASK_NAMES["line_disconnectable"], False, n_lines)
@@ -395,8 +404,7 @@ class PowsyblBackend(BackendInterface):
         n_trafos = len(trafos)
 
         # Add N-1 and observation masks
-        trafos["for_optimized"] = self._get_monitored_flag_mask(trafos.index, "optimized")
-        trafos["for_non_worsening"] = self._get_monitored_flag_mask(trafos.index, "non_worsening")
+        trafos["loading_constraint"] = self._get_loading_constraint_values(trafos.index)
         trafos["for_nminus1"] = self._get_single_outage_mask(trafos.index)
         trafos["overload_weight"] = self._get_monitored_weight(trafos.index)
         trafos["disconnectable"] = self._get_mask(NETWORK_MASK_NAMES["trafo_disconnectable"], False, n_trafos)
@@ -415,8 +423,7 @@ class PowsyblBackend(BackendInterface):
             return tie_lines
 
         n_tie_lines = len(tie_lines)
-        tie_lines["for_optimized"] = self._get_monitored_flag_mask(tie_lines.index, "optimized")
-        tie_lines["for_non_worsening"] = self._get_monitored_flag_mask(tie_lines.index, "non_worsening")
+        tie_lines["loading_constraint"] = self._get_loading_constraint_values(tie_lines.index)
         tie_lines["for_nminus1"] = self._get_single_outage_mask(tie_lines.index)
         tie_lines["overload_weight"] = self._get_monitored_weight(tie_lines.index)
         tie_lines["disconnectable"] = np.zeros(n_tie_lines, dtype=bool)
@@ -710,13 +717,9 @@ class PowsyblBackend(BackendInterface):
         """Get the cross coupler limits for each node"""
         return self._get_nodes()["coupler_limit"].values
 
-    def get_optimized_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that are optimized"""
-        return self._get_branches()["for_optimized"].values.astype(bool)
-
-    def get_non_worsening_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that are non-worsening, i.e. not to be made worse but not healed"""
-        return self._get_branches()["for_non_worsening"].values.astype(bool)
+    def get_branch_loading_constraints(self) -> Sequence[LoadingConstraint]:
+        """Get the loading constraint of every branch, unconstrained for branches the N-1 definition does not monitor"""
+        return [LoadingConstraint(value) for value in self._get_branches()["loading_constraint"]]
 
     def get_branches_in_maintenance(
         self,

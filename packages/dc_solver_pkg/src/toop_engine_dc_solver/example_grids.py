@@ -56,7 +56,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     powsybl_extended_case57,
     three_node_pst_example,
 )
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     load_lf_params_from_fs,
     save_lf_params_to_fs,
@@ -585,7 +585,7 @@ def oberrhein_data(folder: Path) -> None:
     output_path_masks.mkdir(parents=True, exist_ok=True)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_for_nminus1)
     np.save(
-        output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"],
+        output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"],
         np.ones(len(net.line), dtype=bool),
     )
 
@@ -609,7 +609,7 @@ def oberrhein_data(folder: Path) -> None:
     )
 
     np.save(
-        output_path_masks / NETWORK_MASK_NAMES["trafo3w_for_optimized"],
+        output_path_masks / NETWORK_MASK_NAMES["trafo3w_for_relieve"],
         np.ones(len(net.trafo3w), dtype=bool),
     )
     np.save(
@@ -684,7 +684,7 @@ def case57_data_pandapower(folder: Path) -> None:
         np.ones(len(net.line), dtype=bool),
     )
     np.save(
-        masks_path / NETWORK_MASK_NAMES["line_for_optimized"],
+        masks_path / NETWORK_MASK_NAMES["line_for_relieve"],
         np.ones(len(net.line), dtype=bool),
     )
     np.save(
@@ -698,7 +698,7 @@ def case57_data_pandapower(folder: Path) -> None:
     np.save(masks_path / NETWORK_MASK_NAMES["relevant_subs"], relevant_nodes)
 
     np.save(
-        masks_path / NETWORK_MASK_NAMES["trafo_for_optimized"],
+        masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"],
         np.ones(len(net.trafo), dtype=bool),
     )
     np.save(
@@ -756,12 +756,12 @@ def save_artificial_limits(folder: Path) -> None:
     grid_file = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     net = pypowsybl.network.load(grid_file)
     nminus1_definition = load_nminus1_definition(folder / PREPROCESSING_PATHS["nminus1_definition_file_path"])
-    pypowsybl.loadflow.run_ac(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(net, get_cgmes_distributed_slack_parameters())
     no_worst_case = pl.DataFrame(
         schema={"element": pl.String, "side": pl.Int64, "n0": pl.Float64, "n1": pl.Float64},
     )
     create_artificial_limits(net, nminus1_definition, no_worst_case, DoubleLimits())
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
     net.save(grid_file)
 
 
@@ -769,9 +769,11 @@ def case57_data_powsybl(folder: Path) -> None:
     """Create a powsybl test grid with a PST and some operational limits"""
     net = powsybl_extended_case57()
     create_busbar_b_in_ieee(net)
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
 
     output_path_grid = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
@@ -784,7 +786,7 @@ def case57_data_powsybl(folder: Path) -> None:
         np.ones(len(net.get_lines()), dtype=bool),
     )
     np.save(
-        output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"],
+        output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"],
         np.ones(len(net.get_lines()), dtype=bool),
     )
     np.save(
@@ -792,7 +794,7 @@ def case57_data_powsybl(folder: Path) -> None:
         np.ones(len(net.get_lines()), dtype=bool),
     )
     np.save(
-        output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"],
+        output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"],
         np.ones(len(net.get_2_windings_transformers()), dtype=bool),
     )
     np.save(
@@ -825,18 +827,17 @@ def case57_data_powsybl(folder: Path) -> None:
         f.write(str(datetime.datetime.now()))
 
     extract_bus_group_info_powsybl(net, folder)
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    )
     save_nminus1_definition_from_masks(folder)
 
 
 def case57_data_powsybl_xiidm(folder: Path) -> None:
     """Load a powsybl xiidm grid and save importing masks to the given folder path."""
     net = pypowsybl.network.load(folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    lf_result, *_ = pypowsybl.loadflow.run_ac(net, CGMES_DISTRIBUTED_SLACK)
+    lf_result, *_ = pypowsybl.loadflow.run_ac(net, get_cgmes_distributed_slack_parameters())
     dir_system = DirFileSystem(folder)
-    save_lf_params_to_fs(CGMES_DISTRIBUTED_SLACK, dir_system, Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
+    save_lf_params_to_fs(
+        get_cgmes_distributed_slack_parameters(), dir_system, Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+    )
 
     network_masks = make_masks(
         network=net,
@@ -869,7 +870,7 @@ def case57_non_converging(folder: Path) -> None:
         np.ones(len(net.line), dtype=bool),
     )
     np.save(
-        masks_path / NETWORK_MASK_NAMES["line_for_optimized"],
+        masks_path / NETWORK_MASK_NAMES["line_for_relieve"],
         np.ones(len(net.line), dtype=bool),
     )
     np.save(
@@ -883,7 +884,7 @@ def case57_non_converging(folder: Path) -> None:
     np.save(masks_path / NETWORK_MASK_NAMES["relevant_subs"], relevant_nodes)
 
     np.save(
-        masks_path / NETWORK_MASK_NAMES["trafo_for_optimized"],
+        masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"],
         np.ones(len(net.trafo), dtype=bool),
     )
     np.save(
@@ -912,11 +913,11 @@ def case300_pandapower(folder: Path) -> None:
     np.save(masks_path / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
 
     line_mask = np.ones(len(net.line), dtype=bool)
-    np.save(masks_path / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(masks_path / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
 
     trafo_mask = np.ones(len(net.trafo), dtype=bool)
-    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
 
     gen_mask = np.ones(len(net.gen), dtype=bool)
@@ -945,11 +946,11 @@ def case300_powsybl(folder: Path, first_fifty_bus_groups: bool = True) -> None:
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
 
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
 
     trafo_mask = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
 
     gen_mask = np.ones(len(net.get_generators()), dtype=bool)
@@ -957,7 +958,9 @@ def case300_powsybl(folder: Path, first_fifty_bus_groups: bool = True) -> None:
 
     extract_bus_group_info_powsybl(net, folder)
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
     save_nminus1_definition_from_masks(folder)
 
@@ -1051,9 +1054,9 @@ def case9241_pandapower(data_folder: Path) -> None:
     region_masks.update(
         {
             "line_for_nminus1": line_for_nminus1,
-            "line_for_optimized": np.ones(len(net.line), dtype=bool),
+            "line_for_relieve": np.ones(len(net.line), dtype=bool),
             "trafo_for_nminus1": trafo_for_nminus1,
-            "trafo_for_optimized": np.ones(len(net.trafo), dtype=bool),
+            "trafo_for_relieve": np.ones(len(net.trafo), dtype=bool),
             "relevant_subs": all_relevant_subs,
             "trafo_controllable": np.ones(len(net.trafo), dtype=bool),
         }
@@ -1124,9 +1127,9 @@ def generate_region_masks(
         region_masks.update(
             {
                 f"line_for_nminus1_{region_id}": np.logical_and(local_line, line_for_nminus1),
-                f"line_for_optimized_{region_id}": local_line,
+                f"line_for_relieve_{region_id}": local_line,
                 f"trafo_for_nminus1_{region_id}": np.logical_and(local_trafo, trafo_for_nminus1),
-                f"trafo_for_optimized_{region_id}": local_trafo,
+                f"trafo_for_relieve_{region_id}": local_trafo,
                 f"relevant_subs_{region_id}": local_relevant_subs,
             }
         )
@@ -1193,16 +1196,18 @@ def case9241_powsybl(folder: Path) -> None:
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], relevant_node_mask)
 
     all_lines = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], all_lines)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], all_lines)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], all_lines)
 
     all_trafos = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], all_trafos)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], all_trafos)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], all_trafos)
 
     extract_bus_group_info_powsybl(net, folder)
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
     save_nminus1_definition_from_masks(folder)
 
@@ -1239,11 +1244,11 @@ def case1354_powsybl(folder: Path, n_stations: int = 1354) -> None:
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
 
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
 
     trafo_mask = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
 
     gen_mask = np.ones(len(net.get_generators()), dtype=bool)
@@ -1251,7 +1256,9 @@ def case1354_powsybl(folder: Path, n_stations: int = 1354) -> None:
 
     extract_bus_group_info_powsybl(net, folder)
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
     save_nminus1_definition_from_masks(folder)
 
@@ -1290,12 +1297,12 @@ def case14_pandapower(folder: Path) -> None:
 
     line_mask = np.ones(len(net.line), dtype=bool)
     np.save(masks_path / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
-    np.save(masks_path / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     # One trafo is a stub
     trafo_for_nminus1 = np.array([True, True, True, False, True])
-    trafo_for_optimized = np.ones(len(net.trafo), dtype=bool)
+    trafo_for_relieve = np.ones(len(net.trafo), dtype=bool)
     np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_for_nminus1)
-    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_for_optimized)
+    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_for_relieve)
     random_topology_info(folder)
     np.save(masks_path / NETWORK_MASK_NAMES["generator_for_nminus1"], np.ones(len(net.gen), dtype=bool))
     save_lf_params_to_fs({}, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
@@ -1325,10 +1332,10 @@ def case30_with_psts_pandapower(folder: Path) -> None:
 
     line_mask = np.ones(len(net.line), dtype=bool)
     np.save(masks_path / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
-    np.save(masks_path / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
 
     trafo_mask = np.ones(len(net.trafo), dtype=bool)
-    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
     np.save(masks_path / NETWORK_MASK_NAMES["trafo_controllable"], trafo_mask)
     random_topology_info(folder)
@@ -1357,7 +1364,7 @@ def case30_with_psts_powsybl(folder: Path) -> None:
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
 
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
 
     trafos = sort_powsybl_element_frame_by_id(net.get_2_windings_transformers())
@@ -1366,7 +1373,7 @@ def case30_with_psts_powsybl(folder: Path) -> None:
     trafo_has_pst_tap = trafos.index.isin(pst_ids)
     trafo_mask_groups = np.full(len(trafos), -1, dtype=int)
     trafo_mask_groups[trafo_has_pst_tap] = np.arange(np.sum(trafo_has_pst_tap))
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_controllable"], trafo_has_pst_tap)
 
@@ -1375,7 +1382,9 @@ def case30_with_psts_powsybl(folder: Path) -> None:
 
     extract_bus_group_info_powsybl(net, folder)
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
     save_nminus1_definition_from_masks(folder)
 
@@ -1412,9 +1421,6 @@ def node_breaker_folder_powsybl(folder: Path) -> None:
         status_update_fn=None,
         lf_params=lf_params,
     )
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    )
 
 
 def parallel_switch_edge_cases_node_breaker_folder(folder: Path) -> NetworkData:
@@ -1426,7 +1432,7 @@ def parallel_switch_edge_cases_node_breaker_folder(folder: Path) -> NetworkData:
         Preprocessed network data for assertions and action replay tests.
     """
     net = parallel_switch_edge_cases_node_breaker_network()
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1465,12 +1471,7 @@ def parallel_switch_edge_cases_node_breaker_folder(folder: Path) -> NetworkData:
             electrical_reassignment_limits=ReassignmentLimits(max_reassignments_per_sub=0),
         ),
         status_update_fn=None,
-        lf_params=CGMES_DISTRIBUTED_SLACK,
-    )
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK,
-        filesystem,
-        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
+        lf_params=get_cgmes_distributed_slack_parameters(),
     )
     return network_data
 
@@ -1489,17 +1490,19 @@ def three_node_pst_example_folder_powsybl(folder: Path) -> None:
     rel_sub_mask[1:3] = True
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
     trafo_mask = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
     trafo_has_pst_tap = np.array([True, True], dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_controllable"], trafo_has_pst_tap)
 
     extract_bus_group_info_powsybl(net, folder)
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
     save_nminus1_definition_from_masks(folder)
 
@@ -1537,15 +1540,21 @@ def complex_grid_battery_hvdc_svc_3w_trafo_data_folder(folder: Path, linear_pst:
     # net.open_switch("Dangling_NL_BE_2_NL_DISCONNECTOR_53_1")
     # net.close_switch("Dangling_NL_BE_2_NL_DISCONNECTOR_53_2")
 
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
 
+    # Neither the radial line nor the busbar of the NL deep island generator is an N-1 case, so the generator outage is
+    # the only reason to keep its node out of the node reduction
+    ignore_list_file = folder / "ignore_list.csv"
+    ignore_list_file.write_text("grid_model_id;reason\nL_NL_6_GB_7;radial_line\nVL_NL_6_380;radial_voltage_level\n")
+
     importer_parameters = CgmesImporterParameters(
         grid_model_file=folder / PREPROCESSING_PATHS["grid_file_path_powsybl"],
         data_folder=folder,
+        ignore_list_file=ignore_list_file,
         area_settings=AreaSettings(
             cutoff_voltage=1.0,
             control_area=["BE", "NL"],  # NOTE: Do not add "FR", as the exclusion is part of a test
@@ -1563,9 +1572,6 @@ def complex_grid_battery_hvdc_svc_3w_trafo_data_folder(folder: Path, linear_pst:
     _info, _static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(folder)),
         pandapower=False,
-    )
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(str(folder)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
     )
 
     return network_data
@@ -1589,7 +1595,7 @@ def complex_grid_with_nminus1_definition_data_folder(
         The static information and network data after preprocessing.
     """
     net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
     grid_file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
@@ -1615,16 +1621,13 @@ def complex_grid_with_nminus1_definition_data_folder(
         )
     )
     _stats, static_information, network_data = load_grid(data_folder_dirfs=DirFileSystem(str(folder)), pandapower=False)
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(str(folder)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    )
     return static_information, network_data
 
 
 def busbar_outage_always_articulation_data_folder(folder: Path) -> NetworkData:
     """Create a preprocessed folder for the always-articulation busbar outage regression grid."""
     net = create_busbar_outage_always_articulation_grid()
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1638,7 +1641,7 @@ def busbar_outage_always_articulation_data_folder(folder: Path) -> NetworkData:
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
 
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
 
     gen_mask = np.ones(len(net.get_generators()), dtype=bool)
@@ -1656,7 +1659,7 @@ def busbar_outage_always_articulation_data_folder(folder: Path) -> NetworkData:
         pandapower=False,
     )
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK,
+        get_cgmes_distributed_slack_parameters(),
         DirFileSystem(str(folder)),
         Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
@@ -1677,7 +1680,7 @@ def parallel_pst_data_folder(folder: Path) -> NetworkData:
         The network data after preprocessing, which can be used for testing the consistency of the preprocessing step
     """
     net = parallel_pst_example()
-    pypowsybl.loadflow.run_dc(net, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
 
     grid_file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)

@@ -233,8 +233,6 @@ def test_aggregate_to_metric_batched(mocker) -> None:
 
     branch_limits = BranchLimits(
         max_mw_flow=max_mw_flow,
-        optimized_mask=jnp.ones(n_branch, dtype=bool),
-        non_worsening_mask=jnp.zeros(n_branch, dtype=bool),
         coupler_limits=max_flow_coupler,
     )
 
@@ -420,8 +418,6 @@ def test_aggregate_to_metric(mocker) -> None:
 
     branch_limits = BranchLimits(
         max_mw_flow=max_mw_flow,
-        optimized_mask=jnp.ones(n_branch, dtype=bool),
-        non_worsening_mask=jnp.zeros(n_branch, dtype=bool),
         max_mw_flow_n_1=max_mw_flow_n_1,
         overload_weight=overload_weight,
         n0_n1_max_diff=n0_n1_max_diff,
@@ -669,14 +665,11 @@ def test_choose_max_mw_flow() -> None:
     keys = jax.random.split(jax.random.PRNGKey(0), 2)
     max_mw_flow = jax.random.exponential(keys[0], (n_branches,))
     max_mw_flow_n_1 = jax.random.exponential(keys[1], (n_branches,))
-    optimized_mask = jnp.ones(n_branches, dtype=bool)
 
     assert jnp.array_equal(
         choose_max_mw_flow(
             BranchLimits(
                 max_mw_flow=max_mw_flow,
-                optimized_mask=optimized_mask,
-                non_worsening_mask=~optimized_mask,
                 max_mw_flow_n_1=max_mw_flow_n_1,
             ),
             "overload_energy_artificial_limit_n_0",
@@ -688,8 +681,6 @@ def test_choose_max_mw_flow() -> None:
         choose_max_mw_flow(
             BranchLimits(
                 max_mw_flow=max_mw_flow,
-                optimized_mask=optimized_mask,
-                non_worsening_mask=~optimized_mask,
                 max_mw_flow_n_1=max_mw_flow_n_1,
             ),
             "overload_energy_artificial_limit_n_1",
@@ -758,7 +749,7 @@ def test_compute_metric_matches_jax(
     lf_res = run_contingency_analysis_powsybl(
         net=net, n_minus_1_definition=nminus1_definition, job_id="test_job", timestep=0, method="dc", polars=True
     )
-    metrics = compute_metrics(lf_res, base_case_id=base_case.id)
+    metrics = compute_metrics(lf_res, base_case_id=base_case.id, include_overload_energy=True)
 
     n_0, n_1, success = extract_solver_matrices_polars(lf_res, nminus1_definition=nminus1_definition, timestep=0)
     assert np.all(success)
@@ -943,8 +934,6 @@ def test_aggregate_to_metric_pst_activated() -> None:
 
     branch_limits = BranchLimits(
         max_mw_flow=max_mw_flow,
-        optimized_mask=jnp.ones(n_branch, dtype=bool),
-        non_worsening_mask=jnp.zeros(n_branch, dtype=bool),
         coupler_limits=max_flow_coupler,
     )
 
@@ -1055,8 +1044,6 @@ def test_aggregate_to_metric_pst_switching_distance() -> None:
 
     branch_limits = BranchLimits(
         max_mw_flow=max_mw_flow,
-        optimized_mask=jnp.ones(n_branch, dtype=bool),
-        non_worsening_mask=jnp.zeros(n_branch, dtype=bool),
         coupler_limits=max_flow_coupler,
     )
 

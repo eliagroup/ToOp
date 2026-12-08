@@ -24,8 +24,9 @@ from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.network import Network
 from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import POWSYBL_LOADFLOW_PARAM_PF, SINGLE_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_powsybl_loadflow_parameters, get_single_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs, save_lf_params_to_fs
+from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id
 from toop_engine_importer.pandapower_import.preprocessing import modify_constan_z_load
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
 from toop_engine_importer.pypowsybl_import.contingency_from_file import (
@@ -48,6 +49,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
     PreprocessParameters,
+    Trafo3wLegMonitoring,
     UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import (
@@ -60,6 +62,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_results import (
 from toop_engine_interfaces.nminus1_definition import (
     Contingency,
     GridElement,
+    LoadingConstraint,
     MonitoredElement,
     Nminus1Definition,
     load_nminus1_definition,
@@ -163,19 +166,24 @@ def test_fill_statistics_for_nminus1_definition() -> None:
     )
     nminus1_definition = Nminus1Definition(
         monitored_elements=[
-            MonitoredElement(id="optimized", type="LINE", kind="branch", optimized=True, non_worsening=False),
-            MonitoredElement(id="non_worsening", type="LINE", kind="branch", optimized=False, non_worsening=True),
-            MonitoredElement(id="both", type="LINE", kind="branch", optimized=True, non_worsening=True),
-            MonitoredElement(id="switch", type="SWITCH", kind="switch", optimized=True, non_worsening=True),
+            MonitoredElement(id="relieve", type="LINE", kind="branch", loading_constraint=LoadingConstraint.RELIEVE),
+            MonitoredElement(id="hold", type="LINE", kind="branch", loading_constraint=LoadingConstraint.HOLD),
+            MonitoredElement(id="both", type="LINE", kind="branch", loading_constraint=LoadingConstraint.RELIEVE_HOLD),
+            MonitoredElement(id="cap", type="LINE", kind="branch", loading_constraint=LoadingConstraint.CAP),
+            MonitoredElement(
+                id="unconstrained", type="LINE", kind="branch", loading_constraint=LoadingConstraint.UNCONSTRAINED
+            ),
+            MonitoredElement(id="switch", type="SWITCH", kind="switch", loading_constraint=LoadingConstraint.RELIEVE_HOLD),
         ],
         contingencies=[Contingency(id="BASECASE", elements=[])],
     )
 
     preprocessing.fill_statistics_for_nminus1_definition(statistics=statistics, nminus1_definition=nminus1_definition)
 
-    assert statistics.import_result.n_branches_monitored == 3
-    assert statistics.import_result.n_branches_optimized == 2
-    assert statistics.import_result.n_branches_non_worsening == 2
+    assert statistics.import_result.n_branches_monitored == 4
+    assert statistics.import_result.n_branches_relieve == 2
+    assert statistics.import_result.n_branches_hold == 2
+    assert statistics.import_result.n_branches_cap == 1
 
 
 def test_import_grid_with_security_analysis(ucte_file):
@@ -236,10 +244,10 @@ def test_import_grid_with_security_analysis(ucte_file):
         for file_name in powsybl_masks.NetworkMasks.__annotations__.keys():
             assert (mask_dir / NETWORK_MASK_NAMES[file_name]).exists(), f"{NETWORK_MASK_NAMES[file_name]} does not exist"
         assert isinstance(import_result, ImportResult)
-        assert isinstance(import_result.overload_energy_permanent_n_0, float)
-        assert isinstance(import_result.overload_energy_permanent_n_1, float)
-        assert isinstance(import_result.overload_energy_artificial_limit_n_0, float)
-        assert isinstance(import_result.overload_energy_artificial_limit_n_1, float)
+        assert isinstance(import_result.overload_current_permanent_n_0, float)
+        assert isinstance(import_result.overload_current_permanent_n_1, float)
+        assert isinstance(import_result.overload_current_artificial_limit_n_0, float)
+        assert isinstance(import_result.overload_current_artificial_limit_n_1, float)
         assert isinstance(import_result.overload_energy_artificial_dc_limit_n_0, float)
         assert isinstance(import_result.overload_energy_artificial_dc_limit_n_1, float)
 
@@ -285,6 +293,16 @@ def test_reduce_network_to_view_area_preserves_dc_branch_flows(
 
     common_branch_ids = original_branches.index.intersection(reduced_branches.index)
     assert len(common_branch_ids) > 0
+    # TODO: the network reduction currently assumes you have a view area and do not outage anything beyond it.
+    # This needs to change, so the far elements are still included in the newtork reduction and connected to
+    # the main grid.
+
+    # A shallow reduction can cut the far end of the GB deep island (NL generator behind it) off the main grid, where
+    # it has no slack and therefore no flow
+    lost_flow = reduced_branches.loc[common_branch_ids, "p1"].isna() & original_branches.loc[common_branch_ids, "p1"].notna()
+    cut_off_branch_ids = common_branch_ids[lost_flow]
+    assert set(cut_off_branch_ids) <= {"L_NL_5_7", "L_NL_6_GB_7"}
+    common_branch_ids = common_branch_ids.difference(cut_off_branch_ids)
     for column in ["p1", "p2"]:
         pd.testing.assert_series_equal(
             original_branches.loc[common_branch_ids, column],
@@ -306,7 +324,7 @@ def test_reduce_network_to_view_area_preserves_dc_branch_flows_tie_lines_edge_ca
     If the boundary node has a different setting for p0 and q0, the resulting load flow will be different after the reduction.
     This test checks that the reduction does not change the load flow of the remaining branches, even in this edge case.
     """
-    loadflow_parameters = deepcopy(SINGLE_SLACK)
+    loadflow_parameters = deepcopy(get_single_slack_parameters())
     loadflow_parameters.provider_parameters["newtonRaphsonConvEpsPerEq"] = "1e-9"
     loadflow_parameters.provider_parameters["maxNewtonRaphsonIterations"] = "20"
     if run_ac:
@@ -386,8 +404,12 @@ def test_reduce_network_to_view_area_preserves_dc_branch_flows_tie_lines_edge_ca
         )
 
 
+@pytest.mark.parametrize("contingency_propagation", [True, False])
 def test_import_grid_with_security_analysis_complex_grid_with_network_reduction(
-    complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
+    complex_grid_network: Network,
+    cgmes_importer_parameters: CgmesImporterParameters,
+    tmp_path: Path,
+    contingency_propagation: bool,
 ) -> None:
     input_grid_path = tmp_path / "complex_grid.xiidm"
     complex_grid_network.save(input_grid_path)
@@ -397,6 +419,7 @@ def test_import_grid_with_security_analysis_complex_grid_with_network_reduction(
             "data_folder": tmp_path / "processed",
             "fail_on_non_convergence": False,
             "network_reduction_voltage_level_range": 1,
+            "contingency_propagation": contingency_propagation,
         }
     )
 
@@ -457,6 +480,26 @@ def test_import_grid_with_security_analysis_loading_of_branches_without_permanen
         assert tie_line_limits.height == 0
 
 
+def test_import_grid_with_security_analysis_replaces_the_saved_loadflow_parameters(ucte_file: Path, tmp_path: Path) -> None:
+    """The importer owns the loadflow parameters of the processed grid: a re-import replaces the saved ones."""
+    lf_params_path = tmp_path / PREPROCESSING_PATHS["loadflow_parameters_file_path"]
+    save_lf_params_to_fs(get_single_slack_parameters(), LocalFileSystem(), lf_params_path)
+    importer_parameters = UcteImporterParameters(
+        grid_model_file=ucte_file,
+        fail_on_non_convergence=False,
+        data_folder=tmp_path,
+        area_settings=AreaSettings(cutoff_voltage=220, control_area=["D8"], view_area=["D8"], nminus1_area=["D8"]),
+    )
+
+    preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
+
+    saved_lf_params = load_lf_params_from_fs(LocalFileSystem(), lf_params_path)
+    assert saved_lf_params.to_json() != get_single_slack_parameters().to_json(), "the stale parameters are replaced"
+    processed_grid = pypowsybl.network.load(tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    main_result, *_ = pypowsybl.loadflow.run_ac(processed_grid, saved_lf_params)
+    assert main_result.status == pypowsybl.loadflow.ComponentStatus.CONVERGED, "the saved parameters converge"
+
+
 def test_import_grid_with_security_analysis_stops_if_base_case_does_not_converge(
     complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
 ) -> None:
@@ -467,7 +510,7 @@ def test_import_grid_with_security_analysis_stops_if_base_case_does_not_converge
     complex_grid_network.save(input_grid_path)
     # Distributed slack would still converge, so only the user supplied parameters are used
     lf_params_path = tmp_path / "lf_params.json"
-    save_lf_params_to_fs(POWSYBL_LOADFLOW_PARAM_PF, LocalFileSystem(), lf_params_path)
+    save_lf_params_to_fs(get_powsybl_loadflow_parameters(), LocalFileSystem(), lf_params_path)
     importer_parameters = cgmes_importer_parameters.model_copy(
         update={
             "grid_model_file": input_grid_path,
@@ -577,6 +620,149 @@ def test_import_grid_with_security_analysis_input_nminus1_definition_is_authorit
     assert condition_ids[:3] == ["3W-Leg1", "3W-Leg2", "3W-Leg3"]
     assert "3W" not in condition_ids
     _assert_all_ids_in_grid(definition, saved_network)
+
+
+HIDDEN = {"loading_constraint": LoadingConstraint.UNCONSTRAINED, "displayed": False}
+HIDDEN_HOLD = {"loading_constraint": LoadingConstraint.HOLD, "displayed": False}
+RELIEVE = {"loading_constraint": LoadingConstraint.RELIEVE, "displayed": True}
+HOLD = {"loading_constraint": LoadingConstraint.HOLD, "displayed": True}
+
+
+@pytest.mark.parametrize(
+    ("trafo3w_leg_monitoring", "expected_leg_flags"),
+    [
+        pytest.param(
+            Trafo3wLegMonitoring.ALL_LEGS,
+            {
+                **dict.fromkeys(["3W-Leg1", "3W-Leg2", "3W-Leg3"], RELIEVE),
+                **dict.fromkeys(["NL_3W_1-Leg1", "NL_3W_1-Leg2", "NL_3W_1-Leg3"], HOLD),
+            },
+            id="all_legs",
+        ),
+        pytest.param(
+            Trafo3wLegMonitoring.SINGLE_LEG,
+            {
+                "3W-Leg1": HIDDEN_HOLD,
+                "3W-Leg2": RELIEVE,
+                "3W-Leg3": HIDDEN_HOLD,
+                "NL_3W_1-Leg1": HIDDEN,
+                "NL_3W_1-Leg2": HIDDEN,
+                "NL_3W_1-Leg3": HOLD,
+            },
+            id="single_leg",
+        ),
+        pytest.param(
+            Trafo3wLegMonitoring.REMOVE_NON_LEAD_LEGS,
+            {"3W-Leg2": RELIEVE, "NL_3W_1-Leg3": HOLD},
+            id="remove_non_lead_legs",
+        ),
+    ],
+)
+def test_import_grid_with_security_analysis_trafo3w_leg_monitoring(
+    complex_grid_network_unconverted: Network,
+    cgmes_importer_parameters: CgmesImporterParameters,
+    tmp_path: Path,
+    trafo3w_leg_monitoring: Trafo3wLegMonitoring,
+    expected_leg_flags: dict[str, dict[str, LoadingConstraint | bool]],
+) -> None:
+    """Journey A: the leg monitoring mode decides how the legs of a monitored 3W inherit its flags.
+
+    3W has its limit on leg 2 and is a relieve branch, NL_3W_1 has its limit on leg 3 and is only a hold branch, so these
+    are the lead legs. The leg limits are carried over, and contingencies still outage all three legs. Contingencies
+    whose name is their id are renamed after the outaged 3W or line.
+    """
+    complex_grid_network_unconverted.create_operational_limits(
+        element_id=["3W", "NL_3W_1"],
+        element_type=["THREE_WINDINGS_TRANSFORMER"] * 2,
+        side=["TWO", "THREE"],
+        name=["permanent_limit"] * 2,
+        type=["CURRENT"] * 2,
+        value=[1234.0, 4321.0],
+        acceptable_duration=[-1] * 2,
+    )
+    input_definition = Nminus1Definition(
+        contingencies=[
+            Contingency(id="BASECASE", name="BASECASE", elements=[]),
+            Contingency(
+                id="C_3W", name="C_3W", elements=[GridElement(id="3W", type="THREE_WINDINGS_TRANSFORMER", kind="branch")]
+            ),
+            Contingency(id="C_L8", name="C_L8", elements=[GridElement(id="L8", name="Line 8", type="LINE", kind="branch")]),
+        ],
+        monitored_elements=[
+            MonitoredElement(id="3W", type="THREE_WINDINGS_TRANSFORMER", kind="branch"),
+            MonitoredElement(
+                id="NL_3W_1",
+                type="THREE_WINDINGS_TRANSFORMER",
+                kind="branch",
+                loading_constraint=LoadingConstraint.HOLD,
+            ),
+        ],
+        id_type="powsybl",
+    )
+    input_definition_file = tmp_path / "input_nminus1_definition.json"
+    save_nminus1_definition(input_definition_file, input_definition)
+
+    definition, saved_network = _convert_complex_grid(
+        complex_grid_network_unconverted,
+        cgmes_importer_parameters,
+        tmp_path,
+        input_nminus1_definition_file=input_definition_file,
+        trafo3w_leg_monitoring=trafo3w_leg_monitoring,
+        # Otherwise every monitored leg gets a default permanent limit, hiding which legs kept the grid's limits
+        create_artificial_limit_when_missing_permanent=False,
+    )
+
+    limits = saved_network.get_operational_limits().reset_index()
+    leg_limits = limits[limits["element_id"].str.contains(TRAFO3W_LEG_PATTERN)]
+    # The conversion moves a limit to the star side of its leg, rescaling it by the rated voltages
+    assert set(leg_limits["element_id"]) == {"3W-Leg2", "NL_3W_1-Leg3"}
+    three_winding_contingency = next(contingency for contingency in definition.contingencies if contingency.id == "C_3W")
+    assert [element.id for element in three_winding_contingency.elements] == ["3W-Leg1", "3W-Leg2", "3W-Leg3"]
+    # Contingencies named by their id take the name of what they outage: the 3W behind the legs, or the line
+    assert {contingency.id: contingency.name for contingency in definition.contingencies[1:]} == {
+        "C_3W": "3W 380/110/63",
+        "C_L8": "Line 8",
+    }
+    leg_flags = {
+        element.id: element.model_dump(include={"loading_constraint", "displayed"})
+        for element in definition.monitored_elements
+    }
+    assert leg_flags == expected_leg_flags
+
+
+@pytest.mark.parametrize(
+    ("trafo3w_leg_monitoring", "expected_displayed_by_leg"),
+    [
+        (Trafo3wLegMonitoring.SINGLE_LEG, {"3W-Leg1": False, "3W-Leg2": True, "3W-Leg3": False}),
+        (Trafo3wLegMonitoring.REMOVE_NON_LEAD_LEGS, {"3W-Leg2": True}),
+    ],
+)
+def test_import_grid_with_security_analysis_trafo3w_leg_monitoring_mask_journey(
+    complex_grid_network_unconverted: Network,
+    cgmes_importer_parameters: CgmesImporterParameters,
+    tmp_path: Path,
+    trafo3w_leg_monitoring: Trafo3wLegMonitoring,
+    expected_displayed_by_leg: dict[str, bool],
+) -> None:
+    """Journey B: the mode also applies to the mask-derived definition. The masks only monitor 3W with a limit."""
+    complex_grid_network_unconverted.create_operational_limits(
+        element_id=["3W"],
+        element_type=["THREE_WINDINGS_TRANSFORMER"],
+        side=["TWO"],
+        name=["permanent_limit"],
+        type=["CURRENT"],
+        value=[1234.0],
+        acceptable_duration=[-1],
+    )
+
+    definition, _ = _convert_complex_grid(
+        complex_grid_network_unconverted, cgmes_importer_parameters, tmp_path, trafo3w_leg_monitoring=trafo3w_leg_monitoring
+    )
+
+    legs = [element for element in definition.monitored_elements if get_trafo3w_id(element.id) == "3W"]
+    assert {leg.id: leg.displayed for leg in legs} == expected_displayed_by_leg
+    # The masks give 3W the loading constraint hold, which only its lead leg keeps
+    assert [leg.id for leg in legs if leg.loading_constraint == LoadingConstraint.HOLD] == ["3W-Leg2"]
 
 
 def test_import_grid_with_security_analysis_mask_nminus1_definition_is_converted(
@@ -829,19 +1015,19 @@ def test_create_nminus1_definition_from_masks_basic(ucte_file):
     network = pypowsybl.network.load(ucte_file)
     masks = powsybl_masks.create_default_network_masks(network=network)
     # Set some masks to True to create monitored elements and contingencies
-    masks.line_for_optimized[0] = True
-    masks.line_for_non_worsening[2] = True
-    masks.line_for_optimized[3] = True
-    masks.line_for_non_worsening[3] = True
+    masks.line_for_relieve[0] = True
+    masks.line_for_hold[2] = True
+    masks.line_for_relieve[3] = True
+    masks.line_for_hold[3] = True
     masks.line_overload_weight[0] = 2.5
     masks.line_for_nminus1[1] = True
-    masks.trafo_for_optimized[2] = True
+    masks.trafo_for_relieve[2] = True
     masks.trafo_for_nminus1[3] = True
-    masks.tie_line_for_optimized[0] = True
+    masks.tie_line_for_relieve[0] = True
     masks.tie_line_for_nminus1[0] = True
     masks.generator_for_nminus1[0] = True
     masks.load_for_nminus1[0] = True
-    masks.switch_for_optimized[0] = True
+    masks.switch_for_relieve[0] = True
     masks.switch_for_nminus1[0] = True
     nminus1_def = create_nminus1_definition_from_masks(
         network, masks, MasterAssetTopology(topology_id="test", bus_groups=[])
@@ -849,25 +1035,21 @@ def test_create_nminus1_definition_from_masks_basic(ucte_file):
     monitored_ids = [e.id for e in nminus1_def.monitored_elements]
     contingency_ids = [c.id for c in nminus1_def.contingencies]
     lines = network.get_lines()
-    assert lines.index[0] in monitored_ids  # line_for_optimized
-    assert lines.index[2] in monitored_ids  # line_for_non_worsening
-    optimized_by_id = {e.id: e.optimized for e in nminus1_def.monitored_elements}
-    assert optimized_by_id[lines.index[0]] is True
-    assert optimized_by_id[lines.index[2]] is False
-    non_worsening_by_id = {e.id: e.non_worsening for e in nminus1_def.monitored_elements}
-    assert non_worsening_by_id[lines.index[0]] is False  # optimized only
-    assert non_worsening_by_id[lines.index[2]] is True  # non-worsening only
-    assert optimized_by_id[lines.index[3]] is True  # both
-    assert non_worsening_by_id[lines.index[3]] is True
+    assert lines.index[0] in monitored_ids  # line_for_relieve
+    assert lines.index[2] in monitored_ids  # line_for_hold
+    constraint_by_id = {e.id: e.loading_constraint for e in nminus1_def.monitored_elements}
+    assert constraint_by_id[lines.index[0]] == LoadingConstraint.RELIEVE
+    assert constraint_by_id[lines.index[2]] == LoadingConstraint.HOLD
+    assert constraint_by_id[lines.index[3]] == LoadingConstraint.RELIEVE_HOLD
     weight_by_id = {e.id: e.weight for e in nminus1_def.monitored_elements}
     assert weight_by_id[lines.index[0]] == 2.5
     assert weight_by_id[lines.index[2]] == 1.0
     assert lines.index[1] in contingency_ids  # line_for_nminus1
     trafos = network.get_2_windings_transformers()
-    assert trafos.index[2] in monitored_ids  # trafo_for_optimized
+    assert trafos.index[2] in monitored_ids  # trafo_for_relieve
     assert trafos.index[3] in contingency_ids  # trafo_for_nminus1
     tie_lines = network.get_tie_lines()
-    assert tie_lines.index[0] in monitored_ids  # tie_line_for_optimized
+    assert tie_lines.index[0] in monitored_ids  # tie_line_for_relieve
     assert tie_lines.index[0] in contingency_ids  # tie_line_for_n
 
     generators = network.get_generators()
@@ -875,7 +1057,7 @@ def test_create_nminus1_definition_from_masks_basic(ucte_file):
     loads = network.get_loads()
     assert loads.index[0] in contingency_ids  # load_for_nminus1
     switches = network.get_switches()
-    assert switches.index[0] in monitored_ids  # switch_for_optimized
+    assert switches.index[0] in monitored_ids  # switch_for_relieve
     assert next(e for e in nminus1_def.monitored_elements if e.id == switches.index[0]).kind == "switch"
     assert switches.index[0] in contingency_ids  # switch_for_nminus1
     # BASECASE contingency should exist

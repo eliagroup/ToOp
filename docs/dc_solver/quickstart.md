@@ -3,7 +3,7 @@
 ## Preprocessing
 
 To get the solver running, we first need to preprocess a grid file. In practice this means working from a processed grid folder that contains a backend grid snapshot (`grid.xiidm` or `grid.json`), masks, and loadflow parameters. For Powsybl grids, preprocessing also derives parallel PST group metadata so grouped PSTs can stay synchronized during solver execution and optimization. Parallel PST group optimization is not supported for the PandaPower backend. There are three noteworthy steps in the preprocessing:
-- **[`BackendInterface`][toop_engine_interfaces.backend.BackendInterface]**: A backend offers a read-only interface to a power systems modelling software and translates the information from the modelling software into a software-agnostic node-branch representation. Currently, there is a [`PandaPowerBackend`][toop_engine_dc_solver.preprocess.pandapower.pandapower_backend.PandaPowerBackend] and a [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] available.
+- **[`BackendInterface`][toop_engine_interfaces.backend.BackendInterface]**: A backend offers a read-only interface to a power systems modeling software and translates the information from the modeling software into a software-agnostic node-branch representation. Currently, there is a [`PandaPowerBackend`][toop_engine_dc_solver.preprocess.pandapower.pandapower_backend.PandaPowerBackend] and a [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] available.
 - **[`NetworkData`][toop_engine_dc_solver.preprocess.network_data.NetworkData]**: This is a backend-agnostic representation of the grid with all the information needed for post-processing and execution of the loadflow solver. You can obtain a filled instance of this through [`preprocess`][toop_engine_dc_solver.preprocess.preprocess] and generate a [`StaticInformation`][toop_engine_dc_solver.jax.types.StaticInformation] dataclass from it.
 - **[`StaticInformation`][toop_engine_dc_solver.jax.types.StaticInformation]**: Stores only the relevant data for the loadflow computation directly on GPU VRAM, fully in jax format. You can obtain this from a filled network data instance through [`convert_to_jax`][toop_engine_dc_solver.preprocess.convert_to_jax].
 
@@ -83,7 +83,7 @@ static_information = replace(
 )
 ```
 
-If you instead require the full N-1 matrix, you can pass a custom `aggregate_outputs_fn` to the solver. Note that for this, you will have to know whether you have a [`run_solver_symmetric`][toop_engine_dc_solver.jax.run_solver_symmetric] batch. This method accept an `aggregate_output_fn` which follows the signature of [`AggregateOutputProtocol`][toop_engine_dc_solver.jax.AggregateOutputProtocol]. Let's pass a simple aggregate output function that performs no aggregation at all and just passes through the N-0 and N-1 results:
+If you instead require the full N-1 matrix, you can pass a custom `aggregate_output_fn` to the solver. Note that for this, you will have to know whether you have a [`run_solver_symmetric`][toop_engine_dc_solver.jax.run_solver_symmetric] batch. This method accept an `aggregate_output_fn` which follows the signature of [`AggregateOutputProtocol`][toop_engine_dc_solver.jax.AggregateOutputProtocol]. Let's pass a simple aggregate output function that performs no aggregation at all and just passes through the N-0 and N-1 results:
 
 ```python
 custom_aggregate_fn = lambda lf_res: (lf_res.n_0_matrix, lf_res.n_1_matrix)
@@ -129,7 +129,7 @@ Injection topologies are represented via the action set in JAX. For custom injec
 
 ### Influencing the Topology Evaluation
 
-The optimizer requires at least one metric to steer improvement. By default this is the overload energy of all optimized branches, but other metrics can be used or added. To calculate these metrics, certain parameters must be defined or calculated during preprocessing.
+The optimizer requires at least one metric to steer improvement. By default this is the overload energy of all monitored branches with a loading constraint other than unconstrained, but other metrics can be used or added. To calculate these metrics, certain parameters must be defined or calculated during preprocessing.
 
 #### Adjusting the physical branch limits
 
@@ -176,7 +176,7 @@ Per default the weight of each branch is 1.0. The weight can be increased or dec
 
 #### Artificial limits
 
-The importer sets `artificial_limit_n_0` and `artificial_limit_n_1` operational limits for monitored branches from its `double_limits` parameter. The DC solver stores these as `max_mw_flow` and `max_mw_flow_n_1`; all DC overload metrics use them directly. How the limits are derived for optimized and non-worsening branches is described in [Artificial limits](../importer/pypowsybl/artificial_limits.md). Results generated under the former physical-limit semantics are not directly comparable.
+The importer sets `artificial_limit_n_0` and `artificial_limit_n_1` operational limits for monitored branches from its `double_limits` parameter. The DC solver stores these as `max_mw_flow` and `max_mw_flow_n_1`; all DC overload metrics use them directly. How the limits are derived for each loading constraint is described in [Artificial limits](../importer/pypowsybl/artificial_limits.md). Results generated under the former physical-limit semantics are not directly comparable.
 
 #### N0-N1 Maximum Difference Factors
 
@@ -193,7 +193,7 @@ To use the N0-N1 Difference in the optimizer, the metric `"n0_n1_delta"` has to 
 
 ### Postprocessing
 
-The repository offers some postprocessing routines as well, they are bundled in the [`postprocess`][toop_engine_dc_solver.postprocess] module. Depending on the backend you use, you will either need a [`PandapowerRunner`][toop_engine_dc_solver.postprocess.PandapowerRunner] or a [`PowsyblRunner`][toop_engine_dc_solver.postprocess.PowsyblRunner]. These classes abstract away the loadflow computation feature of the grid modelling packages.
+The repository offers some postprocessing routines as well, they are bundled in the [`postprocess`][toop_engine_dc_solver.postprocess] module. Depending on the backend you use, you will either need a [`PandapowerRunner`][toop_engine_dc_solver.postprocess.PandapowerRunner] or a [`PowsyblRunner`][toop_engine_dc_solver.postprocess.PowsyblRunner]. These classes abstract away the loadflow computation feature of the grid modeling packages.
 
 Furthermore, methods from the [`postprocess`][toop_engine_dc_solver.postprocess] module can be used to extract the relevant information from the network data and apply the topologies to the grid. The following code snippet shows how to use the postprocessing module:
 
@@ -218,5 +218,3 @@ For the [`PowsyblRunner`][toop_engine_dc_solver.postprocess.PowsyblRunner], the 
 - The cache is reused across repeated N-1 runs, including the worst-k early-stopping stage followed by the full N-1 stage, as long as the monitored branch set stays the same.
 - The contingency list itself is not part of the cache key, so swapping between a reduced worst-k subset and the full contingency list does not force a rebuild on its own.
 - The cache is invalidated when the base grid is replaced, when the monitored branches change, or when the current branch limits in the base grid no longer match the cached fingerprint.
-
-The two topo-vects `branch_topo_vect` and `inj_topo_vect` are expected to be in numpy format.

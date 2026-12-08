@@ -14,7 +14,7 @@ The processed grid folder layout is defined in the [`folder_structure`][toop_eng
 | Stage | Artifact | Purpose |
 | --- | --- | --- |
 | Importer | `grid.xiidm` or `grid.json` | Backend-readable grid snapshot used by the powsybl or pandapower backend. |
-| Importer | `masks/` | Branch, node, and injection masks that define relevance and controllability, including the `*_for_optimized` and `*_for_non_worsening` branch masks (see [Monitored branches](#monitored-branches)). Contingencies are carried by the N-1 definition instead; the PandaPower backend still reads `*_for_nminus1` masks, the Powsybl backend no longer does. |
+| Importer | `masks/` | Branch, node, and injection masks that define relevance and controllability, including the `*_for_relieve` and `*_for_hold` branch masks (see [Monitored branches](#monitored-branches)). Contingencies are carried by the N-1 definition instead; the PandaPower backend still reads `*_for_nminus1` masks, the Powsybl backend no longer does. |
 | Importer | `loadflow_parameters.json` | Loadflow parameters selected during import. |
 | Importer | `importer_auxiliary_data.json` | Import statistics and auxiliary metadata produced during normalization. |
 | Importer | `initial_topology/asset_topology_master_data.json` | Master asset-topology data keyed by `bus_group_id`. |
@@ -31,13 +31,16 @@ The same processed grid folder is therefore both an input and an output of [`loa
 
 ## Monitored branches
 
-| Term | Meaning | Mask |
-| --- | --- | --- |
-| Optimized | Healed by the optimizer if above its limit. | `{line,trafo,trafo3w,tie_line}_for_optimized` |
-| Non-worsening | Not healed, but must not get worse than in the unsplit grid in the worst N-1 case. | `{line,trafo,trafo3w,tie_line}_for_non_worsening` |
-| Monitored | Union of optimized and non-worsening. Only monitored branches appear in the loadflow results, limits and metrics. | derived (`NetworkData.monitored_branch_mask`) |
+A branch is *monitored* if its [loading constraint](../glossary.md#loading-constraint-branch) is not `unconstrained`. Only monitored branches appear in the loadflow results, limits and metrics.
 
-The masks are read by the backends (`get_optimized_branch_mask`, `get_non_worsening_branch_mask`). Preprocessing keeps both through the branch reduction, `convert_to_jax` stores the monitored branches as `branches_monitored` and the optimized flag as `branch_limits.optimized_mask`. A branch that is set in both masks counts as optimized. Every monitored branch gets an [artificial limit](../importer/pypowsybl/artificial_limits.md).
+The DC solver uses the loading constraint to select the monitored branches (`MONITORED_CONSTRAINTS`). All other effects of the loading constraint come through the [artificial limit](../importer/pypowsybl/artificial_limits.md#artificial-limit-by-loading-constraint) that the importer derives for every monitored branch, which the solver reads as `branch_limits.max_mw_flow` and `max_mw_flow_n_1`.
+
+| Step | Where the loading constraint lives |
+| --- | --- |
+| Backend | `get_branch_loading_constraints()` returns one `LoadingConstraint` per branch. The Powsybl backend reads it from the N-1 definition, the PandaPower backend from the `{line,trafo,trafo3w}_for_relieve` and `{line,trafo,trafo3w}_for_hold` mask files. `get_monitored_branch_mask()` is derived from it. |
+| `NetworkData` | `branch_loading_constraints`, kept through the branch reduction. `monitored_branch_mask` is derived from it. |
+| `convert_to_jax` | Only the monitored branches are stored, as `branches_monitored`. The loading constraint is not part of the static information. |
+| `extract_nminus1_definition` | Writes the loading constraint of every monitored branch into the DC N-1 definition. |
 
 ## Parallel PST grouping
 
@@ -49,14 +52,14 @@ Controllable PSTs are serialized in `ActionSet.pst_ranges`. Each PST range carri
 - Group metadata is carried in static information when available, but grouped behavior is applied only when `enable_parallel_pst_group_optim=True`.
 - Group members share the same tap delta during solver execution and optimization, then each member is clipped to its own tap domain.
 - Different initial taps inside one group trigger a warning.
-- Mixed linear and non-linear PSTs are not supported in one group when grouped optimization is enabled. We currently do not support optimization of non-linear/asymmetric PSTs.
+- Mixed linear and non-linear PSTs are not supported in one group when grouped optimization is enabled.
 - Parallel PST group optimization is not supported for the PandaPower backend.
 
 The persisted `action_set.json` writes the group explicitly, so downstream tools can inspect the grouping selected during import.
 
 ## Backend interface
 
-The [`backend`][toop_engine_interfaces.backend.BackendInterface] interface exposes a common format for both pandapower and powsybl-based grids. The main task of the backend is loading the processed grid folder and exposing the information in the required format. Instead of modelling lines, trafos, etc., the backend exposes branches, nodes, and injections.
+The [`backend`][toop_engine_interfaces.backend.BackendInterface] interface exposes a common format for both pandapower and powsybl-based grids. The main task of the backend is loading the processed grid folder and exposing the information in the required format. Instead of modeling lines, trafos, etc., the backend exposes branches, nodes, and injections.
 
 For asset topology, the backend now exposes two distinct views:
 
@@ -109,7 +112,7 @@ Recent preprocessing logic relies on a strict distinction between master and run
 - Structural split groups are determined independently of open switches. Deterministic suffix ids such as `_a`, `_b`, and `_c` describe canonical groups inside one physical substation.
 - Runtime lookup uses active `bus_branch_bus_ids` to map relevant electrical nodes back to master stations.
 - Split filtering no longer relies on a raw "station has multiple busbars" check alone. It distinguishes materially split stations from technical multi-bus layouts and treats PST-linked internal bus components specially.
-- Simplification and action generation operate on node-local projected runtime stations so the station-local asset view stays aligned with `branches_at_nodes` and `injections_at_nodes`.
+- Simplification and action generation operate on node-local projected runtime stations so the station-local asset view stays aligned with `branches_at_nodes` and `injection_idx_at_nodes`.
 
 ## `convert_to_jax()` routine
 
@@ -127,6 +130,7 @@ The [`convert_to_jax`][toop_engine_dc_solver.preprocess.convert_to_jax.convert_t
 The [`load_grid`][toop_engine_dc_solver.preprocess.convert_to_jax.load_grid] routine performs the following tasks:
 
 - Instantiate the backend, depending on whether it is a [`PandaPowerBackend`][toop_engine_dc_solver.preprocess.pandapower.pandapower_backend.PandaPowerBackend] or [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] grid. The backend reads the normalized grid files, masks, and loadflow parameters from the processed grid folder. For Powsybl grids, contingencies come from `nminus1_definition.json` rather than the `*_for_nminus1` masks, and PST grouping metadata is derived and exposed during preprocessing. (`load_grid_into_loadflow_solver_backend`)
+  - `zero_reactances_threshold` (`PreprocessParameters`, default `1e-6`): after the initial AC loadflow, the Powsybl backend sets the reactance of every line, two winding transformer and tie line (the sum of its two halves) whose magnitude is below this value to it, before the reference DC loadflow. The PTDF and the reference DC flows therefore use the same reactances and stay finite for zero-reactance branches, and transformer ratios and tap steps apply on top as usual. Larger reactances, also negative ones, are kept. Set it to `0` to keep the original reactances. The PandaPower backend ignores it.
 - Call the [`preprocess`][toop_engine_dc_solver.preprocess.preprocess] routine.
 - Call the [`convert_to_jax`][toop_engine_dc_solver.preprocess.convert_to_jax.convert_to_jax] routine.
 - [`Validate`][toop_engine_dc_solver.jax.inputs.validate_static_information] the resulting static information.

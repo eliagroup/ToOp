@@ -37,10 +37,10 @@ class ImportResult(BaseModel):
     n_line_for_nminus1: NonNegativeInt = 0
     """The number of lines in the N-1 definition"""
 
-    n_line_for_optimized: NonNegativeInt = 0
-    """The number of lines that are optimized (healed if overloaded)"""
+    n_line_for_relieve: NonNegativeInt = 0
+    """The number of lines with the loading constraint relieve (healed if overloaded)"""
 
-    n_line_for_non_worsening: NonNegativeInt = 0
+    n_line_for_hold: NonNegativeInt = 0
     """The number of lines that are monitored (not to be made worse)"""
 
     n_line_disconnectable: NonNegativeInt = 0
@@ -49,19 +49,19 @@ class ImportResult(BaseModel):
     n_trafo_for_nminus1: NonNegativeInt = 0
     """The number of trafos in the N-1 definition"""
 
-    n_trafo_for_optimized: NonNegativeInt = 0
-    """The number of trafos that are optimized (healed if overloaded)"""
+    n_trafo_for_relieve: NonNegativeInt = 0
+    """The number of trafos with the loading constraint relieve (healed if overloaded)"""
 
-    n_trafo_for_non_worsening: NonNegativeInt = 0
+    n_trafo_for_hold: NonNegativeInt = 0
     """The number of trafos that are monitored (not to be made worse)"""
 
     n_trafo_disconnectable: NonNegativeInt = 0
     """The number of trafos in the N-1 definition"""
 
-    n_tie_line_for_optimized: NonNegativeInt = 0
-    """The number of tie lines that are optimized (healed if overloaded)"""
+    n_tie_line_for_relieve: NonNegativeInt = 0
+    """The number of tie lines with the loading constraint relieve (healed if overloaded)"""
 
-    n_tie_line_for_non_worsening: NonNegativeInt = 0
+    n_tie_line_for_hold: NonNegativeInt = 0
     """The number of tie lines that are monitored (not to be made worse)"""
 
     n_tie_line_for_nminus1: NonNegativeInt = 0
@@ -82,36 +82,40 @@ class ImportResult(BaseModel):
     n_switch_for_nminus1: NonNegativeInt = 0
     """The number of switches in the N-1 definition"""
 
-    n_switch_for_optimized: NonNegativeInt = 0
-    """The number of switches that are optimized (healed if overloaded)"""
+    n_switch_for_relieve: NonNegativeInt = 0
+    """The number of switches with the loading constraint relieve (healed if overloaded)"""
 
-    n_switch_for_non_worsening: NonNegativeInt = 0
+    n_switch_for_hold: NonNegativeInt = 0
     """The number of switches that are monitored (not to be made worse)"""
 
     n_branches_monitored: NonNegativeInt = 0
-    """The number of monitored branches in the N-1 definition"""
+    """The number of branches in the N-1 definition whose loading constraint is in MONITORED_CONSTRAINTS"""
 
-    n_branches_optimized: NonNegativeInt = 0
-    """The number of branches in the N-1 definition that are optimized (healed if overloaded)"""
+    n_branches_relieve: NonNegativeInt = 0
+    """The number of branches in the N-1 definition with the loading constraint relieve (healed if overloaded)"""
 
-    n_branches_non_worsening: NonNegativeInt = 0
-    """The number of branches in the N-1 definition that are non-worsening (not to be made worse)"""
+    n_branches_hold: NonNegativeInt = 0
+    """The number of branches in the N-1 definition with the loading constraint hold (not to be made worse)"""
 
-    overload_energy_permanent_n_0: Optional[float] = None
-    """The AC overload energy of the unsplit grid in the N-0 case against the permanent limits, computed like the AC
-    runner. None if the N-1 definition has no base case."""
+    n_branches_cap: NonNegativeInt = 0
+    """The number of branches in the N-1 definition with the loading constraint cap (not healed, may rise to the lower
+    limit)"""
 
-    overload_energy_permanent_n_1: Optional[float] = None
-    """The AC overload energy of the unsplit grid in the N-1 cases against the permanent limits,
-    computed like the AC runner."""
+    overload_current_permanent_n_0: Optional[float] = None
+    """The AC overload current in A of the unsplit grid in the N-0 case against the permanent limits, computed like the
+    AC optimizer. None if the N-1 definition has no base case."""
 
-    overload_energy_artificial_limit_n_0: Optional[float] = None
-    """The AC overload energy of the unsplit grid in the N-0 case against the artificial limits created by the import.
-    None if the N-1 definition has no base case or no branch got an artificial limit."""
+    overload_current_permanent_n_1: Optional[float] = None
+    """The AC overload current in A of the unsplit grid in the N-1 cases against the permanent limits,
+    computed like the AC optimizer."""
 
-    overload_energy_artificial_limit_n_1: Optional[float] = None
-    """The AC overload energy of the unsplit grid in the N-1 cases against the artificial limits created by the import.
-    None if no branch got an artificial limit."""
+    overload_current_artificial_limit_n_0: Optional[float] = None
+    """The AC overload current in A of the unsplit grid in the N-0 case against the artificial limits created by the
+    import. None if the N-1 definition has no base case or no branch got an artificial limit."""
+
+    overload_current_artificial_limit_n_1: Optional[float] = None
+    """The AC overload current in A of the unsplit grid in the N-1 cases against the artificial limits created by the
+    import. None if no branch got an artificial limit."""
 
     overload_energy_artificial_dc_limit_n_0: Optional[float] = None
     """The DC overload energy of the unsplit grid in the N-0 case against the artificial DC limits created by the import.
@@ -195,13 +199,7 @@ class DynamicInformationStats(BaseModel):
     """How many controllable phase shifting transformers are in the grid"""
 
     n_branches_monitored: NonNegativeInt = 0
-    """How many branches are monitored, i.e. optimized or non-worsening"""
-
-    n_branches_optimized: NonNegativeInt = 0
-    """How many monitored branches are optimized, i.e. healed if overloaded"""
-
-    n_branches_non_worsening: NonNegativeInt = 0
-    """How many monitored branches are non-worsening, i.e. not to be made worse"""
+    """How many branches are monitored, i.e. have a loading constraint other than unconstrained"""
 
     n_timesteps: NonNegativeInt = 0
     """How many timesteps are optimized at the same time"""

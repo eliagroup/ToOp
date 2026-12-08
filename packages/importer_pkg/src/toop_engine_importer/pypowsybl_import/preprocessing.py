@@ -32,14 +32,16 @@ from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.loadflow import VoltageInitMode
 from pypowsybl.network.impl.network import Network
-from toop_engine_contingency_analysis.pypowsybl import run_contingency_analysis_powsybl
+from toop_engine_contingency_analysis.pypowsybl import propagate_busbar_contingencies, run_contingency_analysis_powsybl
 from toop_engine_grid_helpers.powsybl import powsybl_station_to_graph
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
-    CGMES_DISTRIBUTED_SLACK,
-    POWSYBL_LOADFLOW_PARAM_PF,
+    get_cgmes_distributed_slack_parameters,
+    get_default_security_analysis_parameters,
+    get_powsybl_loadflow_parameters,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import get_bus_breaker_master_asset_topology
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
+    balance_grid,
     load_lf_params_from_fs,
     load_powsybl_from_fs,
     save_lf_params_to_fs,
@@ -76,6 +78,7 @@ from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     BaseImporterParameters,
     CgmesImporterParameters,
+    Trafo3wLegMonitoring,
     UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
@@ -83,8 +86,13 @@ from toop_engine_interfaces.messages.preprocess.preprocess_results import (
 )
 from toop_engine_interfaces.network_masks import NetworkMasks
 from toop_engine_interfaces.nminus1_definition import (
+    CONSTRAINT_BY_MASKS,
+    HOLD_CONSTRAINTS,
+    MONITORED_CONSTRAINTS,
+    RELIEVE_CONSTRAINTS,
     Contingency,
     GridElement,
+    LoadingConstraint,
     MonitoredElement,
     Nminus1Definition,
     get_monitored_station_elements,
@@ -141,23 +149,24 @@ def load_preprocessing_statistics_filesystem(file_path: Path, filesystem: Abstra
 
 def _create_monitored_elements(
     elements: pd.DataFrame,
-    optimization_mask: np.ndarray,
-    non_worsening_mask: np.ndarray,
+    relieve_mask: np.ndarray,
+    hold_mask: np.ndarray,
     element_type: str,
     kind: str,
     weights: Optional[np.ndarray] = None,
     drop_duplicates: bool = False,
 ) -> list[MonitoredElement]:
-    """Create the monitored elements of one element type, flagging which are optimized and/or non-worsening.
+    """Create the monitored elements of one element type, with the loading constraint given by the two masks.
 
     Parameters
     ----------
     elements : pd.DataFrame
         The element table with a name column, aligned with the masks.
-    optimization_mask : np.ndarray
-        Elements that are healed if overloaded. These get optimized=True.
-    non_worsening_mask : np.ndarray
-        Elements that are not to be made worse. These get non_worsening=True. An element can be in both masks.
+    relieve_mask : np.ndarray
+        Elements that are healed if overloaded. These get the loading constraint RELIEVE.
+    hold_mask : np.ndarray
+        Elements that are not to be made worse. These get the loading constraint HOLD. An element in both masks
+        gets the loading constraint RELIEVE_HOLD.
     element_type : str
         The type string of the created elements.
     kind : str
@@ -172,11 +181,9 @@ def _create_monitored_elements(
     list[MonitoredElement]
         The monitored elements in table order.
     """
-    selected = optimization_mask | non_worsening_mask
+    selected = relieve_mask | hold_mask
     weights = np.ones(len(elements)) if weights is None else weights
-    frame = elements[selected].assign(
-        optimized=optimization_mask[selected], non_worsening=non_worsening_mask[selected], weight=weights[selected]
-    )
+    frame = elements[selected].assign(relieve=relieve_mask[selected], hold=hold_mask[selected], weight=weights[selected])
     if drop_duplicates:
         frame = frame.drop_duplicates()
     return [
@@ -185,8 +192,7 @@ def _create_monitored_elements(
             name=row["name"],
             type=element_type,
             kind=kind,
-            optimized=bool(row["optimized"]),
-            non_worsening=bool(row["non_worsening"]),
+            loading_constraint=CONSTRAINT_BY_MASKS[(bool(row["relieve"]), bool(row["hold"]))],
             weight=float(row["weight"]),
         )
         for idx, row in frame.iterrows()
@@ -217,8 +223,8 @@ def create_nminus1_definition_from_masks(
     lines = network.get_lines(attributes=["name"])
     monitored_lines = _create_monitored_elements(
         lines,
-        network_masks.line_for_optimized,
-        network_masks.line_for_non_worsening,
+        network_masks.line_for_relieve,
+        network_masks.line_for_hold,
         "LINE",
         "branch",
         weights=network_masks.line_overload_weight,
@@ -232,8 +238,8 @@ def create_nminus1_definition_from_masks(
     is_trafo2w = ~trafos.index.str.contains(TRAFO3W_LEG_PATTERN)
     monitored_trafos = _create_monitored_elements(
         trafos,
-        is_trafo2w & network_masks.trafo_for_optimized,
-        is_trafo2w & network_masks.trafo_for_non_worsening,
+        is_trafo2w & network_masks.trafo_for_relieve,
+        is_trafo2w & network_masks.trafo_for_hold,
         "TWO_WINDINGS_TRANSFORMER",
         "branch",
         weights=network_masks.trafo_overload_weight,
@@ -254,8 +260,8 @@ def create_nminus1_definition_from_masks(
 
     monitored_trafo3w = _create_monitored_elements(
         trafos,
-        is_trafo3w & network_masks.trafo_for_optimized,
-        is_trafo3w & network_masks.trafo_for_non_worsening,
+        is_trafo3w & network_masks.trafo_for_relieve,
+        is_trafo3w & network_masks.trafo_for_hold,
         "THREE_WINDINGS_TRANSFORMER",
         "branch",
         weights=network_masks.trafo_overload_weight,
@@ -273,8 +279,8 @@ def create_nminus1_definition_from_masks(
     tie_lines = network.get_tie_lines(attributes=["name"])
     monitored_tie_lines = _create_monitored_elements(
         tie_lines,
-        network_masks.tie_line_for_optimized,
-        network_masks.tie_line_for_non_worsening,
+        network_masks.tie_line_for_relieve,
+        network_masks.tie_line_for_hold,
         "TIE_LINE",
         "branch",
         weights=network_masks.tie_line_overload_weight,
@@ -326,7 +332,7 @@ def create_nminus1_definition_from_masks(
     monitored_switches = [
         element
         for element in _create_monitored_elements(
-            switches, network_masks.switch_for_optimized, network_masks.switch_for_non_worsening, "SWITCH", "switch"
+            switches, network_masks.switch_for_relieve, network_masks.switch_for_hold, "SWITCH", "switch"
         )
         if element.id not in monitored_station_ids
     ]
@@ -366,6 +372,7 @@ def create_nminus1_definition_from_masks(
             + outaged_switches
             + outaged_busbars
         ),
+        id_type="powsybl",
     )
     return nminus1_definition
 
@@ -375,6 +382,8 @@ def create_nminus1_definition(
     network_masks: NetworkMasks,
     master_topology: MasterAssetTopology,
     input_nminus1_definition: Optional[Nminus1Definition] = None,
+    *,
+    trafo3w_leg_monitoring: Trafo3wLegMonitoring = Trafo3wLegMonitoring.ALL_LEGS,
 ) -> Nminus1Definition:
     """Create the N-1 definition that is saved next to the processed grid.
 
@@ -392,18 +401,28 @@ def create_nminus1_definition(
         The asset-topology master data, used when no input N-1 definition is given.
     input_nminus1_definition : Optional[Nminus1Definition]
         The grid-validated input N-1 definition, if any.
+    trafo3w_leg_monitoring : Trafo3wLegMonitoring
+        How the legs of a monitored three-winding transformer are monitored, in both journeys.
 
     Returns
     -------
     Nminus1Definition
-        The N-1 definition referencing only elements of the processed grid.
+        The N-1 definition referencing only elements of the processed grid. Its id type is that of the input definition,
+        or "powsybl" if it has none, since its ids are those of the processed grid.
     """
     if input_nminus1_definition is None:
         nminus1_definition = create_nminus1_definition_from_masks(network, network_masks, master_topology)
         logger.warning("No input N-1 definition provided, creating one from network masks.")
-        return convert_three_winding_transformers_in_nminus1_definition(nminus1_definition, network)
-    nminus1_definition = convert_three_winding_transformers_in_nminus1_definition(input_nminus1_definition, network)
-    return filter_nminus1_definition_to_network(nminus1_definition, network)
+        return convert_three_winding_transformers_in_nminus1_definition(
+            nminus1_definition, network, leg_monitoring=trafo3w_leg_monitoring
+        )
+    nminus1_definition = convert_three_winding_transformers_in_nminus1_definition(
+        input_nminus1_definition, network, leg_monitoring=trafo3w_leg_monitoring
+    )
+    nminus1_definition = filter_nminus1_definition_to_network(nminus1_definition, network)
+    if nminus1_definition.id_type is None:
+        nminus1_definition = nminus1_definition.model_copy(update={"id_type": "powsybl"})
+    return nminus1_definition
 
 
 def get_input_nminus1_definition_voltage_level_ids(
@@ -634,10 +653,12 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         raise BaseCaseNotConvergedError(
             "The base case loadflow did not converge after the preprocessing changes, preprocessing stopped."
         )
+    # The importer owns the loadflow parameters of the processed grid, a re-import replaces them
     save_lf_params_to_fs(
         lf_params=lf_params,
         filesystem=processed_gridfile_fs,
         file_path=importer_parameters.data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"],
+        overwrite=True,
     )
 
     # get N-1 masks
@@ -671,7 +692,13 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
     )
 
     # get nminus1 definition
-    nminus1_definition = create_nminus1_definition(network, network_masks, topology_master_data, input_nminus1_definition)
+    nminus1_definition = create_nminus1_definition(
+        network,
+        network_masks,
+        topology_master_data,
+        input_nminus1_definition,
+        trafo3w_leg_monitoring=importer_parameters.trafo3w_leg_monitoring,
+    )
     fill_statistics_for_nminus1_definition(statistics=statistics, nminus1_definition=nminus1_definition)
     save_pydantic_model_fs(
         filesystem=processed_gridfile_fs,
@@ -688,15 +715,27 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         )
 
     status_update_fn("security_analysis", "Running the AC security analysis, stored as the initial loadflow")
+    security_analysis_params = get_default_security_analysis_parameters(
+        lf_params, contingency_propagation=importer_parameters.contingency_propagation
+    )
+    security_analysis_params.provider_parameters = {
+        **security_analysis_params.provider_parameters,
+        "threadCount": str(importer_parameters.n_contingency_worker),
+    }
+    balance_grid(network, "ac", lf_params)
+    analysed_nminus1_definition = (
+        nminus1_definition
+        if importer_parameters.contingency_propagation
+        else propagate_busbar_contingencies(nminus1_definition, network)
+    )
     security_analysis_results = run_contingency_analysis_powsybl(
         net=network,
-        n_minus_1_definition=nminus1_definition,
+        n_minus_1_definition=analysed_nminus1_definition,
         job_id=job_id,
         timestep=0,
         method="ac",
         polars=True,
-        lf_params=lf_params,
-        n_processes=importer_parameters.n_contingency_worker,
+        security_analysis_params=security_analysis_params,
         batch_size=importer_parameters.contingency_batch_size,
     )
     assert isinstance(security_analysis_results, LoadflowResultsPolars), (
@@ -720,8 +759,9 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         job_id=job_id,
         n_processes=importer_parameters.n_contingency_worker,
         batch_size=importer_parameters.contingency_batch_size,
+        contingency_propagation=importer_parameters.contingency_propagation,
     )
-    fill_statistics_for_overload_energy(statistics=statistics, metrics=initial_metrics, dc_metrics=dc_metrics)
+    fill_statistics_for_overloads(statistics=statistics, metrics=initial_metrics, dc_metrics=dc_metrics)
 
     save_powsybl_to_fs(
         network,
@@ -857,7 +897,7 @@ def find_converging_loadflow_params(
     Tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]
         The loadflow parameters that converged and the result of the loadflow with those parameters.
     """
-    lf_params_list = [POWSYBL_LOADFLOW_PARAM_PF, CGMES_DISTRIBUTED_SLACK]
+    lf_params_list = [get_powsybl_loadflow_parameters(), get_cgmes_distributed_slack_parameters()]
     voltage_methods = [VoltageInitMode.PREVIOUS_VALUES, VoltageInitMode.DC_VALUES, VoltageInitMode.UNIFORM_VALUES]
 
     for lf_params_base, voltage_method in product(lf_params_list, voltage_methods):
@@ -877,7 +917,7 @@ def find_converging_loadflow_params(
                 "Loadflow did not converge with any voltage initialization method. "
                 "Please check the grid file and the loadflow parameters."
             )
-        lf_params = CGMES_DISTRIBUTED_SLACK
+        lf_params = get_cgmes_distributed_slack_parameters()
         logger.warning(
             "Loadflow did not converge with any voltage initialization method. "
             "Continuing with the DISTRIBUTED SLACK params but the loadflow results should be treated with caution."
@@ -985,10 +1025,13 @@ def apply_preprocessing_changes_to_network(
     statistics.network_changes["branches_across_switch"] = branches_across_switch.index.to_list()
 
 
-def fill_statistics_for_overload_energy(
+def fill_statistics_for_overloads(
     statistics: PreProcessingStatistics, metrics: Mapping[MetricType, float], dc_metrics: Mapping[MetricType, float]
 ) -> None:
-    """Fill the statistics with the overload energy against the permanent, the artificial and the artificial DC limits.
+    """Fill the statistics with the overloads against the permanent, the artificial and the artificial DC limits.
+
+    The AC overloads are overload currents in A, like the AC optimizer measures them. The DC overloads are overload
+    energies in MW, like the DC optimizer measures them.
 
     Parameters
     ----------
@@ -1001,10 +1044,10 @@ def fill_statistics_for_overload_energy(
         The DC metrics of the unsplit grid against the artificial DC limits, named like the artificial limit metrics.
         A missing metric is stored as None.
     """
-    statistics.import_result.overload_energy_permanent_n_0 = metrics.get("overload_energy_permanent_n_0")
-    statistics.import_result.overload_energy_permanent_n_1 = metrics.get("overload_energy_permanent_n_1")
-    statistics.import_result.overload_energy_artificial_limit_n_0 = metrics.get("overload_energy_artificial_limit_n_0")
-    statistics.import_result.overload_energy_artificial_limit_n_1 = metrics.get("overload_energy_artificial_limit_n_1")
+    statistics.import_result.overload_current_permanent_n_0 = metrics.get("overload_current_permanent_n_0")
+    statistics.import_result.overload_current_permanent_n_1 = metrics.get("overload_current_permanent_n_1")
+    statistics.import_result.overload_current_artificial_limit_n_0 = metrics.get("overload_current_artificial_limit_n_0")
+    statistics.import_result.overload_current_artificial_limit_n_1 = metrics.get("overload_current_artificial_limit_n_1")
     statistics.import_result.overload_energy_artificial_dc_limit_n_0 = dc_metrics.get("overload_energy_artificial_limit_n_0")
     statistics.import_result.overload_energy_artificial_dc_limit_n_1 = dc_metrics.get("overload_energy_artificial_limit_n_1")
 
@@ -1023,9 +1066,16 @@ def fill_statistics_for_nminus1_definition(
         The N-1 definition, generated from the masks or given as input.
     """
     branches = [element for element in nminus1_definition.monitored_elements if element.kind == "branch"]
-    statistics.import_result.n_branches_monitored = len(branches)
-    statistics.import_result.n_branches_optimized = sum(element.optimized for element in branches)
-    statistics.import_result.n_branches_non_worsening = sum(element.non_worsening for element in branches)
+    statistics.import_result.n_branches_monitored = sum(
+        element.loading_constraint in MONITORED_CONSTRAINTS for element in branches
+    )
+    statistics.import_result.n_branches_relieve = sum(
+        element.loading_constraint in RELIEVE_CONSTRAINTS for element in branches
+    )
+    statistics.import_result.n_branches_hold = sum(element.loading_constraint in HOLD_CONSTRAINTS for element in branches)
+    statistics.import_result.n_branches_cap = sum(
+        element.loading_constraint == LoadingConstraint.CAP for element in branches
+    )
 
 
 def fill_statistics_for_network_masks(
@@ -1075,21 +1125,21 @@ def fill_statistics_for_network_masks(
 
     statistics.import_result.n_relevant_subs = int(network_masks.relevant_subs.sum())
     statistics.import_result.n_line_for_nminus1 = int(network_masks.line_for_nminus1.sum())
-    statistics.import_result.n_line_for_optimized = int(network_masks.line_for_optimized.sum())
-    statistics.import_result.n_line_for_non_worsening = int(network_masks.line_for_non_worsening.sum())
+    statistics.import_result.n_line_for_relieve = int(network_masks.line_for_relieve.sum())
+    statistics.import_result.n_line_for_hold = int(network_masks.line_for_hold.sum())
     statistics.import_result.n_line_disconnectable = int(network_masks.line_disconnectable.sum())
 
     statistics.import_result.n_trafo_for_nminus1 = int(network_masks.trafo_for_nminus1.sum())
-    statistics.import_result.n_trafo_for_optimized = int(network_masks.trafo_for_optimized.sum())
-    statistics.import_result.n_trafo_for_non_worsening = int(network_masks.trafo_for_non_worsening.sum())
+    statistics.import_result.n_trafo_for_relieve = int(network_masks.trafo_for_relieve.sum())
+    statistics.import_result.n_trafo_for_hold = int(network_masks.trafo_for_hold.sum())
     statistics.import_result.n_trafo_disconnectable = int(network_masks.trafo_disconnectable.sum())
     statistics.import_result.n_tie_line_for_nminus1 = int(network_masks.tie_line_for_nminus1.sum())
-    statistics.import_result.n_tie_line_for_optimized = int(network_masks.tie_line_for_optimized.sum())
-    statistics.import_result.n_tie_line_for_non_worsening = int(network_masks.tie_line_for_non_worsening.sum())
+    statistics.import_result.n_tie_line_for_relieve = int(network_masks.tie_line_for_relieve.sum())
+    statistics.import_result.n_tie_line_for_hold = int(network_masks.tie_line_for_hold.sum())
     statistics.import_result.n_tie_line_disconnectable = int(network_masks.tie_line_disconnectable.sum())
     statistics.import_result.n_boundary_line_for_nminus1 = int(network_masks.boundary_line_for_nminus1.sum())
     statistics.import_result.n_generator_for_nminus1 = int(network_masks.generator_for_nminus1.sum())
     statistics.import_result.n_load_for_nminus1 = int(network_masks.load_for_nminus1.sum())
     statistics.import_result.n_switch_for_nminus1 = int(network_masks.switch_for_nminus1.sum())
-    statistics.import_result.n_switch_for_optimized = int(network_masks.switch_for_optimized.sum())
-    statistics.import_result.n_switch_for_non_worsening = int(network_masks.switch_for_non_worsening.sum())
+    statistics.import_result.n_switch_for_relieve = int(network_masks.switch_for_relieve.sum())
+    statistics.import_result.n_switch_for_hold = int(network_masks.switch_for_hold.sum())

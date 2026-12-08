@@ -253,12 +253,33 @@ The number of changes needed to reach a topology from the starting one. *Physica
 - **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
 
+<a id="topology-strategy"></a>
 ### Topology / strategy
 
 A *topology* is the set of actions for one timestep: action indices, disconnections and PST setpoints.
 A *strategy* is one topology per timestep. The *topo-vect* format is an alternative flat boolean encoding of branch assignments.
 
 - **Code:** `Topology`, `Strategy` (optimizer messages), `ACStrategy`; `ActionIndexComputations`, `TopoVectBranchComputations`, `convert_branch_topo_vect`.
+
+### Node-breaker update
+
+The raw grid changes that realize a [topology](#topology-strategy) on a node-breaker grid: the switches that change their
+open state and the PSTs whose phase tap changer is set to a tap. It can be applied without the action set, so it can
+also describe a topology that is not in the action set, e.g. one an operator edited by hand. ToOp sets no other tap
+changers.
+
+Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
+reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index
+there, or a human. It can also hold the name and voltage level of the station, for human changes as well. Every row
+has at least one change. When a local action and a disconnection change the same switch, the change points to the
+disconnection, which decides the state. Updates can be merged into one; a later update decides a switch or PST that
+several of them change.
+
+- **Code:** `NodeBreakerUpdate` with `AnnotatedSwitchUpdateSchema`, `AnnotatedPSTUpdateSchema` (column
+  `metadata_index`) and `NodeBreakerUpdateMetadataSchema` (`origin` as a `ChangeOrigin`, `action_set_index`,
+  `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`.
+- **Variants in use:** *switch updates* (`SwitchUpdateSchema`) and *PST updates* (`PSTUpdateSchema`) for the changes
+  without metadata.
 
 ## Solver
 

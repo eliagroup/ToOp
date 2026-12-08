@@ -32,7 +32,6 @@ from toop_engine_dc_solver.example_grids import (
     case14_powsybl,
     case30_with_psts_powsybl,
     case57_data_powsybl,
-    case57_non_converging,
     complex_grid_battery_hvdc_svc_3w_trafo_data_folder,
     three_node_pst_example_folder_powsybl,
 )
@@ -277,6 +276,35 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return target_path
 
 
+@pytest.fixture(scope="session")
+def _complex_grid_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The preprocessed complex grid, with an AC grid file whose loadflow does not converge but whose DC loadflow does.
+
+    The importer and the DC preprocessing run on the converging grid. Afterwards, every load is scaled by five in the
+    stored grid file, so the AC loadflows of the AC optimizer fail while the DC loadflow still converges.
+    """
+    grid_path = tmp_path_factory.mktemp("complex_grid_non_converging") / "complex_grid_non_converging"
+    complex_grid_battery_hvdc_svc_3w_trafo_data_folder(grid_path, linear_pst=np.array([True, False, True]))
+
+    grid_file_path = grid_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    net = pypowsybl.network.load(str(grid_file_path))
+    loads = net.get_loads()
+    net.update_loads(id=loads.index, p0=loads.p0 * 5, q0=loads.q0 * 5)
+    lf_params = get_cgmes_distributed_slack_parameters()
+    assert pypowsybl.loadflow.run_ac(net, lf_params)[0].status != pypowsybl.loadflow.ComponentStatus.CONVERGED
+    assert pypowsybl.loadflow.run_dc(net, lf_params)[0].status == pypowsybl.loadflow.ComponentStatus.CONVERGED
+    net.save(grid_file_path)
+    return grid_path
+
+
+@pytest.fixture(scope="function")
+def complex_grid_non_converging_path(_complex_grid_non_converging_path: Path, tmp_path: Path) -> Path:
+    """Per-test copy of the non-converging complex grid folder."""
+    grid_path = tmp_path / _complex_grid_non_converging_path.name
+    shutil.copytree(_complex_grid_non_converging_path, grid_path)
+    return grid_path
+
+
 @pytest.fixture(scope="function")
 def grid_folder(_grid_folder: Path, tmp_path: Path) -> Path:
     """Copy the content of the _grid_folder fixture to a per-test temporary directory.
@@ -291,26 +319,6 @@ def grid_folder(_grid_folder: Path, tmp_path: Path) -> Path:
             shutil.copytree(item, dest)
         else:
             shutil.copy2(item, dest)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
-def _case57_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Path to the case57 non-converging grid file"""
-    tmp_path = tmp_path_factory.mktemp("case57_non_converging")
-
-    # case57_non_converging saves the pandapower loadflow parameters itself
-    case57_non_converging(tmp_path)
-
-    filesystem_dir = DirFileSystem(str(tmp_path))
-    load_grid(filesystem_dir, pandapower=True, lf_params={})
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def case57_non_converging_path(_case57_non_converging_path: Path, tmp_path: Path) -> Path:
-    """Path to a per-test copy of the case57 non-converging grid file directory."""
-    shutil.copytree(_case57_non_converging_path, tmp_path, dirs_exist_ok=True)
     return tmp_path
 
 

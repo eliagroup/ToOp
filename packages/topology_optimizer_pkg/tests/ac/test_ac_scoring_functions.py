@@ -1178,8 +1178,8 @@ def test_compute_loadflow_and_metrics_and_compute_remaining_loadflows_restore_th
     grid_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both stages narrow the N-1 definition of a reused runner, so both must restore it when the loadflow raises."""
-    runner = PandapowerRunner()
-    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+    runner = PowsyblRunner()
+    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     runner.store_action_set(
         load_action_set(
             grid_folder / "case14" / PREPROCESSING_PATHS["action_set_file_path"],

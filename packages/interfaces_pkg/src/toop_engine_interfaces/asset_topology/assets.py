@@ -213,8 +213,8 @@ class SwitchableAsset(BaseModel):
     Corresponds to the asset's id in the grid model."""
 
     asset_type: Optional[AssetType] = None
-    """ The type of the asset. These refer loosely to the types in the pandapower/powsybl grid
-    models. If set, this can be used to disambiguate branches from injections """
+    """ The type of the asset, one of the powsybl element types. If set, this can be used to disambiguate branches
+    from injections """
 
     name: Optional[str] = None
     """ The name of the asset, might be useful for finding the asset later on """

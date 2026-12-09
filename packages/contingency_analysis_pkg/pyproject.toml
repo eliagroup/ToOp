@@ -1,7 +1,7 @@
 [project]
 name = "toop_engine_contingency_analysis"
 dynamic = ["version", "dependencies"]
-description = "Python Package to run a contingency analysis in pandapower or pypowsybl"
+description = "Python Package to run a contingency analysis in pypowsybl"
 authors = [
     {name = "Nico Westerbeck", email = "Nico.Westerbeck@50hertz.com"},
     {name = "Leonard Hilfrich", email = "Leonard.Hilfrich@50hertz.com"},
@@ -40,7 +40,6 @@ classifiers=[
 [tool.hatch.metadata.hooks.uv-dynamic-versioning]
 dependencies = [
     "pandera[polars] (>=0.32.0,<0.35.0)",
-    "ray (>=2.56.0,<3.0.0)",
     "beartype (>=0.22.0,<0.24.0)",
     "numpy (>=2.4.6,<3.0.0)",
     "pandas (>=2.2.3,<3.0.0)",
@@ -65,7 +64,6 @@ source = "uv-dynamic-versioning"
 
 [project.optional-dependencies]
 pypowsybl = ["pypowsybl>=1.15.0"]
-pandapower = ["pandapower>=3.4.0", "lxml>=5.0.0"]
 
 [dependency-groups]
 dev = [
@@ -89,7 +87,6 @@ dev = [
     "types-confluent-kafka>=1.3.3",
     "pypowsybl-jupyter>=1.0.0",
     "docker>=7.1.0",
-    "numba>=0.60.0",
     "orjson>=3.11.3",
 ]
 

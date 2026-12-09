@@ -7,10 +7,6 @@
 
 ## DC Solver Preprocess
 ::: toop_engine_dc_solver.preprocess.preprocess
-::: toop_engine_dc_solver.preprocess.pandapower.pandapower_backend
-    handler: python  # Specify the handler for Python code
-    options:
-        heading_level: 2
 ::: toop_engine_dc_solver.preprocess.powsybl.powsybl_backend
     handler: python  # Specify the handler for Python code
     options:
@@ -27,10 +23,7 @@
 
 ## DC Solver Postprocess
 ::: toop_engine_dc_solver.postprocess
-::: toop_engine_dc_solver.postprocess.abstract_runner
-::: toop_engine_dc_solver.postprocess.apply_asset_topo_pandapower
 ::: toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl
-::: toop_engine_dc_solver.postprocess.postprocess_pandapower
 ::: toop_engine_dc_solver.postprocess.postprocess_powsybl
 ::: toop_engine_dc_solver.postprocess.realize_assignment
 ::: toop_engine_dc_solver.postprocess.validate_loadflow_results

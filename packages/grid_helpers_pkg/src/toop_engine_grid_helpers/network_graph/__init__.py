@@ -9,8 +9,6 @@
 
 from toop_engine_grid_helpers.network_graph.data_classes import (
     BRANCH_TYPES,
-    BRANCH_TYPES_PANDAPOWER,
-    BRANCH_TYPES_POWSYBL,
     NODE_TYPES,
     SWITCH_TYPES,
     AssetSchema,
@@ -59,8 +57,6 @@ from toop_engine_grid_helpers.network_graph.network_graph_data import (
 
 __all__ = [
     "BRANCH_TYPES",
-    "BRANCH_TYPES_PANDAPOWER",
-    "BRANCH_TYPES_POWSYBL",
     "NODE_TYPES",
     "SWITCH_TYPES",
     "AssetSchema",

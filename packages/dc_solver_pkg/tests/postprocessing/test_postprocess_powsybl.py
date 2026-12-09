@@ -607,7 +607,6 @@ def test_busbar_outages_matches_loadflows_complex_grid(request: pytest.FixtureRe
     backend = PowsyblBackend(DirFileSystem(str(data_folder)), lf_params=lf_params)
     _info, static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(data_folder)),
-        pandapower=False,
         parameters=PreprocessParameters(preprocess_bb_outages=True),
     )
     action_set = load_action_set(

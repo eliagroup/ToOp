@@ -5,36 +5,22 @@
 // you can obtain one at https://mozilla.org/MPL/2.0/.
 // Mozilla Public License, version 2.0
 
-// For anyone choosing a backend.
+// For anyone choosing a contingency analysis runner.
 
 views {
 
   view contingencyAnalysis {
-    title 'Contingency analysis -- what each backend can do'
+    title 'Contingency analysis -- runners and result tables'
     description '
-      For anyone choosing a backend or wondering why a metric is empty. Both
-      backends return the same LoadflowResults -- but they do not fill the
-      same amount of it. The AC loadflow service entry point is PyPowSyBl
-      only and picks between the monitored element and the limit violation
-      table runner.
-
-      Green is available on both. Amber is pandapower only, violet is
-      PyPowSyBl only. The asymmetry is real and it cuts both ways: pandapower
-      fills four extra result tables and is the only path with cascade
-      simulation and Special Protection Schemes, while PyPowSyBl brings native
-      parallel security analysis, PST setpoints, network variants and single
-      line diagrams. Which one you get is decided at import time by the source
-      file format.
+      For anyone wondering which runner computes an N-1 and what it fills in.
+      The AC loadflow service entry point picks between the monitored element
+      runner and the limit violation table runner; both run the PyPowSyBl
+      security analysis and return the same LoadflowResults.
     '
 
     include
       toop.contingency,
       toop.contingency.dispatcher,
-      toop.contingency.ppCa,
-      toop.contingency.ppCa.ppOutageGrouping,
-      toop.contingency.ppCa.ppSlack,
-      toop.contingency.ppCa.ppCascade,
-      toop.contingency.ppCa.ppSpps,
       toop.contingency.pwCa,
       toop.contingency.pwCa.pwLimitCache,
       toop.contingency.pwViolationTable,
@@ -44,32 +30,15 @@ views {
       toop.interfaces.lfResults.regRes,
       toop.interfaces.lfResults.vaDiffRes,
       toop.interfaces.lfResults.convergedRes,
-      toop.interfaces.lfResults.switchRes,
       toop.interfaces.lfResults.connectivityRes,
-      toop.interfaces.lfResults.sppsRes,
-      toop.interfaces.lfResults.cascadeRes,
       toop.importer.importStage.securityAnalysis,
       toop.acValidator.worstK,
       toop.acValidator.remainingCa,
       loadflowStore
 
-    // Read top to bottom: the three callers, the dispatch, the two backends,
-    // then the result tables they fill. Left to right put the result grid
-    // beside the backends and every edge had to cross the diagram to reach it.
+    // Read top to bottom: the three callers, the dispatch, the runners, then
+    // the result tables they fill.
     autoLayout TopBottom
-
-    style * {
-      color muted
-    }
-    style element.tag = #bothBackends {
-      color green
-    }
-    style element.tag = #pandapowerOnly {
-      color amber
-    }
-    style element.tag = #powsyblOnly {
-      color indigo
-    }
   }
 
   // =====================================================================

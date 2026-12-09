@@ -218,47 +218,7 @@
 		></rect>
 	</g>
 </svg>
-</g><g width="371.59px" height="171.29px"  transform="translate(534.19, 5.38) rotate(0, 185.795, 85.645)"><g transform="translate(8.564360837963397, 8.564360837963397)"></g></g><g width="92.06px" height="39.11px"  transform="translate(27.4, 43.52) scale(1) rotate(0, 46.03, 19.555)"><svg
-	width="92.05761179101707"
-	height="39.10934824491711"
-	shape-border-width="shape-background"
-	style="width:92.05761179101707px; height: 39.10934824491711px;"
-	class="shape-background"
-	preserveAspectRatio="none"
-	version="1.1"
-	xmlns="http://www.w3.org/2000/svg"
->
-	<clipPath id="614611990422">
-		<rect
-			x="0"
-			y="0"
-			width="92.05761179101707"
-			height="39.10934824491711"
-			rx="0"
-			ry="0"
-		></rect>
-	</clipPath>
-	<g id="Page-1" stroke="none" stroke-width="0" fill="none" fill-rule="evenodd">
-		<rect
-			class="shape-element shape-element-rect"
-			stroke="#1a1a1a"
-			stroke-width="4"
-			stroke-dasharray=""
-			stroke-opacity="1"
-			fill="transparent"
-			fill-opacity="0"
-			x="0"
-			y="0"
-			width="92.05761179101707"
-			height="39.10934824491711"
-			rx="0"
-			ry="0"
-			clip-path="url(#614611990422)"
-		></rect>
-	</g>
-</svg>
-</g><g width="92.06px" height="39.11px"  transform="translate(27.4, 43.52) rotate(0, 46.03, 19.555)"><g transform="translate(1.9554674122458555, 1.9554674122458555)"><text xml:space="preserve" x="9.539891217637681" y="21.099206710212698" width="69.06689453125" textLength="69.06689453125" lengthAdjust="spacingAndGlyphs" letter-spacing="0" font-family='"OpenSans", Arial, sans-serif, Noto Sans Hebrew, Noto Sans, Noto Sans JP, Noto Sans KR' font-size="11" 
-				fill="#1a1a1a" direction="ltr" font-weight="bold">Pandapower</text></g></g><g width="92.06px" height="44.77px"  transform="translate(27.4, 98.43) scale(1) rotate(0, 46.03, 22.385)"><svg
+</g><g width="371.59px" height="171.29px"  transform="translate(534.19, 5.38) rotate(0, 185.795, 85.645)"><g transform="translate(8.564360837963397, 8.564360837963397)"></g></g><g width="92.06px" height="44.77px"  transform="translate(27.4, 70.98) scale(1) rotate(0, 46.03, 22.385)"><svg
 	width="92.05761179101705"
 	height="44.77296126853287"
 	shape-border-width="shape-background"
@@ -297,7 +257,7 @@
 		></rect>
 	</g>
 </svg>
-</g><g width="92.06px" height="44.77px"  transform="translate(27.4, 98.43) rotate(0, 46.03, 22.385)"><g transform="translate(2.2386480634266435, 2.2386480634266435)"><text xml:space="preserve" x="20.69176916020688" y="23.64783257083979" width="46.19677734375" textLength="46.19677734375" lengthAdjust="spacingAndGlyphs" letter-spacing="0" font-family='"OpenSans", Arial, sans-serif, Noto Sans Hebrew, Noto Sans, Noto Sans JP, Noto Sans KR' font-size="11" 
+</g><g width="92.06px" height="44.77px"  transform="translate(27.4, 70.98) rotate(0, 46.03, 22.385)"><g transform="translate(2.2386480634266435, 2.2386480634266435)"><text xml:space="preserve" x="20.69176916020688" y="23.64783257083979" width="46.19677734375" textLength="46.19677734375" lengthAdjust="spacingAndGlyphs" letter-spacing="0" font-family='"OpenSans", Arial, sans-serif, Noto Sans Hebrew, Noto Sans, Noto Sans JP, Noto Sans KR' font-size="11" 
 				fill="#1a1a1a" direction="ltr" font-weight="bold">PowSyBl</text></g></g><g width="109.99px" height="60px"  transform="translate(132.87, 61.02) scale(1) rotate(0, 54.995, 30)"><svg
 	width="109.9870752197423"
 	height="59.99546989894848"

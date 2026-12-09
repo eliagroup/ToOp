@@ -7,7 +7,7 @@
 
 """String enums for SpPS (Special Protection Scheme) parameters and table columns.
 
-Values match the wire / DataFrame / JSON string literals used in pandapower
+Values match the wire / DataFrame / JSON string literals used in the N-1 definition
 and Pandera schemas. Subclass :class:`str` so members compare equal to their
 string values and serialize as plain strings in Pydantic.
 """

@@ -387,7 +387,7 @@ class SwitchElementMappingSchema(pa.DataFrameModel):
     """
 
     switch_id: Series[int] = pa.Field(nullable=False)
-    """The pandapower index of the switch.
+    """The integer index of the switch.
 
     This identifies the switch for which connected elements are collected and
     used in result aggregation.

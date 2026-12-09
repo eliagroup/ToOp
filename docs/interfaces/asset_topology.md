@@ -96,7 +96,7 @@ Runtime grouping is electrical:
 The current importer implementations are not fully uniform yet:
 
 - The bus-breaker powsybl helper narrows busbars and assets to the selected runtime bus view before building the bus-group snapshot.
-- Node-breaker and pandapower importers both build canonical `bus_group_id` values first and then derive runtime bus-group views from the current network state.
+- The node-breaker importer builds canonical `bus_group_id` values first and then derives runtime bus-group views from the current network state.
 
 For backend APIs, the intended split is:
 
@@ -104,9 +104,5 @@ For backend APIs, the intended split is:
 - `get_runtime_asset_topology(...)` returns the runtime materialized bus-group snapshots aligned to that canonical structure.
 
 To populate Asset Topology data from grid models, use the [`Network Graph module`][toop_engine_grid_helpers.network_graph].  
-
-A Pandapower to Asset Topology implementation is found in the grid helpers: [`get_master_asset_topology_from_network`][toop_engine_grid_helpers.pandapower.asset_topology.get_master_asset_topology_from_network]
-
-Note: the Pandapower version does not currently use the Network Graph module.
 
 A PyPowSyBl to Asset Topology implementation is found in the grid helpers Network Graph module: [`get_node_breaker_master_asset_topology`][toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_node_breaker_master_asset_topology]

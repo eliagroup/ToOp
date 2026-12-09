@@ -41,7 +41,7 @@ The AC optimizer validates promising DC solutions using full AC loadflow calcula
 The optimization process requires preprocessed grid data from the **[`Importer`](https://eliagroup.github.io/ToOp/importer/intro/)** package:
 
 1. **Static Information**: Grid electrical parameters and topology
-2. **Action Set**: Enumerated switching possibilities and controllable asset ranges. For supported Powsybl grids, `pst_ranges[*].pst_group` keeps grouped PSTs synchronized during optimization. Parallel PST group optimization is not supported for PandaPower preprocessing artifacts.
+2. **Action Set**: Enumerated switching possibilities and controllable asset ranges. `pst_ranges[*].pst_group` keeps grouped PSTs synchronized during optimization.
 3. **N-1 Definition**: Contingency analysis specifications aligned with the preprocessed network data
 
 ## Running an Optimization

@@ -16,6 +16,7 @@ import pypowsybl
 from beartype.typing import NamedTuple, Optional, Sequence, Union
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float, Int
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess_switching import OptimalSeparationSetInfo
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.asset_topology.runtime_topology import (
@@ -26,7 +27,6 @@ from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
     SimplifiedAssetTopology,
     SimplifiedBusGroup,
 )
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.nminus1_definition import (
     MONITORED_CONSTRAINTS,
     Contingency,
@@ -551,12 +551,12 @@ def get_network_data_stats(network_data: NetworkData) -> NetworkDataStats:
     }
 
 
-def extract_network_data_from_interface(interface: BackendInterface) -> NetworkData:
+def extract_network_data_from_interface(interface: PowsyblBackend) -> NetworkData:
     """Extract the network data from the interface.
 
     Parameters
     ----------
-    interface : BackendInterface
+    interface : PowsyblBackend
         The interface to extract the network data from
 
     Returns

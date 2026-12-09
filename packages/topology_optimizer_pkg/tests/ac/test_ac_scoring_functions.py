@@ -13,7 +13,6 @@ import numpy as np
 import polars as pl
 import pytest
 from toop_engine_contingency_analysis.compute_metrics import get_worst_k_contingencies_ac
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
@@ -93,7 +92,7 @@ def test_score_strategy_worst_k_batch_parallelizes(monkeypatch: pytest.MonkeyPat
         base_case_id=None,
         early_stop_validation=True,
     )
-    worst_k_runner_groups = [Mock(spec=AbstractLoadflowRunner), Mock(spec=AbstractLoadflowRunner)]
+    worst_k_runner_groups = [Mock(spec=PowsyblRunner), Mock(spec=PowsyblRunner)]
 
     results = score_strategy_worst_k_batch(
         topologies=[topology_a, topology_b],
@@ -170,7 +169,7 @@ def test_score_strategy_remaining_batch_chunks_survivors(monkeypatch: pytest.Mon
         )
         for _ in range(3)
     ]
-    shared_runner = Mock(spec=AbstractLoadflowRunner)
+    shared_runner = Mock(spec=PowsyblRunner)
     scoring_params = ACScoringParameters(
         reject_convergence_threshold=1.0,
         reject_overload_threshold=0.95,
@@ -183,7 +182,7 @@ def test_score_strategy_remaining_batch_chunks_survivors(monkeypatch: pytest.Mon
         base_case_id=None,
         early_stop_validation=True,
     )
-    remaining_runner_groups = [shared_runner, Mock(spec=AbstractLoadflowRunner)]
+    remaining_runner_groups = [shared_runner, Mock(spec=PowsyblRunner)]
 
     results = score_remaining_contingency_batch(
         topologies=[topology_a, topology_b, topology_c],
@@ -265,7 +264,7 @@ def test_score_strategy_batch_without_early_results_uses_full_evaluation(monkeyp
 
     results = score_topology_batch(
         topologies=[topology_a, topology_b],
-        runner_group=[Mock(spec=AbstractLoadflowRunner), Mock(spec=AbstractLoadflowRunner)],
+        runner_group=[Mock(spec=PowsyblRunner), Mock(spec=PowsyblRunner)],
         metrics_unsplit=Metrics(fitness=0.0, extra_scores={}),
         scoring_params=scoring_params,
     )
@@ -1054,7 +1053,7 @@ def test_score_strategy_full_forwards_thresholds_and_toggle(monkeypatch: pytest.
 
     result = score_strategy_full(
         topology=topology,
-        runner=Mock(spec=AbstractLoadflowRunner),
+        runner=Mock(spec=PowsyblRunner),
         metrics_unsplit=unsplit_metrics,
         scoring_params=scoring_params,
     )

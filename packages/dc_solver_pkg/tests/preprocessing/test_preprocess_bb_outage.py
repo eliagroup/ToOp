@@ -75,6 +75,86 @@ def build_simplified_bus_group(
         injection_connectivity=injection_connectivity,
     )
 
+    # Test case 4: Outage a node (node 0) with stub branch (asset_1)
+    # Create a mock Station object for node_0. Node_0 is a non relevant unsplit station. Therefore, there is just 1 busbar
+
+    # This test only checks that branch order survives deduplication.
+
+
+def test_get_articulation_nodes():
+    # Test case 1: Simple graph with one articulation node
+    nodes = [0, 1, 2]
+    edges = [(0, 1), (1, 2)]
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = [1]
+    assert result == expected_result, f"Expected {expected_result}, but got {result}"
+
+    # Test case 2: Simple graph with teo articulation nodes
+    nodes = [0, 1, 2, 3]
+    edges = [(0, 1), (1, 2), (2, 3)]
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = [1, 2]
+    assert Counter(result) == Counter(expected_result), f"Expected {expected_result}, but got {result}"
+
+    # Test case 3: Graph with multiple articulation nodes
+    nodes = [0, 1, 2, 3, 4]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 4), (1, 3)]
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = [1, 3]
+    assert Counter(result) == Counter(expected_result), f"Expected {expected_result}, but got {result}"
+
+    # Test case 4: Graph with no edges
+    nodes = [0, 1, 2, 3]
+    edges = []
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = []
+    assert result == expected_result, f"Expected {expected_result}, but got {result}"
+
+    # Test case 5: Graph with a single edge
+    nodes = [0, 1]
+    edges = [(0, 1)]
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = []
+    assert result == expected_result, f"Expected {expected_result}, but got {result}"
+
+    # Test case 6: Graph with a cycle (no articulation nodes)
+    nodes = [0, 1, 2, 3]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+    result = get_articulation_nodes(nodes, edges)
+    expected_result = []
+    assert result == expected_result, f"Expected {expected_result}, but got {result}"
+
+
+def test_get_non_rel_bridge_busbars_warns_with_source_contingency_id(network_data_test_grid: NetworkData) -> None:
+    """Dropping an articulation busbar outage names the busbar and the contingency it came from."""
+    network_data = replace(network_data_test_grid, contingency_id_by_element_id={"BBS2_2": "C_BBS2_2"})
+
+    with structlog.testing.capture_logs() as cap_logs:
+        get_non_rel_articulation_nodes({"VL2_a": ["BBS2_1", "BBS2_2", "BBS2_3"]}, network_data)
+
+    warnings = [log for log in cap_logs if log["event"] == "dc_busbar_outage_articulation_dropped"]
+    assert [(log["busbar_ids"], log["contingency_ids"]) for log in warnings] == [(["BBS2_2"], ["C_BBS2_2"])]
+
+
+def test_get_non_rel_bridge_busbars(network_data_test_grid: NetworkData):
+    outage_map = {
+        "VL2_a": ["BBS2_1", "BBS2_2", "BBS2_3"],
+    }
+    non_rel_busbar_outage_map = get_non_rel_articulation_nodes(outage_map, network_data_test_grid)
+    expected_map = {
+        "VL2_a": ["BBS2_1", "BBS2_3"],
+    }
+    assert non_rel_busbar_outage_map == expected_map, f"Expected {expected_map}, but got {non_rel_busbar_outage_map}"
+
+
+def test_get_rel_bridge_busbars(mock_station) -> None:
+    simplified_station = to_simplified_bus_group(mock_station)
+    articulation_nodes = get_rel_articulation_nodes([simplified_station], [[[2, 3, 4]]])
+    assert articulation_nodes == [[[3]]], f"Expected [[[3]]], but got {articulation_nodes}"
+
+    articulation_nodes = get_rel_articulation_nodes([simplified_station], [[[2, 3, 4], [2, 3, 4]]])
+    assert articulation_nodes == [[[3], [3]]], f"Expected [[[3], [3]]], but got {articulation_nodes}"
+
 
 def test_get_total_injection_along_stub_branch(network_data: NetworkData):
     # 0 - 1 - 2 - 3 - 4
@@ -326,9 +406,6 @@ def test_extract_busbar_outage_data(network_data_preprocessed: NetworkData):
     )
     assert zero_flow_branch_indices == []
 
-    # Test case 4: Outage a node (node 0) with stub branch (asset_1)
-    # Create a mock Station object for node_0. Node_0 is a non relevant unsplit station. Therefore, there is just 1 busbar
-
 
 def test_extract_busbar_outage_data_unions_nested_bridge_subtrees(
     network_data_preprocessed: NetworkData,
@@ -570,8 +647,6 @@ def test_extract_busbar_outage_data_preserves_branch_order(network_data_preproce
     branch_indices_to_outage, _, _, _ = extract_busbar_outage_data(station, "busbar_0", network_data_dummy, {})
 
     assert branch_indices_to_outage == [1, 0], f"Expected branch order [1, 0], but got {branch_indices_to_outage}"
-
-    # This test only checks that branch order survives deduplication.
 
 
 def test_extract_busbar_outage_data_handles_non_rel_stub_branch_compensation(
@@ -892,50 +967,6 @@ def test_get_modified_stations(network_data_preprocessed: NetworkData):
     )
 
 
-def test_get_articulation_nodes():
-    # Test case 1: Simple graph with one articulation node
-    nodes = [0, 1, 2]
-    edges = [(0, 1), (1, 2)]
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = [1]
-    assert result == expected_result, f"Expected {expected_result}, but got {result}"
-
-    # Test case 2: Simple graph with teo articulation nodes
-    nodes = [0, 1, 2, 3]
-    edges = [(0, 1), (1, 2), (2, 3)]
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = [1, 2]
-    assert Counter(result) == Counter(expected_result), f"Expected {expected_result}, but got {result}"
-
-    # Test case 3: Graph with multiple articulation nodes
-    nodes = [0, 1, 2, 3, 4]
-    edges = [(0, 1), (1, 2), (2, 3), (3, 4), (1, 3)]
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = [1, 3]
-    assert Counter(result) == Counter(expected_result), f"Expected {expected_result}, but got {result}"
-
-    # Test case 4: Graph with no edges
-    nodes = [0, 1, 2, 3]
-    edges = []
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = []
-    assert result == expected_result, f"Expected {expected_result}, but got {result}"
-
-    # Test case 5: Graph with a single edge
-    nodes = [0, 1]
-    edges = [(0, 1)]
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = []
-    assert result == expected_result, f"Expected {expected_result}, but got {result}"
-
-    # Test case 6: Graph with a cycle (no articulation nodes)
-    nodes = [0, 1, 2, 3]
-    edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
-    result = get_articulation_nodes(nodes, edges)
-    expected_result = []
-    assert result == expected_result, f"Expected {expected_result}, but got {result}"
-
-
 def test_get_rel_non_rel_sub_bb_maps_prefers_simplified_bb_outage_topology(network_data: NetworkData) -> None:
     simplified_station = SimplifiedBusGroup.model_validate(
         build_simplified_bus_group(
@@ -1017,37 +1048,6 @@ def test_get_non_rel_articulation_nodes_prefers_simplified_bb_outage_topology(ne
     )
 
     assert filtered_map == {"station_non_rel": ["busbar_0", "busbar_2"]}
-
-
-def test_get_non_rel_bridge_busbars_warns_with_source_contingency_id(network_data_test_grid: NetworkData) -> None:
-    """Dropping an articulation busbar outage names the busbar and the contingency it came from."""
-    network_data = replace(network_data_test_grid, contingency_id_by_element_id={"BBS2_2": "C_BBS2_2"})
-
-    with structlog.testing.capture_logs() as cap_logs:
-        get_non_rel_articulation_nodes({"VL2_a": ["BBS2_1", "BBS2_2", "BBS2_3"]}, network_data)
-
-    warnings = [log for log in cap_logs if log["event"] == "dc_busbar_outage_articulation_dropped"]
-    assert [(log["busbar_ids"], log["contingency_ids"]) for log in warnings] == [(["BBS2_2"], ["C_BBS2_2"])]
-
-
-def test_get_non_rel_bridge_busbars(network_data_test_grid: NetworkData):
-    outage_map = {
-        "VL2_a": ["BBS2_1", "BBS2_2", "BBS2_3"],
-    }
-    non_rel_busbar_outage_map = get_non_rel_articulation_nodes(outage_map, network_data_test_grid)
-    expected_map = {
-        "VL2_a": ["BBS2_1", "BBS2_3"],
-    }
-    assert non_rel_busbar_outage_map == expected_map, f"Expected {expected_map}, but got {non_rel_busbar_outage_map}"
-
-
-def test_get_rel_bridge_busbars(mock_station) -> None:
-    simplified_station = to_simplified_bus_group(mock_station)
-    articulation_nodes = get_rel_articulation_nodes([simplified_station], [[[2, 3, 4]]])
-    assert articulation_nodes == [[[3]]], f"Expected [[[3]]], but got {articulation_nodes}"
-
-    articulation_nodes = get_rel_articulation_nodes([simplified_station], [[[2, 3, 4], [2, 3, 4]]])
-    assert articulation_nodes == [[[3], [3]]], f"Expected [[[3], [3]]], but got {articulation_nodes}"
 
 
 def test_filter_actions_with_articulation_nodes(

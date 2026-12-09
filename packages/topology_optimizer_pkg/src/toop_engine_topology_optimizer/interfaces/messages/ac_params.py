@@ -106,8 +106,7 @@ class ACGAParameters(BaseModel):
     limit_scope: MetricLimitScope = "artificial_limit"
     """The limit that the AC fitness (the overload current in A) and the acceptance criteria are measured against.
     The artificial limit exists only for branches with loading_constraint and is what the DC optimizer works with.
-    Backends without artificial limits, e.g. pandapower, need "permanent". Optimizing with a scope for which no branch
-    has a limit raises an error."""
+    Optimizing with a scope for which no branch has a limit raises an error."""
 
     early_stop_validation: bool = True
     """Whether to enable early stopping during the optimization process."""
@@ -148,8 +147,7 @@ class ACGAParameters(BaseModel):
     as the current limit reduction of the violation table."""
 
     contingency_propagation: bool = True
-    """Whether powsybl propagates every contingency to the breakers isolating it in the N-1 loadflows. Only supported for
-    powsybl grids, it has no effect on pandapower.
+    """Whether powsybl propagates every contingency to the breakers isolating it in the N-1 loadflows.
 
     If False, the contingencies are run as defined, with the busbar contingencies propagated like the DC solver models
     busbar outages, see ``propagate_busbar_contingencies``. It should match the ``contingency_propagation`` of the import

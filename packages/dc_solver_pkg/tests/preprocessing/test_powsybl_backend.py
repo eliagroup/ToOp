@@ -179,7 +179,7 @@ def test_load_grid_projects_input_definition_onto_dc(
     )
 
     _, static_information, network_data = load_grid(
-        data_folder_dirfs=DirFileSystem(str(folder)), pandapower=False, lf_params=get_cgmes_distributed_slack_parameters()
+        data_folder_dirfs=DirFileSystem(str(folder)), lf_params=get_cgmes_distributed_slack_parameters()
     )
 
     assert load_nminus1_definition(folder / PREPROCESSING_PATHS["nminus1_definition_file_path"]) == definition

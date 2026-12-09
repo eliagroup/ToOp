@@ -14,23 +14,24 @@ You are the owner and long-term maintainer of this codebase, and its design is u
   - **Hardware:** NVIDIA GPU for the DC stage; everything also runs on CPU (`JAX_PLATFORMS=cpu`).
   - **Runtime:** Python `>=3.11,<3.15`, managed with `uv` (workspace with editable cross-dependencies).
   - **Numerics:** JAX + Equinox + jaxtyping (DC solver), Polars / pandas + Pandera (tabular results).
-  - **Grid backends:** pypowsybl and pandapower (UCTE, CGMES, XIIDM import and AC loadflow).
+  - **Grid backend:** pypowsybl (UCTE, CGMES, XIIDM import and AC loadflow). pandapower support was dropped
+    (ADR-024); the last line with it is the `release/pandapower-support` branch.
   - **Orchestration:** Kafka workers (DC optimizer, AC validator), Ray for parallel AC analysis.
   - **Testing:** pytest with xdist, beartype runtime checks.
   - **Linting/Formatting/Typecheck:** Ruff (`ruff.toml`), ty, pre-commit.
 - **Architecture:** Monorepo of six packages in `packages/`, each with `src/toop_engine_<name>/` and `tests/`.
   Data flow: grid file -> importer (preprocessed folder) -> DC optimizer (repertoire of candidates)
   -> AC validator -> results.
-  - `interfaces_pkg`: Shared contracts — `BackendInterface`, `Nminus1Definition`, asset topology, action set,
+  - `interfaces_pkg`: Shared contracts — `Nminus1Definition`, asset topology, action set,
     loadflow results, Kafka messages, `folder_structure.py` (file names, `NETWORK_MASK_NAMES`).
-  - `importer_pkg`: Grid import via pypowsybl or pandapower. Entry: `pypowsybl_import.preprocessing.import_grid_with_security_analysis()`.
+  - `importer_pkg`: Grid import via pypowsybl. Entry: `pypowsybl_import.preprocessing.import_grid_with_security_analysis()`.
   - `dc_solver_pkg`: JAX DC loadflow with PTDF / LODF / BSDF. Entry: `jax.topology_looper.run_solver()`.
     Has its own `packages/dc_solver_pkg/AGENTS.md`.
   - `contingency_analysis_pkg`: AC N-1 analysis returning `LoadflowResultsPolars`.
     Entry: `ac_loadflow_service.get_security_analysis_results()`.
   - `topology_optimizer_pkg`: DC Map-Elites search and AC validation as Kafka workers.
     Entries: `dc.worker.optimizer.initialize_optimization()`, `ac.worker.optimization_loop()`.
-  - `grid_helpers_pkg`: Backend-specific grid utilities (pandapower, powsybl, network graph).
+  - `grid_helpers_pkg`: pypowsybl grid utilities and the network graph.
 - **Architecture docs:** LikeC4 diagrams-as-code in `docs/architecture/`. Read `docs/architecture/README.md` first;
   it maps each view to the question it answers. **If you change what crosses package boundaries (Kafka messages,
   stored files, parameters, worker responsibilities), update the matching `docs/architecture/model/*.c4` file in

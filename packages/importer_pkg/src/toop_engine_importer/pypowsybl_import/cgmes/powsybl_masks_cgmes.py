@@ -11,7 +11,7 @@ import pandas as pd
 from beartype.typing import Optional
 from pypowsybl.network.impl.network import Network
 from toop_engine_importer.pypowsybl_import.cgmes.cgmes_toolset import get_voltage_level_with_region
-from toop_engine_interfaces.asset_topology.asset_types import AssetBranchTypePowsybl, AssetInjectionTypePowsybl
+from toop_engine_interfaces.asset_topology.asset_types import AssetBranchType, AssetInjectionType
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     RegionType,
     RelevantStationRules,
@@ -61,8 +61,8 @@ def get_switchable_buses_cgmes(
     else:
         voltage_level_list = [vl for vl in select_by_voltage_level_id_list if vl in voltage_levels.index]
 
-    allowed_injections_types = list(AssetInjectionTypePowsybl.__args__)
-    allowed_branch_types = list(AssetBranchTypePowsybl.__args__)
+    allowed_injections_types = list(AssetInjectionType.__args__)
+    allowed_branch_types = list(AssetBranchType.__args__)
     allowed_elements_types = allowed_branch_types + allowed_injections_types
     bus_breaker_view_buses = net.get_bus_breaker_view_buses()[["bus_id"]]
     busbar_sections = net.get_busbar_sections()[["bus_id"]]

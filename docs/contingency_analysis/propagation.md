@@ -4,16 +4,12 @@ This page describes how contingency propagation currently works in the contingen
 
 ## Scope
 
-In this repository, contingency propagation matters differently on the powsybl and pandapower paths.
-
-On the powsybl side, there are two propagations to keep apart:
+There are two propagations to keep apart:
 1. The native contingency propagation of powsybl inside the security analysis, used by every production path.
 2. The propagation of the DC solver, applied to the N-1 definition before the security analysis, only to compare
    powsybl with the DC solver.
 
 The security analysis runners do neither themselves: they run the contingencies and the parameters as given.
-
-On the pandapower side, the comparable mechanism is not a backend-native fault-isolation feature. Instead, ToOp can expand contingencies into topology-aware outage groups based on connected components.
 
 ## Powsybl contingency propagation
 
@@ -89,35 +85,3 @@ without its own breaker, or a busbar coupled to it by a breaker. The DC solver t
 against a limit that was derived from a slightly different outage. This is accepted on purpose: the limits follow the
 physically correct isolation, and the remaining difference is a limitation of the DC solver's busbar outage model.
 The DC parity tests show where it differs, as they fail without `dc_solver_propagation`.
-
-## Pandapower side
-
-Pandapower currently does not use a powsybl-style native contingencyPropagation parameter. Instead, the topology-aware propagation logic is implemented on the ToOp side through outage grouping.
-
-When apply_outage_grouping is enabled in the pandapower contingency-analysis configuration, contingencies are mapped to the electrically connected component or components containing their directly outaged elements. Contingencies that touch the same set of connected components are grouped together into one outage group.
-
-The resulting outage group then contains the union of all grid elements in those connected components. In practice, this means the modeled outage scope is expanded from the directly listed contingency elements to the full topology-aware disconnected area represented by the group.
-
-Conceptually, the pandapower flow is:
-1. Build connected components for the contingency-analysis graph.
-2. Map each outaged element to its component.
-3. Canonicalize the touched component set as the contingency signature.
-4. Group contingencies with the same signature.
-5. Expand each group to all elements contained in the affected connected components.
-
-This is different from the powsybl path in two important ways:
-1. The logic is implemented in ToOp, not delegated to a backend security-analysis propagation feature.
-2. The expansion target is a connected-component-based outage group, not a breaker-opening sequence computed by the backend.
-
-As a result, pandapower-side propagation is best understood as contingency expansion by outage scope rather than native fault isolation.
-
-## Pandapower result semantics
-
-If outage grouping is enabled, the pandapower result object also includes a connectivity table that maps each contingency to all affected elements through a shared outage_group_id.
-
-That table expresses the propagated outage scope explicitly:
-- the contingency identifies the initiating outage definition
-- the affected elements are all elements in the same outage group
-- the outage_group_id identifies the shared topology-aware disconnected scope
-
-So on the pandapower path, propagation is visible as grouped connectivity metadata and grouped outage execution, rather than as a backend-side breaker isolation procedure.

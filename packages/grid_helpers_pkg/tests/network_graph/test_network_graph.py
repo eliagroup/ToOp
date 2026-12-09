@@ -491,10 +491,10 @@ def test_get_busbar_connection_info_attribute():
 def test_get_branch_ids_by_type_list():
     graph = nx.Graph()
     edges = [
-        (1, 2, {"asset_type": BRANCH_TYPES.__args__[0].__args__[0], "node_tuple": set([1, 2])}),
-        (2, 3, {"asset_type": BRANCH_TYPES.__args__[0].__args__[1], "node_tuple": set([2, 3])}),
-        (3, 4, {"asset_type": BRANCH_TYPES.__args__[1].__args__[0], "node_tuple": set([3, 4])}),
-        (4, 5, {"asset_type": BRANCH_TYPES.__args__[1].__args__[1], "node_tuple": set([4, 5])}),
+        (1, 2, {"asset_type": BRANCH_TYPES.__args__[0], "node_tuple": set([1, 2])}),
+        (2, 3, {"asset_type": BRANCH_TYPES.__args__[1], "node_tuple": set([2, 3])}),
+        (3, 4, {"asset_type": BRANCH_TYPES.__args__[2], "node_tuple": set([3, 4])}),
+        (4, 5, {"asset_type": BRANCH_TYPES.__args__[3], "node_tuple": set([4, 5])}),
         (5, 6, {"asset_type": "not_a_branch_type", "node_tuple": set([5, 6])}),
         (6, 7, {"asset_type": SWITCH_TYPES.__args__[0], "node_tuple": set([6, 7])}),
     ]
@@ -504,7 +504,7 @@ def test_get_branch_ids_by_type_list():
     expected_result = [{1, 2}, {2, 3}, {3, 4}, {4, 5}]
     assert result == expected_result
 
-    branch_types = [BRANCH_TYPES.__args__[0].__args__[0], BRANCH_TYPES.__args__[1].__args__[0]]
+    branch_types = [BRANCH_TYPES.__args__[0], BRANCH_TYPES.__args__[2]]
     result = get_branch_ids_by_type_list(graph, branch_types)
     expected_result = [{1, 2}, {3, 4}]
     assert result == expected_result

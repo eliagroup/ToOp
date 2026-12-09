@@ -352,30 +352,6 @@ def test_initialize_powsybl_use_limit_violations(
     assert len(unsplit.worst_k_contingency_cases) >= params.ga_config.n_worst_contingencies
 
 
-def test_make_runner_use_limit_violations_needs_powsybl(grid_folder: Path) -> None:
-    """Pandapower has no limit violation table, so the flag is refused instead of silently ignored."""
-    grid_file = GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")
-    processed_gridfile_fs = DirFileSystem(str(grid_folder))
-    action_set = load_action_set_fs(
-        filesystem=processed_gridfile_fs,
-        json_file_path=grid_file.action_set_file,
-        diff_file_path=grid_file.action_set_diff_file,
-    )
-    nminus1_definition = load_pydantic_model_fs(
-        filesystem=processed_gridfile_fs, file_path=grid_file.nminus1_definition_file, model_class=Nminus1Definition
-    )
-    with pytest.raises(ValueError, match="only supported for powsybl"):
-        make_runner(
-            action_set,
-            nminus1_definition,
-            grid_file,
-            n_processes=1,
-            batch_size=None,
-            processed_gridfile_fs=processed_gridfile_fs,
-            use_limit_violations=True,
-        )
-
-
 def test_initialize_optimization_raises_when_the_base_case_does_not_converge(
     complex_grid_non_converging_path: Path, loadflow_result_folder: Path
 ) -> None:

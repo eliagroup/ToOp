@@ -21,10 +21,9 @@ from toop_engine_interfaces.types import MetricType
 
 
 class Framework(str, Enum):
-    """The grid modelling framework in use with the data"""
+    """The grid modelling framework in use with the data. pypowsybl is the only supported framework."""
 
     PYPOWSYBL = "pypowsybl"
-    PANDAPOWER = "pandapower"
 
 
 class OptimizerType(Enum):
@@ -77,11 +76,7 @@ class GridFile(BaseModel):
     @property
     def grid_file(self) -> Path:
         """The path to the grid file"""
-        if self.framework == Framework.PYPOWSYBL:
-            return Path(self.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-        if self.framework == Framework.PANDAPOWER:
-            return Path(self.grid_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-        raise NotImplementedError(f"Grid file for framework {self.framework} not implemented.")
+        return Path(self.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
 
     @property
     def action_set_file(self) -> Path:

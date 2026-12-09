@@ -31,7 +31,7 @@ def generate_graph(network_graph_data: NetworkGraphData) -> nx.Graph:
     ----------
     network_graph_data : NetworkGraphData
         The NetworkGraphData model.
-        Needs to be filled e.g. using pandapower_network_to_graph or powsybl_station_to_graph
+        Needs to be filled e.g. using powsybl_station_to_graph
 
     Returns
     -------
@@ -537,9 +537,7 @@ def get_branch_ids_by_type_list(graph: nx.Graph, branch_types: Optional[list[str
         A list of branch ids.
     """
     if branch_types is None:
-        branch_types = [
-            branch_type for branch_type_model in BRANCH_TYPES.__args__ for branch_type in branch_type_model.__args__
-        ]
+        branch_types = list(BRANCH_TYPES.__args__)
     branch_ids = get_edge_list_by_attribute(graph=graph, attribute="asset_type", value=branch_types)
     return branch_ids
 

@@ -58,7 +58,6 @@ source = "uv-dynamic-versioning"
 
 [project.optional-dependencies]
 pypowsybl = ["pypowsybl>=1.15.0"]
-pandapower = ["pandapower>=3.4.0"]
 
 [dependency-groups]
 dev = [

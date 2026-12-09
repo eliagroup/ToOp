@@ -255,7 +255,7 @@ def _assign_switching_from_connectivity(
         return
 
     if len(candidate_busbars) > 1:
-        # Legacy pandapower master data can lack asset-bay mappings while collapsing multiple
+        # Master data can lack asset-bay mappings while collapsing multiple
         # physical busbars onto one runtime electrical bus. In that case there is no unique
         # reconstruction signal left, so keep the realization deterministic by choosing the
         # first physically admissible busbar slot.

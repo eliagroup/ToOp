@@ -17,13 +17,13 @@ from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
+import pandera.typing as pat
 import pypowsybl
 import structlog
-from beartype.typing import Iterator, Literal, Optional
+from beartype.typing import Iterator, Literal, Optional, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float
-from overrides import overrides
 from pypowsybl.network import Network
 from toop_engine_contingency_analysis.pypowsybl import (
     PowsyblBranchLimitCache,
@@ -36,7 +36,6 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     get_current_branch_limits_for_powsybl,
 )
 from toop_engine_contingency_analysis.pypowsybl_limit_table import run_contingency_analysis_powsybl_violation_table
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
 from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     _get_bus_group_voltage_level_id,
     apply_node_breaker_bus_groups,
@@ -55,10 +54,15 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     extract_single_injection_loadflow_result,
     load_powsybl_from_fs,
 )
+from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, Nminus1Definition
 from toop_engine_interfaces.stored_action_set import ActionSet
+from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
+
+# Additional information about the last applied action, e.g. to compute its switching distance
+AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]
 
 logger = structlog.get_logger(__name__)
 
@@ -301,8 +305,17 @@ def compute_cross_coupler_flows(
     return np.array(active_power, dtype=float), np.array(reactive_power, dtype=float), np.array(success, dtype=bool)
 
 
-class PowsyblRunner(AbstractLoadflowRunner):
-    """A runner for powsybl based networks which implements the AbstractLoadflowRunner interface.
+class PowsyblRunner:
+    """A loadflow runner for powsybl based networks, applying topologies and running AC and DC loadflows.
+
+    A loadflow runner goes through the following state transitions:
+
+    - unloaded: object just created, no grid data in the Loadflow runner
+    - base grid loaded: Only the unsplit base grid is loaded, but no topology is applied
+    - network data extracted: The network data is extracted from the grid
+    - topology applied: The topology is applied to the grid, the runner is ready to perform
+        loadflows
+    -> AC + DC loadflows can be run
 
     It can run in parallel using ray's remote mechanic.
     """
@@ -515,7 +528,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
             apply_pst_setpoints(net, pst_setpoints, self.action_set)
         return net
 
-    @overrides
     def load_base_grid_fs(self, filesystem: AbstractFileSystem, grid_path: Path) -> None:
         """Load the base grid into the loadflow runner, loading from a file system.
 
@@ -528,7 +540,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
         """
         self.replace_grid(load_powsybl_from_fs(filesystem=filesystem, file_path=grid_path))
 
-    @overrides
     def load_base_grid(self, grid_path: Path) -> None:
         """Load the base grid into the loadflow runner.
 
@@ -551,13 +562,14 @@ class PowsyblRunner(AbstractLoadflowRunner):
         self.branch_limit_cache = None
         _ = self._refresh_branch_limit_cache()
 
-    @overrides
     def store_nminus1_definition(self, nminus1_definition: Nminus1Definition) -> None:
-        """Store the N-1 definition in the runner."""
+        """Store the N-1 definition in the loadflow runner.
+
+        This needs to reference the grid data.
+        """
         self.nminus1_definition = nminus1_definition
         _ = self._refresh_branch_limit_cache()
 
-    @overrides
     def get_nminus1_definition(self) -> Nminus1Definition:
         """Get the N-1 definition from the runner.
 
@@ -569,12 +581,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
         assert self.nminus1_definition is not None, "N-1 definition must be set before getting it"
         return self.nminus1_definition
 
-    @overrides
     def store_action_set(self, action_set: ActionSet) -> None:
-        """Store the action set in the runner"""
+        """Store the action set in the loadflow runner.
+
+        This needs to reference the grid data.
+        """
         self.action_set = action_set
 
-    @overrides
     def run_dc_n_0(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
@@ -618,13 +631,10 @@ class PowsyblRunner(AbstractLoadflowRunner):
                 branch_limit_cache=self.branch_limit_cache,
             )
 
-    @overrides
     def run_dc_loadflow(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
         """Run the DC loadflow on the grid.
-
-        Implements run_dc_loadflow from the abstract_runner interface
 
         Note that this will currently always return n_timesteps=1, as multi-timesteps haven't been
         implemented yet
@@ -647,7 +657,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
         """
         return self.run_loadflow_single_timestep(actions, disconnections, pst_setpoints, method="dc")
 
-    @overrides
     def run_ac_loadflow(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
@@ -747,7 +756,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
                 batch_size=self.batch_size,
             )
 
-    @overrides
     def get_last_action_info(self) -> Optional[AdditionalActionInfo]:
         """Get the additional action info from the last run.
 
@@ -758,3 +766,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
             If no action was run yet, None is returned.
         """
         return self.last_action_info
+
+    def copy(self) -> "PowsyblRunner":
+        """Create a deep copy of the loadflow runner
+
+        Returns
+        -------
+        PowsyblRunner
+            A deep copy of the loadflow runner
+        """
+        return deepcopy(self)

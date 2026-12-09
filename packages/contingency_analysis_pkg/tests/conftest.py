@@ -15,8 +15,6 @@ os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
 
 import docker
 import numpy as np
-import pandapower
-import pandapower as pp
 import pandas as pd
 import pandera
 import polars as pl
@@ -26,7 +24,6 @@ import ray
 from beartype.typing import Generator, Optional
 from docker.client import DockerClient
 from docker.models.containers import Container
-from toop_engine_grid_helpers.pandapower.example_grids import pandapower_extended_oberrhein
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     create_busbar_b_in_ieee,
@@ -214,85 +211,6 @@ def kafka_connection_str(kafka_container: Container) -> str:
 
         time.sleep(0.1)
     raise RuntimeError("Could not get Kafka port")
-
-
-@pytest.fixture(scope="session")
-def _pandapower_net() -> pandapower.pandapowerNet:
-    net = pandapower_extended_oberrhein()
-    pandapower.rundcpp(net)
-    return net
-
-
-@pytest.fixture(scope="function")
-def pandapower_net(_pandapower_net: pandapower.pandapowerNet) -> pandapower.pandapowerNet:
-    # Create a copy of the pandapower network for each test to avoid side effects
-    _pandapower_net.trafo["id_characteristic_table"] = np.nan
-    _pandapower_net.trafo["tap_changer_type"] = "Tabular"
-    _pandapower_net.trafo["tap_pos"] = 0
-    _pandapower_net.trafo["tap_neutral"] = 0
-    _pandapower_net.trafo["tap_step_percent"] = 0
-    _pandapower_net.trafo["tap_step_degree"] = 0
-
-    _pandapower_net.trafo3w["id_characteristic_table"] = np.nan
-    _pandapower_net.trafo3w["tap_changer_type"] = "Tabular"
-    _pandapower_net.trafo3w["tap_pos"] = 0
-    _pandapower_net.trafo3w["tap_neutral"] = 0
-    _pandapower_net.trafo3w["tap_step_percent"] = 0
-    _pandapower_net.trafo3w["tap_step_degree"] = 0
-
-    _pandapower_net.trafo_characteristic_table = pd.DataFrame(
-        columns=[
-            "id_characteristic",
-            "step",
-            "voltage_ratio",
-            "angle_deg",
-            "vk_percent",
-            "vkr_percent",
-            "vkr_hv_percent",
-            "vkr_mv_percent",
-            "vkr_lv_percent",
-            "vk_hv_percent",
-            "vk_mv_percent",
-            "vk_lv_percent",
-        ]
-    )
-
-    _pandapower_net.switch["origin_id"] = [str(uuid.uuid4()) for _ in _pandapower_net.switch.index]
-    return deepcopy(_pandapower_net)
-
-
-@pytest.fixture(scope="function")
-def pandapower_net_with_impedance(_pandapower_net: pandapower.pandapowerNet) -> pandapower.pandapowerNet:
-    # Create a copy of the pandapower network for each test to avoid side effects
-    net = deepcopy(_pandapower_net)
-    # create new bus
-    imp_bus = pp.create_bus(net, vn_kv=20, name="impedance_bus", in_service=True)
-
-    # create sgen on new bus
-    pp.create_sgen(
-        net,
-        bus=imp_bus,
-        p_mw=1,
-        q_mvar=1,
-        sn_mva=net.sn_mva,
-        name="impedance_sgen",
-        in_service=True,
-    )
-
-    # connect busB to busA with impedance (bidirectional params)
-    pp.create_impedance(
-        net,
-        from_bus=3,
-        to_bus=imp_bus,
-        rft_pu=0.001,
-        xft_pu=0.02,
-        rtf_pu=0.001,
-        xtf_pu=0.02,
-        sn_mva=net.sn_mva,
-        name="impedance_1",
-        in_service=True,
-    )
-    return net
 
 
 @pytest.fixture(scope="session")

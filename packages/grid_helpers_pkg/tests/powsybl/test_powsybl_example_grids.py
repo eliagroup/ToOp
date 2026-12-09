@@ -6,7 +6,6 @@
 # Mozilla Public License, version 2.0
 
 import numpy as np
-import pandapower
 import pytest
 from pypowsybl.loadflow import run_ac, run_dc
 from toop_engine_grid_helpers.powsybl.example_grids import (
@@ -20,12 +19,9 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     parallel_pst_example,
     parallel_switch_edge_cases_node_breaker_network,
     powsybl_case30_with_psts,
-    powsybl_case1354,
-    powsybl_case9241,
     powsybl_extended_case57,
     three_node_pst_example,
 )
-from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_pandapower_net_for_powsybl
 
 
 def test_powsybl_case_30_with_psts_converges():
@@ -42,20 +38,6 @@ def test_powsybl_extended_case57_converges():
     assert result_dc[0].status_text == "Converged"
     result_ac = run_ac(net)
     assert result_ac[0].status_text == "Converged"
-
-
-def test_powsybl_case9241_converges():
-    net = powsybl_case9241()
-    result_dc = run_dc(net)
-    assert result_dc[0].status_text == "Converged"
-    result_ac = run_ac(net)
-    assert result_ac[0].status_text == "Converged"
-
-
-def test_powsybl_case9241_fails_with_negative_trafos():
-    pandapower_net = pandapower.networks.case9241pegase()
-    with pytest.raises(ValueError) as e_info:
-        load_pandapower_net_for_powsybl(pandapower_net, check_trafo_resistance=True)
 
 
 def test_basic_node_breaker_network_powsybl_converges():
@@ -200,14 +182,6 @@ def test_create_complex_substation_layout_grid_converges():
 
 def test_create_busbar_outage_always_articulation_grid_converges():
     net = create_busbar_outage_always_articulation_grid()
-    result_dc = run_dc(net)
-    assert result_dc[0].status_text == "Converged"
-    result_ac = run_ac(net)
-    assert result_ac[0].status_text == "Converged"
-
-
-def test_powsybl_case1354_converges():
-    net = powsybl_case1354()
     result_dc = run_dc(net)
     assert result_dc[0].status_text == "Converged"
     result_ac = run_ac(net)

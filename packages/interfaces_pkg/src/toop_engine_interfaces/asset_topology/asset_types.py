@@ -10,38 +10,13 @@
 from beartype.typing import Literal, TypeAlias
 
 BranchEnd: TypeAlias = Literal["from", "to", "hv", "mv", "lv"]
-AssetBranchTypePandapower: TypeAlias = Literal[
-    "line",
-    "trafo",
-    "trafo3w_lv",
-    "trafo3w_mv",
-    "trafo3w_hv",
-    "impedance",
-    "xward",
-]
-AssetBranchTypePowsybl: TypeAlias = Literal[
+AssetBranchType: TypeAlias = Literal[
     "LINE",
     "TWO_WINDINGS_TRANSFORMER",
     "THREE_WINDINGS_TRANSFORMER",
     "TIE_LINE",
 ]
-AssetBranchType: TypeAlias = Literal[AssetBranchTypePandapower, AssetBranchTypePowsybl]
-
-AssetInjectionTypePandapower: TypeAlias = Literal[
-    "ext_grid",
-    "gen",
-    "load",
-    "shunt",
-    "sgen",
-    "ward",
-    "ward_load",
-    "ward_shunt",
-    "xward_load",
-    "xward_shunt",
-    "dcline_from",
-    "dcline_to",
-]
-AssetInjectionTypePowsybl: TypeAlias = Literal[
+AssetInjectionType: TypeAlias = Literal[
     "LOAD",
     "GENERATOR",
     "BOUNDARY_LINE",
@@ -50,5 +25,4 @@ AssetInjectionTypePowsybl: TypeAlias = Literal[
     "SHUNT_COMPENSATOR",
     "BATTERY",
 ]
-AssetInjectionType: TypeAlias = Literal[AssetInjectionTypePandapower, AssetInjectionTypePowsybl]
 AssetType: TypeAlias = Literal[AssetBranchType, AssetInjectionType]

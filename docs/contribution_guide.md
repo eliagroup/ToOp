@@ -200,11 +200,11 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   | Good | Not good |
   | --- | --- |
-  | `test_screening_is_skipped_when_the_basecase_did_not_converge` | `test_main` |
+  | `test_get_busbar_bus_breaker_buses_maps_branch_ends_to_their_busbar` | `test_main` |
   | `test_update_static_information_removes_busbar_data_when_disabled` | `test_preprocess_net_step1` |
   | | `test_switching_tables_V2` |
 
-  See `contingency_analysis_pkg/tests/pandapower/cascade/test_basecase_screen.py` and
+  See `contingency_analysis_pkg/tests/powsybl/test_ca_powsybl_helpers.py` and
   `topology_optimizer_pkg/tests/dc/genetic_functions/test_initialization.py` for the style we want.
 - **Assert values.** A test must fail when the behaviour breaks. `assert True`, `assert result is not None` on its own,
   or "it did not raise" are not tests. Compare against expected numbers, shapes, ids or a reference implementation
@@ -223,7 +223,7 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
   @pytest.fixture(scope="session")
   def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
       tmp_path = tmp_path_factory.mktemp("case14")
-      case14_pandapower(tmp_path)
+      case14_powsybl(tmp_path)
       return tmp_path
 
 

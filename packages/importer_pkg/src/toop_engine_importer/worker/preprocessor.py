@@ -279,17 +279,12 @@ def preprocess(
         Any exception raised will be caught by the worker and sent back
     """
     preprocess_parameters = start_command.preprocess_parameters
-    pandapower = False
-    if import_results.grid_type == "power_factory":
-        pandapower = True
-
     # Create a dirfs that points to the data folder, so we can pass around the dirfs instead of the path + fs
     output_dirfs = DirFileSystem(path=str(import_results.data_folder), fs=processed_gridfile_fs)
 
     lf_params = load_lf_params_from_fs(output_dirfs, Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
     info, _, _ = load_grid(
         data_folder_dirfs=output_dirfs,
-        pandapower=pandapower,
         parameters=preprocess_parameters,
         status_update_fn=status_update_fn,
         lf_params=lf_params,

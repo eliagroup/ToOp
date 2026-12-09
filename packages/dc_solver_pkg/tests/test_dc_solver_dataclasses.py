@@ -23,8 +23,6 @@ MODULES: list[str] = [
     "toop_engine_dc_solver.example_grids",
     "toop_engine_dc_solver.preprocess.network_data",
     "toop_engine_dc_solver.preprocess.preprocess_switching",
-    "toop_engine_dc_solver.postprocess.apply_asset_topo_pandapower",
-    "toop_engine_dc_solver.postprocess.postprocess_pandapower",
 ]
 
 

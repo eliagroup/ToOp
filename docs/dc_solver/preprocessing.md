@@ -13,8 +13,8 @@ The processed grid folder layout is defined in the [`folder_structure`][toop_eng
 
 | Stage | Artifact | Purpose |
 | --- | --- | --- |
-| Importer | `grid.xiidm` or `grid.json` | Backend-readable grid snapshot used by the powsybl or pandapower backend. |
-| Importer | `masks/` | Branch, node, and injection masks that define relevance and controllability, including the `*_for_relieve` and `*_for_hold` branch masks (see [Monitored branches](#monitored-branches)). Contingencies are carried by the N-1 definition instead; the PandaPower backend still reads `*_for_nminus1` masks, the Powsybl backend no longer does. |
+| Importer | `grid.xiidm` | Grid snapshot read by the powsybl backend. |
+| Importer | `masks/` | Branch, node, and injection masks that define relevance and controllability, including the `*_for_relieve` and `*_for_hold` branch masks (see [Monitored branches](#monitored-branches)). Contingencies are carried by the N-1 definition, not by masks. |
 | Importer | `loadflow_parameters.json` | Loadflow parameters selected during import. |
 | Importer | `importer_auxiliary_data.json` | Import statistics and auxiliary metadata produced during normalization. |
 | Importer | `initial_topology/asset_topology_master_data.json` | Master asset-topology data keyed by `bus_group_id`. |
@@ -37,7 +37,7 @@ The DC solver uses the loading constraint to select the monitored branches (`MON
 
 | Step | Where the loading constraint lives |
 | --- | --- |
-| Backend | `get_branch_loading_constraints()` returns one `LoadingConstraint` per branch. The Powsybl backend reads it from the N-1 definition, the PandaPower backend from the `{line,trafo,trafo3w}_for_relieve` and `{line,trafo,trafo3w}_for_hold` mask files. `get_monitored_branch_mask()` is derived from it. |
+| Backend | `get_branch_loading_constraints()` returns one `LoadingConstraint` per branch. The backend reads it from the N-1 definition. `get_monitored_branch_mask()` is derived from it. |
 | `NetworkData` | `branch_loading_constraints`, kept through the branch reduction. `monitored_branch_mask` is derived from it. |
 | `convert_to_jax` | Only the monitored branches are stored, as `branches_monitored`. The loading constraint is not part of the static information. |
 | `extract_nminus1_definition` | Writes the loading constraint of every monitored branch into the DC N-1 definition. |
@@ -53,13 +53,12 @@ Controllable PSTs are serialized in `ActionSet.pst_ranges`. Each PST range carri
 - Group members share the same tap delta during solver execution and optimization, then each member is clipped to its own tap domain.
 - Different initial taps inside one group trigger a warning.
 - Mixed linear and non-linear PSTs are not supported in one group when grouped optimization is enabled.
-- Parallel PST group optimization is not supported for the PandaPower backend.
 
 The persisted `action_set.json` writes the group explicitly, so downstream tools can inspect the grouping selected during import.
 
 ## Backend interface
 
-The [`backend`][toop_engine_interfaces.backend.BackendInterface] interface exposes a common format for both pandapower and powsybl-based grids. The main task of the backend is loading the processed grid folder and exposing the information in the required format. Instead of modeling lines, trafos, etc., the backend exposes branches, nodes, and injections.
+The [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] reads a powsybl grid as raw numeric inputs for the solver. Its main task is loading the processed grid folder and exposing the information in the required format. Instead of modeling lines, trafos, etc., the backend exposes branches, nodes, and injections.
 
 For asset topology, the backend now exposes two distinct views:
 
@@ -129,8 +128,8 @@ The [`convert_to_jax`][toop_engine_dc_solver.preprocess.convert_to_jax.convert_t
 
 The [`load_grid`][toop_engine_dc_solver.preprocess.convert_to_jax.load_grid] routine performs the following tasks:
 
-- Instantiate the backend, depending on whether it is a [`PandaPowerBackend`][toop_engine_dc_solver.preprocess.pandapower.pandapower_backend.PandaPowerBackend] or [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] grid. The backend reads the normalized grid files, masks, and loadflow parameters from the processed grid folder. For Powsybl grids, contingencies come from `nminus1_definition.json` rather than the `*_for_nminus1` masks, and PST grouping metadata is derived and exposed during preprocessing. (`load_grid_into_loadflow_solver_backend`)
-  - `zero_reactances_threshold` (`PreprocessParameters`, default `1e-6`): after the initial AC loadflow, the Powsybl backend sets the reactance of every line, two winding transformer and tie line (the sum of its two halves) whose magnitude is below this value to it, before the reference DC loadflow. The PTDF and the reference DC flows therefore use the same reactances and stay finite for zero-reactance branches, and transformer ratios and tap steps apply on top as usual. Larger reactances, also negative ones, are kept. Set it to `0` to keep the original reactances. The PandaPower backend ignores it.
+- Instantiate the [`PowsyblBackend`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend]. The backend reads the normalized grid files, masks, and loadflow parameters from the processed grid folder. Contingencies come from `nminus1_definition.json` rather than the `*_for_nminus1` masks, and PST grouping metadata is derived and exposed during preprocessing. (`load_grid_into_loadflow_solver_backend`)
+  - `zero_reactances_threshold` (`PreprocessParameters`, default `1e-6`): after the initial AC loadflow, the Powsybl backend sets the reactance of every line, two winding transformer and tie line (the sum of its two halves) whose magnitude is below this value to it, before the reference DC loadflow. The PTDF and the reference DC flows therefore use the same reactances and stay finite for zero-reactance branches, and transformer ratios and tap steps apply on top as usual. Larger reactances, also negative ones, are kept. Set it to `0` to keep the original reactances.
 - Call the [`preprocess`][toop_engine_dc_solver.preprocess.preprocess] routine.
 - Call the [`convert_to_jax`][toop_engine_dc_solver.preprocess.convert_to_jax.convert_to_jax] routine.
 - [`Validate`][toop_engine_dc_solver.jax.inputs.validate_static_information] the resulting static information.

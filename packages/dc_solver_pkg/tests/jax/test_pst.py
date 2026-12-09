@@ -66,7 +66,7 @@ def test_pst_helpers_preserve_starting_case_and_change_flows(tmp_path: Path) -> 
     case30_with_psts_powsybl(tmp_path)
 
     filesystem_dir = DirFileSystem(str(tmp_path))
-    _, static_information, _ = load_grid(filesystem_dir, pandapower=False)
+    _, static_information, _ = load_grid(filesystem_dir)
 
     di = static_information.dynamic_information
     inj_info = di.nodal_injection_information
@@ -143,7 +143,7 @@ def test_prepare_pst_tap_state_promotes_2d_indices(tmp_path: Path) -> None:
     case30_with_psts_powsybl(tmp_path)
 
     filesystem_dir = DirFileSystem(str(tmp_path))
-    _, static_information, _ = load_grid(filesystem_dir, pandapower=False)
+    _, static_information, _ = load_grid(filesystem_dir)
 
     inj_info = static_information.dynamic_information.nodal_injection_information
     assert inj_info is not None, "Grid should have PSTs"
@@ -166,7 +166,7 @@ def test_prepare_pst_tap_state_rejects_zero_timestep_batches(tmp_path: Path) -> 
     case30_with_psts_powsybl(tmp_path)
 
     filesystem_dir = DirFileSystem(str(tmp_path))
-    _, static_information, _ = load_grid(filesystem_dir, pandapower=False)
+    _, static_information, _ = load_grid(filesystem_dir)
 
     inj_info = static_information.dynamic_information.nodal_injection_information
     assert inj_info is not None, "Grid should have PSTs"
@@ -190,7 +190,7 @@ def test_pst_helpers_handle_parallel_psts(tmp_path: Path) -> None:
     parallel_pst_data_folder(tmp_path)
 
     filesystem_dir = DirFileSystem(str(tmp_path))
-    _, static_information, _ = load_grid(filesystem_dir, pandapower=False)
+    _, static_information, _ = load_grid(filesystem_dir)
 
     di = static_information.dynamic_information
     inj_info = di.nodal_injection_information
@@ -243,7 +243,7 @@ def test_pst_helpers_handle_nonlinear_psts(tmp_path: Path) -> None:
     _ = complex_grid_battery_hvdc_svc_3w_trafo_data_folder(tmp_path, linear_pst=np.array([False, False, False]))
 
     filesystem_dir = DirFileSystem(str(tmp_path))
-    _, static_information, _ = load_grid(filesystem_dir, pandapower=False)
+    _, static_information, _ = load_grid(filesystem_dir)
 
     di = static_information.dynamic_information
     inj_info = di.nodal_injection_information

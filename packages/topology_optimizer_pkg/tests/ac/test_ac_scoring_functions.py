@@ -1171,10 +1171,10 @@ def test_compute_remaining_loadflows(grid_folder: Path) -> None:
     assert "non_converging_loadflows" in metrics_complete.extra_scores
 
 
-def _case14_runner_whose_loadflow_raises(
+def test_compute_loadflow_and_metrics_and_compute_remaining_loadflows_restore_the_nminus1_definition_when_the_loadflow_raises(
     grid_folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[PandapowerRunner, list[str]]:
-    """Build a case14 runner whose AC loadflow raises, and return it with the ids of its contingencies."""
+) -> None:
+    """Both stages narrow the N-1 definition of a reused runner, so both must restore it when the loadflow raises."""
     runner = PandapowerRunner()
     runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
     runner.store_action_set(
@@ -1186,16 +1186,13 @@ def _case14_runner_whose_loadflow_raises(
     runner.store_nminus1_definition(
         load_nminus1_definition(grid_folder / "case14" / PREPROCESSING_PATHS["nminus1_definition_file_path"])
     )
+    all_case_ids = [contingency.id for contingency in runner.get_nminus1_definition().contingencies]
 
     def raise_error(*_args, **_kwargs) -> None:
         raise ValueError("The topology can not be applied")
 
     monkeypatch.setattr(runner, "run_ac_loadflow", raise_error)
-    return runner, [contingency.id for contingency in runner.get_nminus1_definition().contingencies]
-
-
-def _unsplit_topology() -> ACOptimTopology:
-    return ACOptimTopology(
+    topology = ACOptimTopology(
         actions=[],
         disconnections=[],
         pst_setpoints=None,
@@ -1208,39 +1205,28 @@ def _unsplit_topology() -> ACOptimTopology:
         metrics={},
     )
 
-
-def test_compute_loadflow_and_metrics_restores_the_nminus1_definition_when_the_loadflow_raises(
-    grid_folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runner, all_case_ids = _case14_runner_whose_loadflow_raises(grid_folder, monkeypatch)
-
     with pytest.raises(ValueError, match="can not be applied"):
         compute_loadflow_and_metrics(
             runner=runner,
-            topology=_unsplit_topology(),
+            topology=topology,
             base_case_id=None,
             critical_voltage_jump_percent=5.0,
             critical_va_diff_degree=20.0,
             cases_subset=all_case_ids[:2],
         )
-
-    assert [contingency.id for contingency in runner.get_nminus1_definition().contingencies] == all_case_ids
-
-
-def test_compute_remaining_loadflows_restores_the_nminus1_definition_when_the_loadflow_raises(
-    grid_folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runner, all_case_ids = _case14_runner_whose_loadflow_raises(grid_folder, monkeypatch)
+    case_ids_after_worst_k_stage = [contingency.id for contingency in runner.get_nminus1_definition().contingencies]
 
     with pytest.raises(ValueError, match="can not be applied"):
         compute_remaining_loadflows(
             runner=runner,
-            topology=_unsplit_topology(),
+            topology=topology,
             base_case_id=None,
             loadflows_subset=Mock(spec=LoadflowResultsPolars),
             cases_subset=all_case_ids[:2],
             critical_voltage_jump_percent=5.0,
             critical_va_diff_degree=20.0,
         )
+    case_ids_after_remaining_stage = [contingency.id for contingency in runner.get_nminus1_definition().contingencies]
 
-    assert [contingency.id for contingency in runner.get_nminus1_definition().contingencies] == all_case_ids
+    assert case_ids_after_worst_k_stage == all_case_ids
+    assert case_ids_after_remaining_stage == all_case_ids

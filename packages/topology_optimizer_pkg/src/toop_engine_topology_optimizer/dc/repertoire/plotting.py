@@ -70,7 +70,7 @@ def plot_repertoire_2d(
         The plot
     """
     reshaped_fitnesses = fitnesses.reshape(n_cells_per_dim)
-    ax = sns.heatmap(
+    ax: Axes = sns.heatmap(
         reshaped_fitnesses,
         cbar_kws={"label": "Fitness"},
         linewidths=0.01,
@@ -98,8 +98,8 @@ def plot_repertoire(
         The fitnesses of the repertoire
     iteration : Optional[int]
         The current iteration number
-    folder : str
-        The folder to save the plot. Will create a "plots" folder inside.
+    folder : Optional[str]
+        The folder to save the plot. Will create a "plots" folder inside. Required if save_plot is set.
     n_cells_per_dim : tuple[int, ...]
         The number of cells per dimension
     descriptor_metrics : tuple[str, ...]
@@ -137,6 +137,8 @@ def plot_repertoire(
 
     # save the figure
     if save_plot:
+        if folder is None:
+            raise ValueError("A folder is needed to save the plot")
         folder = os.path.join(folder, "plots")
         os.makedirs(folder, exist_ok=True)
         filename = "repertoire.png" if iteration is None else f"repertoire_{iteration}.png"

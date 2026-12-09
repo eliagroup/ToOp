@@ -96,7 +96,7 @@ def optimization_loop(
     dc_params: DCOptimizerParameters,
     grid_files: list[GridFile],
     send_result_fn: Callable[[ResultUnion], None],
-    flush_result_fn: Callable[[], None],
+    flush_result_fn: Callable[[], object],
     send_heartbeat_fn: Callable[[HeartbeatUnion], None],
     optimization_id: str,
     processed_gridfile_fs: AbstractFileSystem,
@@ -113,7 +113,7 @@ def optimization_loop(
         A function to queue results for the results topic. This callback is not expected to flush and will be called
         multiple times in every epoch, for every topology discovered. After all topologies have been sent, the
         flush_result_fn will be called to flush the results to Kafka.
-    flush_result_fn : Callable[[], None]
+    flush_result_fn : Callable[[], object]
         A function to flush queued results to Kafka after one or more calls to ``send_result_fn``.
     send_heartbeat_fn : Callable[[HeartbeatUnion], None]
         A function to call after every epoch to signal that the worker is still alive.

@@ -7,7 +7,7 @@
 
 """Scoring functions for the AC optimizer - in this case this runs an N-1 and computes metrics for it"""
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import structlog
-from beartype.typing import Collection, Optional
+from beartype.typing import Collection, Literal, Optional, overload
 from toop_engine_contingency_analysis.compute_metrics import (
     compute_metrics as compute_metrics_lfs,
 )
@@ -23,7 +23,6 @@ from toop_engine_contingency_analysis.compute_metrics import (
     is_unavailable_from_limit_violations,
 )
 from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.loadflow_result_helpers_polars import (
     concatenate_loadflow_results_polars,
     subset_contingencies_polars,
@@ -31,7 +30,7 @@ from toop_engine_interfaces.loadflow_result_helpers_polars import (
 from toop_engine_interfaces.loadflow_results import ConvergenceStatus
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
-from toop_engine_interfaces.types import MetricLimitScope
+from toop_engine_interfaces.types import MetricLimitScope, MetricType, is_metric_type
 from toop_engine_topology_optimizer.ac.evolution_functions import INF_FITNESS, get_contingency_indices_from_ids
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
 from toop_engine_topology_optimizer.ac.types import EarlyStoppingStageResult, RunnerGroup, TopologyScoringResult
@@ -63,7 +62,7 @@ def get_early_stopping_contingency_ids(
     Optional[list[str]]
         A list of contingency case IDs, or None if any required metric is missing.
     """
-    worst_k_contingency_cases = deepcopy(topology.worst_k_contingency_cases)
+    worst_k_contingency_cases = deepcopy(topology.worst_k_contingency_cases or [])
     if len(worst_k_contingency_cases) == 0:
         # TODO Does this make sense?
         # Shouldnt we just continue?
@@ -186,11 +185,10 @@ def extract_switching_distance(additional_info: AdditionalActionInfo) -> int:
     int
         The switching distance, or 0 if not available
     """
-    if isinstance(additional_info, RealizedTopology):
-        return len(additional_info.branch_reassignment_diff) + len(additional_info.injection_reassignment_diff)
     if isinstance(additional_info, pd.DataFrame):
         return len(additional_info)
-    raise ValueError("Unknown format for additional info")
+    # Otherwise the runner reported the realized topology
+    return len(additional_info.branch_reassignment_diff) + len(additional_info.injection_reassignment_diff)
 
 
 def compute_metrics_single_timestep(
@@ -247,36 +245,36 @@ def compute_metrics_single_timestep(
         displayed_branch_ids=displayed_branch_ids,
     )
     violations_only = loadflow.uses_limit_violations
+    converged = loadflow.converged
+    assert converged is not None, "Loadflow results without convergence results"
     overload_metric = f"overload_current_{limit_scope}_n_1"
-    for required_metric in (overload_metric, f"critical_branch_count_{limit_scope}_n_1"):
+    count_metric = f"critical_branch_count_{limit_scope}_n_1"
+    if not (is_metric_type(overload_metric) and is_metric_type(count_metric)):
+        raise ValueError(f"Unknown limit scope {limit_scope}")
+    for required_metric in (overload_metric, count_metric):
         if metrics[required_metric] is None:
             raise ValueError(
                 f"{required_metric} is None, no branch has the {limit_scope} limit. "
                 "Set limit_scope to a limit that the grid provides."
             )
-    metrics = {
+    scores: dict[MetricType, float] = {
         key: (0.0 if value is None else np.nan_to_num(value, nan=0, posinf=INF_FITNESS, neginf=-INF_FITNESS).item())
         for key, value in metrics.items()
         if not (violations_only and is_unavailable_from_limit_violations(key))
     }
-    metrics.update(
+    scores.update(
         {
             "split_subs": len(actions),
             "disconnected_branches": len(disconnections),
-            "non_converging_loadflows": loadflow.converged.filter(pl.col("status").is_in(ConvergenceStatus.failed_values()))
+            "non_converging_loadflows": converged.filter(pl.col("status").is_in(ConvergenceStatus.failed_values()))
             .select(pl.len())
             .collect()
             .item(),
         }
     )
     if additional_info is not None:
-        metrics["switching_distance"] = extract_switching_distance(additional_info)
-    worst_k_contingent_cases = metrics.pop("worst_k_contingent_cases", None)
-    return Metrics(
-        fitness=metrics[overload_metric],
-        extra_scores=metrics,
-        worst_k_contingent_cases=worst_k_contingent_cases,
-    )
+        scores["switching_distance"] = extract_switching_distance(additional_info)
+    return Metrics(fitness=scores[overload_metric], extra_scores=scores)
 
 
 def compute_loadflow(
@@ -590,6 +588,14 @@ class ACScoringParameters:
     """The limit that the fitness and the acceptance criteria are measured against."""
 
 
+@overload
+def _error_result_for_topology(description: str, early_stopping: Literal[True]) -> EarlyStoppingStageResult: ...
+
+
+@overload
+def _error_result_for_topology(description: str, early_stopping: Literal[False]) -> TopologyScoringResult: ...
+
+
 def _error_result_for_topology(description: str, early_stopping: bool) -> TopologyScoringResult:
     """Create a rejected result for a failed topology evaluation.
 
@@ -838,6 +844,7 @@ def score_topology_remaining(
     """
     if scoring_params.early_stop_validation:
         assert early_stage_result.cases_subset is not None
+        assert early_stage_result.loadflow_results is not None
         lfs, metrics = compute_remaining_loadflows(
             runner=runner,
             topology=topology,
@@ -950,7 +957,7 @@ def score_strategy_full_batch(
     max_parallel = min(len(topologies), len(runner_groups))
 
     with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-        future_to_assignment: dict = {}
+        future_to_assignment: dict[Future[TopologyScoringResult], tuple[int, int]] = {}
         next_topology_index = 0
 
         def submit(index: int, runner_index: int) -> None:
@@ -1032,7 +1039,7 @@ def score_remaining_contingency_batch(
     max_parallel = min(len(topologies), len(runner_group))
 
     with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-        future_to_assignment: dict = {}
+        future_to_assignment: dict[Future[TopologyScoringResult], tuple[int, int]] = {}
         next_topology_index = 0
 
         def submit(index: int, runner_index: int) -> None:

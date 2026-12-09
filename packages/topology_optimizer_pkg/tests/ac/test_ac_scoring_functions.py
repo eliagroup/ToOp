@@ -292,7 +292,7 @@ def test_compute_loadflow(grid_folder: Path) -> None:
 
     ref_loadflow = runner.run_ac_loadflow([], [])
 
-    res, info = compute_loadflow(
+    res, topology_metrics = compute_loadflow(
         actions=[],
         disconnections=[],
         pst_setpoints=None,
@@ -307,7 +307,7 @@ def test_compute_loadflow(grid_folder: Path) -> None:
         actions=[],
         disconnections=[],
         loadflow=res,
-        switching_distance=info,
+        topology_metrics=topology_metrics,
         critical_voltage_jump_percent=5.0,
         critical_va_diff_degree=20.0,
     )
@@ -338,17 +338,17 @@ def test_scoring_functions_split(grid_folder: Path) -> None:
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
 
-    loadflow, switching_distance = compute_loadflow(actions=actions, disconnections=[], pst_setpoints=None, runner=runner)
+    loadflow, topology_metrics = compute_loadflow(actions=actions, disconnections=[], pst_setpoints=None, runner=runner)
 
-    # case14 is bus-branch, so no node-breaker update was applied to measure the switching distance on
-    assert switching_distance is None
+    # case14 is bus-branch, so no node-breaker update was applied to measure the topology on
+    assert topology_metrics == {}
 
     metrics = compute_metrics_single_timestep(
         limit_scope="permanent",
         actions=actions,
         disconnections=[],
         loadflow=loadflow,
-        switching_distance=switching_distance,
+        topology_metrics=topology_metrics,
         critical_voltage_jump_percent=5.0,
         critical_va_diff_degree=20.0,
     )
@@ -382,12 +382,12 @@ def test_compute_loadflow_switching_distance_equals_the_dc_switching_distance_wh
     )
 
     for action in [reassigning_action, coupler_only_action]:
-        _, switching_distance = compute_loadflow(actions=[action], disconnections=[], pst_setpoints=None, runner=runner)
+        _, topology_metrics = compute_loadflow(actions=[action], disconnections=[], pst_setpoints=None, runner=runner)
         applied_update = runner.get_last_action_info()
 
         assert applied_update is not None
         assert len(applied_update.switch_updates) > dc_distances[action]
-        assert switching_distance == dc_distances[action]
+        assert topology_metrics == {"switching_distance": dc_distances[action]}
 
 
 def test_score_strategy_worst_k_handles_disconnections_sensibly(grid_folder: Path) -> None:
@@ -607,7 +607,7 @@ def test_compute_metrics_single_timestep_uses_configured_voltage_thresholds(monk
         actions=[],
         disconnections=[],
         loadflow=loadflow,
-        switching_distance=None,
+        topology_metrics={},
         base_case_id="BASECASE",
         critical_voltage_jump_percent=7.5,
         critical_va_diff_degree=12.0,
@@ -615,6 +615,34 @@ def test_compute_metrics_single_timestep_uses_configured_voltage_thresholds(monk
 
     assert metrics.extra_scores["voltage_jump_count_n_1"] == 4.0
     assert metrics.extra_scores["critical_va_diff_count_n_1"] == 2.0
+
+
+def test_compute_metrics_single_timestep_adds_the_topology_metrics_and_prefers_them_to_the_index_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loadflow = Mock(spec=LoadflowResultsPolars)
+    loadflow.converged = pl.DataFrame({"status": []}).lazy()
+    loadflow.uses_limit_violations = False
+    monkeypatch.setattr(
+        "toop_engine_topology_optimizer.ac.scoring_functions.compute_metrics_lfs",
+        lambda **_kwargs: {
+            "overload_current_artificial_limit_n_1": 1.0,
+            "critical_branch_count_artificial_limit_n_1": 0.0,
+        },
+    )
+
+    metrics = compute_metrics_single_timestep(
+        actions=[3],
+        disconnections=[],
+        loadflow=loadflow,
+        topology_metrics={"switching_distance": 3.0, "disconnected_branches": 1.0},
+        critical_voltage_jump_percent=5.0,
+        critical_va_diff_degree=20.0,
+    )
+
+    assert metrics.extra_scores["switching_distance"] == 3
+    assert metrics.extra_scores["disconnected_branches"] == 1
+    assert metrics.extra_scores["split_subs"] == 1
 
 
 def test_evaluate_acceptance_compares_overload_current_not_overload_energy() -> None:

@@ -12,7 +12,7 @@ from pathlib import Path
 from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
-from toop_engine_interfaces.node_breaker_update import get_switching_distance
+from toop_engine_interfaces.node_breaker_update import get_topology_size_metrics
 from toop_engine_interfaces.stored_action_set import ActionSet, load_action_set
 
 
@@ -33,7 +33,7 @@ def _split_actions(dc_distances: list[int]) -> list[int]:
     return [index for index, distance in enumerate(dc_distances) if distance > 0]
 
 
-def test_get_switching_distance_of_an_exported_update_equals_the_dc_switching_distance_of_its_local_action(
+def test_get_topology_size_metrics_of_an_exported_update_has_the_dc_switching_distance_of_its_local_action(
     node_breaker_grid_preprocessed_data_folder: Path,
 ) -> None:
     action_set, dc_distances = _load(node_breaker_grid_preprocessed_data_folder)
@@ -45,10 +45,10 @@ def test_get_switching_distance_of_an_exported_update_equals_the_dc_switching_di
         # The update also opens the coupler of the split, which the DC does not count
         assert len(update.switch_updates) > dc_distances[action]
 
-        assert get_switching_distance(update) == dc_distances[action]
+        assert get_topology_size_metrics(update)["switching_distance"] == dc_distances[action]
 
 
-def test_get_switching_distance_of_an_exported_update_does_not_count_the_breakers_of_disconnections(
+def test_get_topology_size_metrics_of_an_exported_update_does_not_count_disconnection_breakers_as_switching(
     node_breaker_grid_preprocessed_data_folder: Path,
 ) -> None:
     action_set, dc_distances = _load(node_breaker_grid_preprocessed_data_folder)
@@ -56,4 +56,4 @@ def test_get_switching_distance_of_an_exported_update_does_not_count_the_breaker
     update = get_node_breaker_updates_from_action_set(action_set, actions=[action], disconnections=[0])
     assert (update.metadata["origin"] == "disconnection").any()
 
-    assert get_switching_distance(update) == dc_distances[action]
+    assert get_topology_size_metrics(update)["switching_distance"] == dc_distances[action]

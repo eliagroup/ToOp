@@ -27,6 +27,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 from pydantic import BaseModel, model_validator
+from toop_engine_interfaces.types import MetricType
 
 
 class ChangeOrigin(StrEnum):
@@ -243,11 +244,14 @@ def merge_node_breaker_updates(updates: list[NodeBreakerUpdate]) -> NodeBreakerU
     )
 
 
-def get_switching_distance(update: NodeBreakerUpdate) -> int:
-    """Count the switch changes of an update that move an asset to another busbar.
+def get_topology_size_metrics(update: NodeBreakerUpdate) -> dict[MetricType, int]:
+    """Measure the size of the topology that an update realizes, as the DC optimizer counts it.
 
-    This is the switching distance as the DC optimizer measures it: coupler openings, breakers and asset disconnectors
-    are not counted, they split a station or disconnect an asset and have their own metrics.
+    The metrics are keyed by their metric name, so a consumer can add them to the other metrics of a topology.
+
+    - ``switching_distance``: the switch changes that move an asset to another busbar, i.e. with the role busbar
+      disconnector. Coupler openings, breakers and asset disconnectors are not counted, they split a station or
+      disconnect an asset and have their own metrics.
 
     Parameters
     ----------
@@ -256,7 +260,7 @@ def get_switching_distance(update: NodeBreakerUpdate) -> int:
 
     Returns
     -------
-    int
-        The number of busbar disconnectors that the update changes.
+    dict[MetricType, int]
+        The metrics by name.
     """
-    return int((update.switch_updates["role"] == SwitchRole.BUSBAR_DISCONNECTOR).sum())
+    return {"switching_distance": int((update.switch_updates["role"] == SwitchRole.BUSBAR_DISCONNECTOR).sum())}

@@ -260,7 +260,7 @@ The metric `switching_distance` counts how often an asset is connected to or dis
 disconnections do not count. The DC optimizer and the AC validator measure it the same way; the AC validator only on
 node-breaker grids, where it applies an update, and keeps the DC value on bus-branch grids.
 
-- **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`; `node_breaker_update.get_switching_distance`.
+- **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`; `node_breaker_update.get_topology_size_metrics`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
 
 <a id="topology-strategy"></a>

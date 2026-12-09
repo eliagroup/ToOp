@@ -69,6 +69,7 @@ from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
 from toop_engine_interfaces.status_update import empty_status_update_fn
 from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_interfaces.stored_action_set import load_action_set as load_stored_action_set
+from toop_engine_interfaces.types import MetricType
 from toop_engine_topology_optimizer.ac.scoring_functions import (
     compute_loadflow,
     compute_metrics_single_timestep,
@@ -510,7 +511,7 @@ def calculate_and_save_loadflow_results(
     topology_path: Path,
     actions: Optional[list[int]] = None,
     disconnections: Optional[list[int]] = None,
-) -> tuple[LoadflowResultsPolars, Optional[int]]:
+) -> tuple[LoadflowResultsPolars, dict[MetricType, float]]:
     """
     Calculate AC and DC loadflow results using the provided runner and saves the results as CSV files.
 
@@ -527,8 +528,8 @@ def calculate_and_save_loadflow_results(
 
     Returns
     -------
-    tuple[LoadflowResultsPolars, Optional[int]]
-        The computed AC loadflow results and the switching distance of the AC run, see
+    tuple[LoadflowResultsPolars, dict[MetricType, float]]
+        The computed AC loadflow results and the metrics measured on the topology of the AC run, see
         ``ac.scoring_functions.compute_loadflow``.
         This function also saves the results to CSV files:
         - "ac_loadflow_results.csv"
@@ -539,11 +540,11 @@ def calculate_and_save_loadflow_results(
         actions = []
     if disconnections is None:
         disconnections = []
-    ac_loadflow_results, ac_switching_distance = compute_loadflow(actions, disconnections, None, runner)
+    ac_loadflow_results, ac_topology_metrics = compute_loadflow(actions, disconnections, None, runner)
     ac_loadflow_results.branch_results.collect().write_csv(topology_path / "ac_loadflow_results.csv")
     dc_loadflow_results = runner.run_dc_loadflow(actions, disconnections)
     dc_loadflow_results.branch_results.collect().write_csv(topology_path / "dc_loadflow_results.csv")
-    return ac_loadflow_results, ac_switching_distance
+    return ac_loadflow_results, ac_topology_metrics
 
 
 def save_ac_metrics_summary(
@@ -552,7 +553,7 @@ def save_ac_metrics_summary(
     loadflow_results: LoadflowResultsPolars,
     actions: list[int],
     disconnections: list[int],
-    switching_distance: Optional[int],
+    topology_metrics: dict[MetricType, float],
     dc_info: dict,
     output_file_name: str,
     ac_validation_cfg: DictConfig,
@@ -571,8 +572,8 @@ def save_ac_metrics_summary(
         The topology actions applied to the grid.
     disconnections : list[int]
         The branch disconnections applied to the grid.
-    switching_distance : Optional[int]
-        The switching distance of the AC run, or None if nothing was applied.
+    topology_metrics : dict[MetricType, float]
+        The metrics measured on the topology of the AC run, empty if nothing was applied.
     dc_info: dict
         Any additional data from the DC run that is added for awareness
     output_file_name : str
@@ -591,7 +592,7 @@ def save_ac_metrics_summary(
         actions=actions,
         disconnections=disconnections,
         loadflow=loadflow_results,
-        switching_distance=switching_distance,
+        topology_metrics=topology_metrics,
         base_case_id=base_case_id,
         critical_va_diff_degree=ac_validation_cfg["critical_va_diff_degree"],
         critical_voltage_jump_percent=ac_validation_cfg["critical_voltage_jump_percent"],
@@ -843,7 +844,7 @@ def perform_ac_analysis(
         modified_net = apply_topology_and_save(grid_path, actions, disconnections, action_set, out_modified)
 
         logger.info("Running AC loadflow...")
-        ac_loadflow_results, ac_switching_distance = calculate_and_save_loadflow_results(
+        ac_loadflow_results, ac_topology_metrics = calculate_and_save_loadflow_results(
             loadflow_runner, topology_path, actions, disconnections
         )
         ac_metrics = save_ac_metrics_summary(
@@ -852,7 +853,7 @@ def perform_ac_analysis(
             loadflow_results=ac_loadflow_results,
             actions=actions,
             disconnections=disconnections,
-            switching_distance=ac_switching_distance,
+            topology_metrics=ac_topology_metrics,
             dc_info=best_topos[topology_index],
             output_file_name="ac_metrics.json",
             ac_validation_cfg=ac_validation_cfg,
@@ -928,14 +929,14 @@ def run_unsplit_ac_analysis(
     unsplit_runner = create_loadflow_runner(
         data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1), pandaflow_runner=pandapower_runner
     )
-    unsplit_loadflow_results, unsplit_switching_distance = compute_loadflow([], [], None, unsplit_runner)
+    unsplit_loadflow_results, unsplit_topology_metrics = compute_loadflow([], [], None, unsplit_runner)
     unsplit_metrics = save_ac_metrics_summary(
         runner=unsplit_runner,
         topology_path=optimisation_run_path,
         loadflow_results=unsplit_loadflow_results,
         actions=[],
         disconnections=[],
-        switching_distance=unsplit_switching_distance,
+        topology_metrics=unsplit_topology_metrics,
         dc_info={
             "actions": [],
             "disconnections": [],

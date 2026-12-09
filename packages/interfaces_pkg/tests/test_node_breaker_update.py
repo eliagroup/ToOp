@@ -12,7 +12,7 @@ from toop_engine_interfaces.node_breaker_update import (
     ChangeOrigin,
     NodeBreakerUpdate,
     SwitchRole,
-    get_switching_distance,
+    get_topology_size_metrics,
     merge_node_breaker_updates,
 )
 
@@ -240,7 +240,7 @@ def test_merge_node_breaker_updates_raises_when_a_later_update_takes_all_changes
         merge_node_breaker_updates([local_action, disconnection])
 
 
-def test_get_switching_distance_counts_only_the_busbar_disconnectors_of_an_update() -> None:
+def test_get_topology_size_metrics_counts_only_the_busbar_disconnectors_as_switching_distance() -> None:
     update = NodeBreakerUpdate(
         switch_updates=pd.DataFrame(
             {
@@ -266,4 +266,4 @@ def test_get_switching_distance_counts_only_the_busbar_disconnectors_of_an_updat
         metadata=_metadata(),
     )
 
-    assert get_switching_distance(update) == 2
+    assert get_topology_size_metrics(update) == {"switching_distance": 2}

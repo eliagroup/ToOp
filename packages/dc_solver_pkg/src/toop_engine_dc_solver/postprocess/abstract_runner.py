@@ -169,7 +169,7 @@ class AbstractLoadflowRunner(ABC):
         """Return the node-breaker update that the last run applied to the grid.
 
         Each call to run_... that takes actions shall update an internal storage of the applied update, which a
-        consumer can measure, e.g. its switching distance with ``node_breaker_update.get_switching_distance``.
+        consumer can measure, e.g. its switching distance with ``node_breaker_update.get_topology_size_metrics``.
 
         Returns None if no previous action was applied, nothing was changed, or the grid is bus-branch, where a
         topology is not applied as switch changes.

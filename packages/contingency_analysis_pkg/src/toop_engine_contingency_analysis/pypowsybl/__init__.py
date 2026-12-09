@@ -13,6 +13,7 @@ from toop_engine_contingency_analysis.pypowsybl.contingency_analysis_powsybl imp
     run_powsybl_analysis,
 )
 from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
+    PowsyblAnalysisOptions,
     PowsyblContingency,
     PowsyblMonitoredElements,
     PowsyblNMinus1Definition,
@@ -50,6 +51,7 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers_polars import (
 )
 
 __all__ = [
+    "PowsyblAnalysisOptions",
     "PowsyblBranchLimitCache",
     "PowsyblContingency",
     "PowsyblMonitoredElements",

@@ -7,10 +7,12 @@
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pypowsybl
 import pytest
 import structlog
 from toop_engine_contingency_analysis.pypowsybl import (
+    PowsyblAnalysisOptions,
     PowsyblContingency,
     PowsyblMonitoredElements,
     PowsyblNMinus1Definition,
@@ -27,6 +29,7 @@ from toop_engine_contingency_analysis.pypowsybl import (
     get_node_results,
     get_regulating_element_results,
     get_va_diff_results,
+    powsybl_helpers,
     prepare_branch_limits,
     propagate_busbar_contingencies,
     translate_contingency_to_powsybl,
@@ -40,6 +43,7 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     BRANCH_LIMIT_NAMES,
     _get_bus_contingency_expansions,
 )
+from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers_polars import get_monitored_branch_limits_polars
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
@@ -906,6 +910,56 @@ def test_translate_nminus1_for_powsybl_with_branch_limit_cache(
     assert cached_translation.blank_va_diff.equals(uncached_translation.blank_va_diff)
 
 
+def test_translate_nminus1_components_skips_busbar_propagation_without_bus_outages(
+    powsybl_node_breaker_net: pypowsybl.network.Network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line_id = powsybl_node_breaker_net.get_lines().index[0]
+    nminus1_def = Nminus1Definition(
+        monitored_elements=[],
+        contingencies=[Contingency(id="line", elements=[GridElement(id=line_id, type="LINE", kind="branch")])],
+        id_type="powsybl",
+    )
+
+    def fail(_net: pypowsybl.network.Network) -> None:
+        raise AssertionError("busbar propagation is not needed")
+
+    monkeypatch.setattr(powsybl_helpers, "_get_bus_contingency_expansions", fail)
+    translated = translate_nminus1_components_for_powsybl(nminus1_def, powsybl_node_breaker_net)
+
+    assert translated.contingencies[0].elements == [line_id]
+
+
+def test_translate_nminus1_for_powsybl_has_three_winding_transformer_limits() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    trafo3w_id = net.get_3_windings_transformers().index[0]
+    limits = pd.DataFrame(
+        {
+            "element_id": trafo3w_id,
+            "element_type": "THREE_WINDINGS_TRANSFORMER",
+            "side": ["ONE", "TWO", "THREE"],
+            "name": "permanent_limit",
+            "type": "CURRENT",
+            "value": [100.0, 200.0, 300.0],
+            "acceptable_duration": -1,
+        }
+    ).set_index("element_id")
+    net.create_operational_limits(limits)
+    nminus1_def = Nminus1Definition(
+        monitored_elements=[MonitoredElement(id=trafo3w_id, name="", kind="branch", type="THREE_WINDINGS_TRANSFORMER")],
+        contingencies=[Contingency(id="BASECASE", elements=[])],
+        id_type="powsybl",
+    )
+
+    translated = translate_nminus1_for_powsybl(nminus1_def, net)
+
+    assert translated.monitored_elements["trafo3w"] == [trafo3w_id]
+    assert translated.branch_limits.loc[trafo3w_id, "value"].tolist() == [100.0, 200.0, 300.0]
+
+    # Limits read again for existing results are those of the analysis
+    refreshed = get_monitored_branch_limits_polars(net, nminus1_def, timestep=0).collect()
+    assert sorted(refreshed.filter(pl.col("element") == trafo3w_id)["limit"].to_list()) == [100.0, 200.0, 300.0]
+
+
 def test_get_branch_results():
     ca_branch_results = pd.DataFrame(
         {
@@ -1365,3 +1419,100 @@ def test_translate_element_names():
     assert va_diff_df.loc[(timestep, contingency, element_id), "element_name"] == element_name, (
         "The original element_name column should contain the translated name"
     )
+
+
+def _switch_contingency(contingency_id: str, switch_ids: list[str]) -> Contingency:
+    return Contingency(
+        id=contingency_id,
+        elements=[GridElement(id=switch_id, name="", kind="switch", type=None) for switch_id in switch_ids],
+    )
+
+
+def test_translate_nminus1_components_for_powsybl_reads_a_switch_side_without_all_switches_its_contingency_opens() -> None:
+    net = pypowsybl.network.create_four_substations_node_breaker_network()
+    coupler = "S1VL2_COUPLER"
+    disconnector = "S1VL2_BBS1_COUPLER_DISCONNECTOR"
+    # Retained, the disconnectors leave the coupler a bus of its own on each side: S1VL2_22 and S1VL2_23
+    net.update_switches(id=[disconnector, "S1VL2_BBS2_COUPLER_DISCONNECTOR"], retained=[True, True])
+    definition = Nminus1Definition(
+        monitored_elements=[MonitoredElement(id=coupler, name="", kind="switch", type="SWITCH")],
+        contingencies=[
+            Contingency(id="BASECASE", elements=[]),
+            _switch_contingency("coupler", [coupler]),
+            _switch_contingency("coupler_and_disconnector", [coupler, disconnector]),
+        ],
+    )
+
+    va_diff = translate_nminus1_components_for_powsybl(definition, net).blank_va_diff
+    bus_columns = ["bus_breaker_bus1_id", "bus_breaker_bus2_id"]
+
+    # Without the coupler each side is read at the busbar section its disconnector leads to
+    assert va_diff.loc[("coupler", coupler), bus_columns].tolist() == ["S1VL2_0", "S1VL2_1"]
+    # With its disconnector open too, the first side reaches no busbar section: it keeps its own bus, which has no
+    # voltage. Read through the disconnector, the contingency would report the angle between the two busbars.
+    assert va_diff.loc[("coupler_and_disconnector", coupler), bus_columns].tolist() == ["S1VL2_22", "S1VL2_1"]
+
+
+def test_get_busbar_bus_breaker_buses_leaves_out_a_bus_cut_off_by_the_open_switches() -> None:
+    net = pypowsybl.network.create_four_substations_node_breaker_network()
+    # Retained, the disconnectors leave the coupler a bus of its own on each side: S1VL2_22 and S1VL2_23
+    net.update_switches(id=["S1VL2_BBS1_COUPLER_DISCONNECTOR", "S1VL2_BBS2_COUPLER_DISCONNECTOR"], retained=[True, True])
+
+    assert get_busbar_bus_breaker_buses(net, ["S1VL2_22"]) == {"S1VL2_22": "S1VL2_0"}
+    assert get_busbar_bus_breaker_buses(net, ["S1VL2_22"], open_switches=["S1VL2_COUPLER"]) == {"S1VL2_22": "S1VL2_0"}
+    assert get_busbar_bus_breaker_buses(net, ["S1VL2_22"], open_switches=["S1VL2_BBS1_COUPLER_DISCONNECTOR"]) == {
+        "S1VL2_22": "S1VL2_1"
+    }
+    assert (
+        get_busbar_bus_breaker_buses(net, ["S1VL2_22"], open_switches=["S1VL2_COUPLER", "S1VL2_BBS1_COUPLER_DISCONNECTOR"])
+        == {}
+    )
+
+
+def test_translate_nminus1_for_powsybl_warns_when_a_monitored_bus_is_in_no_reported_voltage_level() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = Nminus1Definition(
+        monitored_elements=[MonitoredElement(id=bus_id, name="", kind="bus", type="BUS") for bus_id in ("B1", "B13", "B14")],
+        contingencies=[
+            Contingency(id="BASECASE", elements=[]),
+            Contingency(id="L2-3-1", elements=[GridElement(id="L2-3-1", name="", kind="branch", type="LINE")]),
+        ],
+    )
+    options = PowsyblAnalysisOptions(bus_voltage_levels=["VL1"], bus_voltage_levels_by_contingency={"L2-3-1": ["VL13"]})
+
+    with structlog.testing.capture_logs() as cap_logs:
+        translated = translate_nminus1_for_powsybl(definition, net, options=options)
+
+    assert translated.monitored_elements["voltage_levels"] == ["VL1"]
+    warnings = [log for log in cap_logs if log["event"] == "powsybl_monitored_bus_without_bus_voltage_level"]
+    assert [log["bus_ids"] for log in warnings] == [["B14"]]
+
+
+def test_translate_nminus1_for_powsybl_sets_the_options_of_known_contingencies() -> None:
+    net = pypowsybl.network.create_ieee14()
+    definition = Nminus1Definition(
+        monitored_elements=[MonitoredElement(id="L1-2-1", name="", kind="branch", type="LINE")],
+        contingencies=[
+            Contingency(id="BASECASE", elements=[]),
+            Contingency(id="L2-3-1", elements=[GridElement(id="L2-3-1", name="", kind="branch", type="LINE")]),
+        ],
+    )
+    options = PowsyblAnalysisOptions(
+        fill_no_impact_contingencies=True,
+        slack_by_contingency={"L2-3-1": ["B8-G"], "typo": ["B8-G"]},
+        bus_voltage_levels=["VL2", "VL1", "VL2"],
+        bus_voltage_levels_by_contingency={"L2-3-1": ["VL14"], "other_typo": ["VL13"]},
+    )
+
+    with structlog.testing.capture_logs() as cap_logs:
+        translated = translate_nminus1_for_powsybl(definition, net, options=options)
+
+    assert translated.fill_no_impact_contingencies is True
+    assert translated.slack_by_contingency == {"L2-3-1": ["B8-G"]}
+    assert translated.bus_voltage_levels_by_contingency == {"L2-3-1": ["VL14"]}
+    assert translated.monitored_elements["voltage_levels"] == ["VL1", "VL2"]
+    warnings = [log for log in cap_logs if log["event"] == "powsybl_option_for_unknown_contingency"]
+    assert [(log["option"], log["contingency_ids"]) for log in warnings] == [
+        ("slack_by_contingency", ["typo"]),
+        ("bus_voltage_levels_by_contingency", ["other_typo"]),
+    ]

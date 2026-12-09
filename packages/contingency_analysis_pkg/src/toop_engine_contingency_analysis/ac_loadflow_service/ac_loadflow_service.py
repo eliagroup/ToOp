@@ -14,6 +14,7 @@ import structlog
 from beartype.typing import Optional
 from pypowsybl.network import Network as PowsyblNetwork
 from toop_engine_contingency_analysis.pypowsybl import (
+    PowsyblAnalysisOptions,
     run_contingency_analysis_powsybl,
 )
 from toop_engine_contingency_analysis.pypowsybl_limit_table.run_analysis import (
@@ -61,6 +62,7 @@ def get_security_analysis_results(
     security_analysis_params: Optional[pypowsybl.security.Parameters] = None,
     result_filter: Optional[LoadflowResultFilter] = None,
     use_limit_violations: bool = False,
+    options: Optional[PowsyblAnalysisOptions] = None,
 ) -> LoadflowResultsPolars:
     """Get the results of the security analysis for the given network
 
@@ -91,12 +93,23 @@ def get_security_analysis_results(
         use_limit_violations, only branch_filters.loading_above is used, see get_current_limit_reduction.
     use_limit_violations: bool, default=False
         Whether to use the limit violation table instead of monitoring elements.
+    options: PowsyblAnalysisOptions, optional
+        What the monitored element runner reports and solves beyond the N-1 definition: contingencies without
+        impact, a slack per contingency and the voltage levels whose buses are reported. Not supported with
+        use_limit_violations.
 
     Returns
     -------
     LoadflowResultsPolars
         The results of the Contingency analysis
+
+    Raises
+    ------
+    ValueError
+        If options are given with use_limit_violations.
     """
+    if options is not None and use_limit_violations:
+        raise ValueError("options are only supported by the monitored element runner, not with use_limit_violations")
     if result_filter is not None:
         logger.warning(
             "result_filter is deprecated and will be removed. The limit violation table only reports the elements "
@@ -136,6 +149,7 @@ def get_security_analysis_results(
             security_analysis_params=security_analysis_params,
             result_filter=result_filter,
             batch_size=batch_size,
+            options=options,
         )
 
     return lf_results

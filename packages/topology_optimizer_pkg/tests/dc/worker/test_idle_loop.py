@@ -48,7 +48,7 @@ def test_idle_loop(
             ),
             grid_files=[
                 GridFile(
-                    framework=Framework.PANDAPOWER,
+                    framework=Framework.PYPOWSYBL,
                     grid_folder="child_folder",
                 )
             ],

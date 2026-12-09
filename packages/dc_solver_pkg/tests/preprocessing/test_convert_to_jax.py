@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
 from tests.network_data_pickle import load_network_data
-from toop_engine_dc_solver.example_grids import case30_with_psts_pandapower, case30_with_psts_powsybl
+from toop_engine_dc_solver.example_grids import case30_with_psts_powsybl
 from toop_engine_dc_solver.jax.injections import default_injection
 from toop_engine_dc_solver.jax.inputs import (
     load_static_information,
@@ -203,15 +203,10 @@ def test_load_grid(data_folder: Path) -> None:
         temp_dir = Path(temp_dir)
         shutil.copytree(data_folder, temp_dir, dirs_exist_ok=True)
         filesystem_dir = DirFileSystem(str(temp_dir))
-        stats, static_information, network_data = load_grid(
-            data_folder_dirfs=filesystem_dir,
-            chronics_id=0,
-            timesteps=slice(0, 1),
-            pandapower=True,
-        )
+        stats, static_information, network_data = load_grid(data_folder_dirfs=filesystem_dir)
         static_information_path = temp_dir / PREPROCESSING_PATHS["static_information_file_path"]
         assert os.path.exists(static_information_path)
-        assert os.path.exists(temp_dir / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+        assert os.path.exists(temp_dir / PREPROCESSING_PATHS["grid_file_path_powsybl"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["action_set_file_path"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["action_set_diff_path"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["nminus1_definition_file_path"])
@@ -221,15 +216,15 @@ def test_load_grid(data_folder: Path) -> None:
         assert stats is not None
 
 
-def test_load_grid_case30(tmp_path_factory: pytest.TempPathFactory) -> None:
-    folder = tmp_path_factory.mktemp("case30")
-    case30_with_psts_pandapower(folder)
+def test_load_grid_persists_controllable_psts(data_folder: Path) -> None:
+    folder = data_folder
     filesystem_dir = DirFileSystem(str(folder))
-    _, static_information, _ = load_grid(data_folder_dirfs=filesystem_dir, pandapower=True)
+    _, static_information, _ = load_grid(data_folder_dirfs=filesystem_dir)
     validate_static_information(static_information)
     nodal_injection_information = static_information.dynamic_information.nodal_injection_information
     assert nodal_injection_information is not None
-    assert nodal_injection_information.controllable_pst_branch_indices.shape == (3,)
+    # The complex grid has three PSTs, two of them controllable
+    assert nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
     assert nodal_injection_information.pst_tap_susceptance_values.shape == nodal_injection_information.pst_tap_values.shape
 
     loaded_static_information = load_static_information(folder / PREPROCESSING_PATHS["static_information_file_path"])
@@ -239,7 +234,7 @@ def test_load_grid_case30(tmp_path_factory: pytest.TempPathFactory) -> None:
         folder / PREPROCESSING_PATHS["action_set_file_path"],
         folder / PREPROCESSING_PATHS["action_set_diff_path"],
     )
-    assert len(action_set.pst_ranges) == 3
+    assert len(action_set.pst_ranges) == 2
 
 
 def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> None:
@@ -273,8 +268,7 @@ def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> N
 
 
 # TODO: Complete this test method
-def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, oberrhein_outage_station_busbars_map) -> None:
-    outage_station_busbars_map = oberrhein_outage_station_busbars_map
+def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, outage_station_busbars_map) -> None:
     network_data_preprocessed = replace(
         network_data_preprocessed,
         busbar_outage_map=outage_station_busbars_map,
@@ -282,8 +276,16 @@ def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, ober
     network_data_preprocessed = preprocess_bb_outages(network_data_preprocessed)
     rel_bb_outage_data = convert_rel_bb_outage_data(network_data_preprocessed)
     assert rel_bb_outage_data.deltap_set.shape[:2] == rel_bb_outage_data.nodal_indices.shape
-    # There are no critical busbars in the Oberrhein network
-    assert jnp.all(rel_bb_outage_data.articulation_node_mask == False)
+    # Busbars whose outage islands the grid are flagged exactly as preprocessing found them, per action and busbar slot.
+    # The complex grid has such busbars.
+    expected_articulation_mask = np.zeros_like(np.asarray(rel_bb_outage_data.articulation_node_mask))
+    action_row = 0
+    for station_articulation_nodes in network_data_preprocessed.rel_bb_articulation_nodes:
+        for action_articulation_nodes in station_articulation_nodes:
+            expected_articulation_mask[action_row, action_articulation_nodes] = True
+            action_row += 1
+    assert np.array_equal(np.asarray(rel_bb_outage_data.articulation_node_mask), expected_articulation_mask)
+    assert expected_articulation_mask.any()
 
     # Case 2: When busbar_outage_map is empty.
     # In this case, busbar_outage_map is comprises of all relevant busbars in the
@@ -344,8 +346,8 @@ def test_convert_rel_bb_outage_data_marks_only_configured_busbars_valid(network_
     assert rel_bb_outage_data.valid_busbar_flat_indices.tolist() == [0, 2]
 
 
-def test_get_bb_outage_baseline_analysis(jax_inputs_oberrhein):
-    static_information = jax_inputs_oberrhein[1]
+def test_get_bb_outage_baseline_analysis(jax_inputs_complex_grid_bb_outage):
+    static_information = jax_inputs_complex_grid_bb_outage[1]
     result = get_bb_outage_baseline_analysis(
         static_information.dynamic_information,
         1000.0,

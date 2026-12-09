@@ -91,6 +91,9 @@ def get_station_outage_map_key(station: RuntimeBusGroup, outage_map: dict[str, l
     return None
 
 
+from toop_engine_dc_solver.preprocess.preprocess_bb_outage import (
+    get_non_rel_articulation_nodes,
+)
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
@@ -123,14 +126,14 @@ def validate_power_flow_in_stub_branch(
 
 
 def test_perform_outage_single_busbar(
-    jax_inputs_oberrhein, network_data_preprocessed: NetworkData, oberrhein_outage_station_busbars_map
+    jax_inputs_complex_grid_bb_outage, network_data_preprocessed: NetworkData, outage_station_busbars_map
 ) -> None:
-    _, static_information = jax_inputs_oberrhein
+    _, static_information = jax_inputs_complex_grid_bb_outage
     dynamic_information = static_information.dynamic_information
 
-    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(
-        network_data_preprocessed, oberrhein_outage_station_busbars_map
-    )
+    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(network_data_preprocessed, outage_station_busbars_map)
+    # As in preprocessing, busbars that are articulation nodes are not outaged
+    non_rel_station_busbars_map = get_non_rel_articulation_nodes(non_rel_station_busbars_map, network_data_preprocessed)
 
     connected_branches_to_outage = dynamic_information.non_rel_bb_outage_data.branch_outages
     injection_deltap_to_outage = dynamic_information.non_rel_bb_outage_data.deltap
@@ -140,26 +143,21 @@ def test_perform_outage_single_busbar(
     # lfs_original = lfs_original[:, dynamic_information.branches_monitored]
 
     connected_branches_data = {}
-    assert network_data_preprocessed.asset_topology is not None
-    for node_index in node_index_busbars:
-        station_id = network_data_preprocessed.node_ids[node_index]
-        for station in network_data_preprocessed.asset_topology.bus_groups:
-            if station_id == station.bus_group_id:
-                for index, busbar in enumerate(station.busbars):
-                    connected_branch_assets = station.get_connected_assets(index, asset_scope="branch")
-                    connected_branches = [asset.grid_model_id for asset in connected_branch_assets]
-                    connected_branches = [
-                        network_data_preprocessed.branch_ids.index(branch_id) for branch_id in connected_branches
-                    ]
-                    connected_branches_data[busbar.grid_model_id] = connected_branches
+    assert network_data_preprocessed.simplified_bb_outage_topology is not None
+    for station in network_data_preprocessed.simplified_bb_outage_topology.bus_groups:
+        if station.bus_group_id not in non_rel_station_busbars_map:
+            continue
+        for index, busbar in enumerate(station.busbars):
+            connected_branch_assets = station.get_connected_assets(index, asset_scope="branch")
+            connected_branches = [asset.grid_model_id for asset in connected_branch_assets]
+            connected_branches = [network_data_preprocessed.branch_ids.index(branch_id) for branch_id in connected_branches]
+            connected_branches_data[busbar.grid_model_id] = connected_branches
 
     n_0_flows = jnp.einsum("ij,tj -> ti", dynamic_information.ptdf, dynamic_information.nodal_injections)
 
     # bubsars_to_be_outaged = [busbar for busbars in list(non_rel_station_busbars_map.values()) for busbar in busbars]
-    sorted_busbars_to_be_outaged = []
-    for station in network_data_preprocessed.asset_topology.bus_groups:
-        if station.bus_group_id in non_rel_station_busbars_map:
-            sorted_busbars_to_be_outaged += non_rel_station_busbars_map[station.bus_group_id]
+    # The outages follow the order of the busbar outage map
+    sorted_busbars_to_be_outaged = [busbar for busbars in non_rel_station_busbars_map.values() for busbar in busbars]
 
     for outage_index in range(len(connected_branches_to_outage)):
         lfs, success = perform_outage_single_busbar(
@@ -326,14 +324,14 @@ def test_perform_outage_single_busbar_rejects_negative_node_index(monkeypatch: p
 
 
 def test_perform_outage_single_busbar_with_disconnections(
-    jax_inputs_oberrhein, network_data_preprocessed: NetworkData, oberrhein_outage_station_busbars_map
+    jax_inputs_complex_grid_bb_outage, network_data_preprocessed: NetworkData, outage_station_busbars_map
 ) -> None:
-    _, static_information = jax_inputs_oberrhein
+    _, static_information = jax_inputs_complex_grid_bb_outage
     dynamic_information = static_information.dynamic_information
 
-    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(
-        network_data_preprocessed, oberrhein_outage_station_busbars_map
-    )
+    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(network_data_preprocessed, outage_station_busbars_map)
+    # As in preprocessing, busbars that are articulation nodes are not outaged
+    non_rel_station_busbars_map = get_non_rel_articulation_nodes(non_rel_station_busbars_map, network_data_preprocessed)
 
     connected_branches_to_outage = dynamic_information.non_rel_bb_outage_data.branch_outages
     injection_deltap_to_outage = dynamic_information.non_rel_bb_outage_data.deltap
@@ -343,30 +341,23 @@ def test_perform_outage_single_busbar_with_disconnections(
     lfs_original = lfs_original[:, dynamic_information.branches_monitored]
 
     connected_branches_data = {}
-    assert network_data_preprocessed.asset_topology is not None
-    for node_index in node_index_busbars:
-        station_id = network_data_preprocessed.node_ids[node_index]
-        for station in network_data_preprocessed.asset_topology.bus_groups:
-            if station_id == station.bus_group_id:
-                for index, busbar in enumerate(station.busbars):
-                    connected_branch_assets = station.get_connected_assets(index, asset_scope="branch")
-                    connected_branches = [asset.grid_model_id for asset in connected_branch_assets]
-                    connected_branches = [
-                        network_data_preprocessed.branch_ids.index(branch_id) for branch_id in connected_branches
-                    ]
-                    connected_branches_data[busbar.grid_model_id] = connected_branches
+    assert network_data_preprocessed.simplified_bb_outage_topology is not None
+    for station in network_data_preprocessed.simplified_bb_outage_topology.bus_groups:
+        if station.bus_group_id not in non_rel_station_busbars_map:
+            continue
+        for index, busbar in enumerate(station.busbars):
+            connected_branch_assets = station.get_connected_assets(index, asset_scope="branch")
+            connected_branches = [asset.grid_model_id for asset in connected_branch_assets]
+            connected_branches = [network_data_preprocessed.branch_ids.index(branch_id) for branch_id in connected_branches]
+            connected_branches_data[busbar.grid_model_id] = connected_branches
 
     n_0_flows = jnp.einsum("ij,tj -> ti", dynamic_information.ptdf, dynamic_information.nodal_injections)
 
     # bubsars_to_be_outaged = [busbar for busbars in list(non_rel_station_busbars_map.values()) for busbar in busbars]
-    sorted_busbars_to_be_outaged = []
-    for station in network_data_preprocessed.asset_topology.bus_groups:
-        if station.bus_group_id in non_rel_station_busbars_map:
-            sorted_busbars_to_be_outaged += non_rel_station_busbars_map[station.bus_group_id]
+    # The outages follow the order of the busbar outage map
+    sorted_busbars_to_be_outaged = [busbar for busbars in non_rel_station_busbars_map.values() for busbar in busbars]
 
-    # Case 1: if all branches are outaged from 8%%bus (124, 16). In connected_branches_to_outage, only 124 is to be outaged
-    # and branch 16 is left as a skeleton branch. This is similar to case when branch 16 is outaged by the
-    # disconnection action before the busbar outage.
+    # Case 1: outage the first non-relevant busbar with the branches preprocessing selected for it.
     branches_to_outage = connected_branches_to_outage[0]  # .at[1].set(16)
 
     lfs, success = perform_outage_single_busbar(
@@ -386,13 +377,13 @@ def test_perform_outage_single_busbar_with_disconnections(
 
 
 def test_perform_non_rel_bb_outages(
-    jax_inputs_oberrhein, network_data_preprocessed: NetworkData, oberrhein_outage_station_busbars_map
+    jax_inputs_complex_grid_bb_outage, network_data_preprocessed: NetworkData, outage_station_busbars_map
 ) -> None:
-    _, static_information = jax_inputs_oberrhein
+    _, static_information = jax_inputs_complex_grid_bb_outage
     dynamic_information = static_information.dynamic_information
-    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(
-        network_data_preprocessed, oberrhein_outage_station_busbars_map
-    )
+    _, non_rel_station_busbars_map = get_rel_non_rel_sub_bb_maps(network_data_preprocessed, outage_station_busbars_map)
+    # As in preprocessing, busbars that are articulation nodes are not outaged
+    non_rel_station_busbars_map = get_non_rel_articulation_nodes(non_rel_station_busbars_map, network_data_preprocessed)
     n_bb_outages = len([busbar for busbars in non_rel_station_busbars_map.values() for busbar in busbars])
     n_timesteps = dynamic_information.nodal_injections.shape[0]
     lfs_outage, success = perform_non_rel_bb_outages(
@@ -440,7 +431,6 @@ def test_node_breaker_import_excludes_unsplit_articulation_busbar_outages() -> N
 
         _info, _static_information, network_data = load_grid(
             data_folder_dirfs=DirFileSystem(str(temp_dir)),
-            pandapower=False,
             parameters=PreprocessParameters(preprocess_bb_outages=True),
             lf_params=get_cgmes_distributed_slack_parameters(),
         )
@@ -465,7 +455,7 @@ def test_node_breaker_import_excludes_unsplit_articulation_busbar_outages() -> N
 
 def test_perform_rel_bb_outage_single_topo_with_no_inj_reassignments(
     jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
-    network_data_preprocessed: NetworkData,
+    oberrhein_network_data_preprocessed: NetworkData,
 ) -> None:
     topo_indices, static_information = jax_inputs_oberrhein
     di = static_information.dynamic_information
@@ -482,7 +472,9 @@ def test_perform_rel_bb_outage_single_topo_with_no_inj_reassignments(
     branch_actions = np.array(branch_actions)
     affected_sub_ids = di.action_set.substation_correspondence[updated_topo_indices]
 
-    busbar_data = extract_busbar_metadata_after_split(network_data_preprocessed, static_information, branch_actions)
+    busbar_data = extract_busbar_metadata_after_split(
+        oberrhein_network_data_preprocessed, static_information, branch_actions
+    )
     splitted_ptdf, from_node, to_node, input_nodal_injections, _ = compute_splits_and_injections(
         static_information, branch_actions, updated_topo_indices, affected_sub_ids
     )
@@ -499,7 +491,7 @@ def test_perform_rel_bb_outage_single_topo_with_no_inj_reassignments(
         branches_monitored=di.branches_monitored,
     )
 
-    lfs = correct_power_flow_directions(lfs, network_data_preprocessed)
+    lfs = correct_power_flow_directions(lfs, oberrhein_network_data_preprocessed)
     rel_busbar_branches_flows = [
         np.array(lfs_instance)[:, out_branches]
         for lfs_instance, out_branches in zip(lfs, busbar_data["busbar_branches_map"].values())
@@ -571,13 +563,25 @@ def extract_busbar_metadata_after_split(network_data_preprocessed, static_inform
             )
         )
         modified_station_br = network_data_preprocessed.realised_stations[sub_index][branch_action_combi_index]
+        # Only busbars of the outage map get an outage row (all of them when there is no map)
+        outaged_busbar_ids = (network_data_preprocessed.busbar_outage_map or {}).get(
+            modified_station_br.bus_group_id, [bb.grid_model_id for bb in modified_station_br.busbars]
+        )
         for bb in modified_station_br.busbars:
+            if bb.grid_model_id not in outaged_busbar_ids:
+                continue
             outage_data = extract_busbar_outage_data(
                 modified_station_br, bb.grid_model_id, network_data_preprocessed, {}, branch_action_combi_index
             )
             busbar_deltap_map[bb.grid_model_id] = (outage_data.node_index, outage_data.nodal_injection)
             busbar_br_outage_map[bb.grid_model_id] = outage_data.branch_indices
-        busbar_branches_map.update(get_busbar_branches_map(modified_station_br, network_data_preprocessed))
+        busbar_branches_map.update(
+            {
+                busbar_id: branches
+                for busbar_id, branches in get_busbar_branches_map(modified_station_br, network_data_preprocessed).items()
+                if busbar_id in outaged_busbar_ids
+            }
+        )
         busbar_injection_map.update(get_busbar_injection_map(modified_station_br, network_data_preprocessed))
 
     return {
@@ -924,9 +928,9 @@ def test_remove_critical_busbars_from_outage():
 
 
 def test_perform_rel_bb_outage_for_unsplit_grid(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
 ):
-    _, static_information = jax_inputs_oberrhein
+    _, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
 
     action_indices = pad_action_with_unsplit_action_indices(
@@ -953,9 +957,10 @@ def test_perform_rel_bb_outage_for_unsplit_grid(
 
 
 def test_perform_rel_bb_outage_batched(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation], network_data_preprocessed: NetworkData
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
+    network_data_preprocessed: NetworkData,
 ) -> None:
-    batch_topo_indices, static_information = jax_inputs_oberrhein
+    batch_topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
 
     bitvector_topology = convert_action_set_index_to_topo(batch_topo_indices, di.action_set)
@@ -997,7 +1002,8 @@ def test_perform_rel_bb_outage_batched(
         topo_res.from_node,
         topo_res.to_node,
         di.action_set,
-        di.branches_monitored,
+        # Monitor every branch, so the busbar's branch indices address the results directly
+        jnp.arange(di.ptdf.shape[0]),
     )
 
     branch_actions = di.action_set.branch_actions[padded_action_indices]
@@ -1009,9 +1015,10 @@ def test_perform_rel_bb_outage_batched(
 
 
 def test_get_busbar_outage_penalty_batched(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation], network_data_preprocessed: NetworkData
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
+    network_data_preprocessed: NetworkData,
 ) -> None:
-    batch_topo_indices, static_information = jax_inputs_oberrhein
+    batch_topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
 
     bitvector_topology = convert_action_set_index_to_topo(batch_topo_indices, di.action_set)
@@ -1066,8 +1073,8 @@ def test_get_busbar_outage_penalty_batched(
     assert penalty.shape == (static_information.solver_config.batch_size_bsdf,)
 
 
-def test_busbar_outage_penalty(jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation]) -> None:
-    _, static_information = jax_inputs_oberrhein
+def test_busbar_outage_penalty(jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation]) -> None:
+    _, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
 
     lfs, success = perform_rel_bb_outage_for_unsplit_grid(
@@ -1261,10 +1268,10 @@ def perform_rel_bb_outage_single_topo_unjaxed(
 
 @pytest.mark.skip(reason="bb outages need a general rework")
 def test_perform_rel_bb_outage_with_disconnections(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
     network_data_preprocessed: NetworkData,
 ) -> None:
-    topo_indices, static_information = jax_inputs_oberrhein
+    topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
     topo_indices = topo_indices[0]
 
@@ -1278,23 +1285,8 @@ def test_perform_rel_bb_outage_with_disconnections(
 
     busbar_data = extract_busbar_metadata_after_split(network_data_preprocessed, static_information, branch_actions)
 
-    # Simulate disconnections
-    # 18 - skeleton branch outage at 71%%bus
-    # 185 - duplicate branch outage at 71%%bus
-    # 11 - double outage at 157%%bus (This is the only branch that can be outaged)
-    # 181 - duplicate outage at 165%%bus
-    # 182 - skeleton branch at 165%%bus
-    # 36 - skeleton branch at 348%%bus
-
-    disconnections = jnp.array(
-        [
-            18,
-            185,
-            11,
-            181,
-            36,
-        ]
-    )  # Example disconnections
+    # Simulate disconnections of the first disconnectable branches
+    disconnections = di.disconnectable_branches[:5]
 
     splitted_ptdf, from_node, to_node, input_nodal_injections, success_disonnections = compute_splits_and_injections(
         static_information, branch_actions, updated_topo_indices, affected_sub_ids, disconnections=disconnections

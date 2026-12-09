@@ -192,11 +192,11 @@ def test_get_busbar_outage_node_index_falls_back_when_station_lookup_is_ambiguou
 
 def test_extract_busbar_outage_data(network_data_preprocessed: NetworkData):
     # Create mock SwitchableAsset objects
-    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="line")
-    asset2 = RuntimeBranchAsset(grid_model_id="branch_12", in_service=False, asset_type="line")
-    asset3 = RuntimeBranchAsset(grid_model_id="branch_23", in_service=True, asset_type="line")
-    asset4 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="line")
-    asset5 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="line")
+    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="LINE")
+    asset2 = RuntimeBranchAsset(grid_model_id="branch_12", in_service=False, asset_type="LINE")
+    asset3 = RuntimeBranchAsset(grid_model_id="branch_23", in_service=True, asset_type="LINE")
+    asset4 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="LINE")
+    asset5 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="LINE")
     asset7 = RuntimeInjectionAsset(
         grid_model_id="injection_node_2",
         in_service=True,
@@ -362,8 +362,8 @@ def test_extract_busbar_outage_data_unions_nested_bridge_subtrees(
         ],
         couplers=[],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="main_bridge", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="radial_bridge", in_service=True, asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="main_bridge", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="radial_bridge", in_service=True, asset_type="LINE"),
         ],
         injection_assets=[RuntimeInjectionAsset(grid_model_id="generator", in_service=True, asset_type="GENERATOR")],
         branch_switching_table=np.array([[True, True]]),
@@ -409,7 +409,7 @@ def test_extract_busbar_outage_data_orients_bridge_flow_away_from_mainland(
             )
         ],
         couplers=[],
-        branch_assets=[RuntimeBranchAsset(grid_model_id="main_bridge", in_service=True, asset_type="line")],
+        branch_assets=[RuntimeBranchAsset(grid_model_id="main_bridge", in_service=True, asset_type="LINE")],
         injection_assets=[RuntimeInjectionAsset(grid_model_id="generator", in_service=True, asset_type="GENERATOR")],
         branch_switching_table=np.array([[True]]),
         injection_switching_table=np.array([[True]]),
@@ -444,8 +444,8 @@ def test_extract_busbar_outage_data_extends_over_double_connections(network_data
         busbars=[busbar_0, busbar_1],
         couplers=[],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="branch_local", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="branch_shared", in_service=True, asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="branch_local", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="branch_shared", in_service=True, asset_type="LINE"),
         ],
         injection_assets=[],
         branch_switching_table=np.array(
@@ -478,8 +478,8 @@ def test_extract_busbar_outage_data_uses_realized_station_topology_for_relevant_
         ],
         couplers=[],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="branch_left", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="branch_right", in_service=True, asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="branch_left", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="branch_right", in_service=True, asset_type="LINE"),
         ],
         injection_assets=[],
         branch_switching_table=np.array(
@@ -499,8 +499,8 @@ def test_extract_busbar_outage_data_uses_realized_station_topology_for_relevant_
         ],
         couplers=[],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="branch_left", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="branch_right", in_service=True, asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="branch_left", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="branch_right", in_service=True, asset_type="LINE"),
         ],
         injection_assets=[],
         branch_switching_table=np.array(
@@ -558,9 +558,9 @@ def test_extract_busbar_outage_data_preserves_branch_order(network_data_preproce
         busbars=[busbar_0],
         couplers=[],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="branch_b", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="branch_a", in_service=True, asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="branch_b", in_service=True, asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="branch_b", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="branch_a", in_service=True, asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="branch_b", in_service=True, asset_type="LINE"),
         ],
         injection_assets=[],
         branch_switching_table=np.array([[True, True, True]], dtype=bool),
@@ -587,9 +587,9 @@ def test_extract_busbar_outage_data_handles_non_rel_stub_branch_compensation(
     # it would isolate node_1 from the reduced network. The preprocessing therefore
     # keeps the bridge branch physically connected, compensates the disconnected stub
     # subtree via delta-p, and marks the bridge-fed subtree branches as zero-flow.
-    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="line")
-    asset4 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="line")
-    asset5 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="line")
+    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="LINE")
+    asset4 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="LINE")
+    asset5 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="LINE")
     asset6 = RuntimeInjectionAsset(grid_model_id="injection_node_0", in_service=True, asset_type="GENERATOR")
     network_data_dummy = replace(
         network_data_preprocessed,
@@ -691,7 +691,8 @@ def test_get_all_rel_bb_outage_data_preserves_physical_busbar_slots_for_out_of_s
 
 
 def test_update_network_data_with_non_rel_bb_outages(network_data_preprocessed: NetworkData):
-    outage_station_busbars_map = {"8%%bus": ["8%%bus"], "71%%bus": ["71%%bus"]}
+    # One busbar of the non-relevant VL_3W_LV station and one of the relevant VL_2W_MV_LV_MV station
+    outage_station_busbars_map = {"VL_3W_LV_a": ["VL_3W_LV_1_1"], "VL_2W_MV_LV_MV_a": ["VL_2W_MV_LV_MV_1_1"]}
     rel_bb_map, non_rel_bb_map = get_rel_non_rel_sub_bb_maps(
         network_data_preprocessed, outage_station_busbars_map=outage_station_busbars_map
     )
@@ -740,24 +741,26 @@ def test_get_branch_injection_outages_for_rel_subs(
     network_data_preprocessed = compute_separation_set_for_stations(network_data_preprocessed)
     network_data_preprocessed = enumerate_station_realisations(network_data_preprocessed)
     relevant_station_ids = [station_combis[0].bus_group_id for station_combis in network_data_preprocessed.realised_stations]
-    assert "71%%bus" in relevant_station_ids
+    assert "VL_2W_MV_LV_MV_a" in relevant_station_ids
 
     assert network_data_preprocessed.asset_topology is not None
     monitored_station = next(
-        station for station in network_data_preprocessed.asset_topology.bus_groups if station.bus_group_id == "71%%bus"
+        station
+        for station in network_data_preprocessed.asset_topology.bus_groups
+        if station.bus_group_id == "VL_2W_MV_LV_MV_a"
     )
     non_outaged_station = next(
-        station for station in network_data_preprocessed.asset_topology.bus_groups if station.bus_group_id == "157%%bus"
+        station for station in network_data_preprocessed.asset_topology.bus_groups if station.bus_group_id == "VL_MV_svc_a"
     )
 
     rel_station_busbars_map = {
-        "71%%bus": [busbar.grid_model_id for busbar in monitored_station.busbars],
-        "157%%bus": [non_outaged_station.busbars[0].grid_model_id],
+        "VL_2W_MV_LV_MV_a": [busbar.grid_model_id for busbar in monitored_station.busbars],
+        "VL_MV_svc_a": [non_outaged_station.busbars[0].grid_model_id],
     }
     outage_data_branch_indices, outage_data_deltap, outage_data_nodal_index, outage_data_zero_flow_branches = (
         get_branch_injection_outages_for_rel_subs(network_data_preprocessed, rel_station_busbars_map)
     )
-    monitored_station_index = relevant_station_ids.index("71%%bus")
+    monitored_station_index = relevant_station_ids.index("VL_2W_MV_LV_MV_a")
     ignored_station_ids = set(relevant_station_ids) - set(rel_station_busbars_map)
 
     # Test case 1: Check if the function returns the correct number of outage data sets
@@ -827,14 +830,12 @@ def test_get_branch_injection_outages_for_rel_subs(
 
 
 def test_get_modified_stations(network_data_preprocessed: NetworkData):
-    # '71%%bus' is the monitored relevant substation for this test.
-    # 1 generator and 1 load; 1 closed coupler
-    # switching_table:
-    # array([[False,  True, False, False, False,  True, False],
-    #        [True, False,  True,  True,  True, False,  True]]
+    # VL_2W_MV_LV_MV is the monitored relevant station for this test: two busbars and one coupler.
     assert network_data_preprocessed.asset_topology is not None
     monitored_station = next(
-        station for station in network_data_preprocessed.asset_topology.bus_groups if station.bus_group_id == "71%%bus"
+        station
+        for station in network_data_preprocessed.asset_topology.bus_groups
+        if station.bus_group_id == "VL_2W_MV_LV_MV_a"
     )
     outage_stations = [monitored_station.bus_group_id]
     branch_actions_all_rel_sub = network_data_preprocessed.branch_action_set

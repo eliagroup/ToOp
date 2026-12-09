@@ -56,7 +56,7 @@ def test_initialize_optimization(grid_folder: Path, loadflow_result_folder: Path
             seed=42,
         )
     )
-    grid_file = GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")
+    grid_file = GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")
 
     loadflow_result_fs = DirFileSystem(str(loadflow_result_folder))
     processed_gridfile_fs = DirFileSystem(str(grid_folder))
@@ -90,7 +90,7 @@ def test_initialize_optimization_reuses_existing_initial_topology(grid_folder: P
             seed=42,
         )
     )
-    grid_file = GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")
+    grid_file = GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")
     loadflow_result_fs = DirFileSystem(str(loadflow_result_folder))
     processed_gridfile_fs = DirFileSystem(str(grid_folder))
     session = create_session()
@@ -125,7 +125,7 @@ def test_initialize_optimization_reuses_existing_initial_topology(grid_folder: P
 
 
 def test_initialize_with_initial_loadflow(grid_folder: Path, tmp_path: Path) -> None:
-    grid_file = GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")
+    grid_file = GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")
 
     processed_gridfile_fs = DirFileSystem(str(grid_folder))
     # Load the network datas

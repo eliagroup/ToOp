@@ -29,7 +29,7 @@ def test_pandapower_vs_ppci_loadflow(loaded_net: pp.pandapowerNet) -> None:
 
 
 def test_nodal_injection_with_nodal_susceptance_matrix(
-    loaded_net: pp.pandapowerNet, network_data_filled: NetworkData
+    loaded_net: pp.pandapowerNet, oberrhein_network_data_filled: NetworkData
 ) -> None:
     expected_nodal_injection = np.concatenate(
         [
@@ -49,12 +49,12 @@ def test_nodal_injection_with_nodal_susceptance_matrix(
             loaded_net.dcline.to_bus.values.astype(int),
             loaded_net.res_dcline.p_to_mw.values,
         )
-    num_branches = len(network_data_filled.branch_ids)
-    num_nodes = len(network_data_filled.node_ids)
+    num_branches = len(oberrhein_network_data_filled.branch_ids)
+    num_nodes = len(oberrhein_network_data_filled.node_ids)
     b_bus, _ = get_susceptance_matrices(
-        network_data_filled.from_nodes,
-        network_data_filled.to_nodes,
-        network_data_filled.susceptances,
+        oberrhein_network_data_filled.from_nodes,
+        oberrhein_network_data_filled.to_nodes,
+        oberrhein_network_data_filled.susceptances,
         num_branches,
         num_nodes,
     )
@@ -63,28 +63,30 @@ def test_nodal_injection_with_nodal_susceptance_matrix(
     nodal_injection = -1 * (b_bus @ voltage_angle + pst_correction)
 
     # Exclude slack
-    expected_nodal_injection = np.delete(expected_nodal_injection, [network_data_filled.slack])
-    nodal_injection = np.delete(nodal_injection, [network_data_filled.slack])
+    expected_nodal_injection = np.delete(expected_nodal_injection, [oberrhein_network_data_filled.slack])
+    nodal_injection = np.delete(nodal_injection, [oberrhein_network_data_filled.slack])
 
     # Debug
     # diff = nodal_injection - expected_nodal_injection
     # big_diff = np.where(abs(diff) >= 1)[0]
-    # network_data_filled.susceptances[big_diff]
+    # oberrhein_network_data_filled.susceptances[big_diff]
     # b_bus[big_diff].argmax()
     # from pandapower.toolbox import get_connected_elements_dict
     # elements = get_connected_elements_dict(loaded_net, buses=big_diff[0])
     assert np.allclose(nodal_injection.real, expected_nodal_injection, atol=1e-6)
 
 
-def test_powerflow_with_branch_susceptance_matrix(loaded_net: pp.pandapowerNet, network_data_filled: NetworkData) -> None:
+def test_powerflow_with_branch_susceptance_matrix(
+    loaded_net: pp.pandapowerNet, oberrhein_network_data_filled: NetworkData
+) -> None:
     expected_powerflow = get_pandapower_loadflow_results_in_ppc(loaded_net)[loaded_net._ppc["internal"]["branch_is"]]
     # susceptance_matrix
-    num_branches = len(network_data_filled.branch_ids)
-    num_nodes = len(network_data_filled.node_ids)
+    num_branches = len(oberrhein_network_data_filled.branch_ids)
+    num_nodes = len(oberrhein_network_data_filled.node_ids)
     _, b_branch = get_susceptance_matrices(
-        network_data_filled.from_nodes,
-        network_data_filled.to_nodes,
-        network_data_filled.susceptances,
+        oberrhein_network_data_filled.from_nodes,
+        oberrhein_network_data_filled.to_nodes,
+        oberrhein_network_data_filled.susceptances,
         num_branches,
         num_nodes,
     )
@@ -96,22 +98,22 @@ def test_powerflow_with_branch_susceptance_matrix(loaded_net: pp.pandapowerNet, 
 
 
 def test_voltage_angle_with_inverted_nodal_susceptance(
-    loaded_net: pp.pandapowerNet, network_data_filled: NetworkData
+    loaded_net: pp.pandapowerNet, oberrhein_network_data_filled: NetworkData
 ) -> None:
     expected_voltage_angle = loaded_net._ppc["internal"]["V"]
     # susceptance matrix
-    num_branches = len(network_data_filled.branch_ids)
-    num_nodes = len(network_data_filled.node_ids)
+    num_branches = len(oberrhein_network_data_filled.branch_ids)
+    num_nodes = len(oberrhein_network_data_filled.node_ids)
     b_bus, _ = get_susceptance_matrices(
-        network_data_filled.from_nodes,
-        network_data_filled.to_nodes,
-        network_data_filled.susceptances,
+        oberrhein_network_data_filled.from_nodes,
+        oberrhein_network_data_filled.to_nodes,
+        oberrhein_network_data_filled.susceptances,
         num_branches,
         num_nodes,
     )
 
     # slack info
-    slack = network_data_filled.slack
+    slack = oberrhein_network_data_filled.slack
     non_slack = np.ones(num_nodes, dtype=bool)
     non_slack[slack] = False
 
@@ -121,7 +123,7 @@ def test_voltage_angle_with_inverted_nodal_susceptance(
     b_bus_inv = np.insert(b_bus_inv, slack, 0.0, axis=0)
 
     # Nodal injection with phaseshift correction
-    nodal_injections = network_data_filled.nodal_injection[0]  # Only first timestep
+    nodal_injections = oberrhein_network_data_filled.nodal_injection[0]  # Only first timestep
     phaseshift_correction = loaded_net._ppc["internal"]["Pbusinj"].real
     nodal_injections_adjusted_for_pst = -nodal_injections - phaseshift_correction
     voltage_angle = b_bus_inv @ nodal_injections_adjusted_for_pst.T
@@ -156,20 +158,22 @@ def test_ptdf_computation_from_susceptance_matrices(
     assert np.allclose(ptdf, expected_ptdf, atol=1e-6)
 
 
-def test_psdf_replaces_phaseshift_influence(loaded_net: pp.pandapowerNet, network_data_filled: NetworkData) -> None:
+def test_psdf_replaces_phaseshift_influence(
+    loaded_net: pp.pandapowerNet, oberrhein_network_data_filled: NetworkData
+) -> None:
     powerflow_phaseshift_correction = loaded_net._ppc["internal"]["Pfinj"]
     injection_phaseshift_correction = loaded_net._ppc["internal"]["Pbusinj"]
-    nodal_injection = network_data_filled.nodal_injection[0]  # Only one timestep
-    ptdf = network_data_filled.ptdf
+    nodal_injection = oberrhein_network_data_filled.nodal_injection[0]  # Only one timestep
+    ptdf = oberrhein_network_data_filled.ptdf
 
     expected_powerflow = get_pandapower_loadflow_results_in_ppc(loaded_net)[loaded_net._ppc["internal"]["branch_is"]]
     powerflow = ptdf @ nodal_injection.T + ptdf @ injection_phaseshift_correction - powerflow_phaseshift_correction
 
     assert np.allclose(np.abs(expected_powerflow), np.abs(powerflow.real), atol=1e-6)
 
-    psdf = network_data_filled.psdf
-    phaseshift_values = network_data_filled.shift_angles[
-        0, network_data_filled.phase_shift_mask
+    psdf = oberrhein_network_data_filled.psdf
+    phaseshift_values = oberrhein_network_data_filled.shift_angles[
+        0, oberrhein_network_data_filled.phase_shift_mask
     ]  # Only one timestep. only phaseshifter
 
     expected_phaseshift_influence = +ptdf @ injection_phaseshift_correction - powerflow_phaseshift_correction
@@ -177,17 +181,17 @@ def test_psdf_replaces_phaseshift_influence(loaded_net: pp.pandapowerNet, networ
     # Debug
     # diff = expected_phaseshift_influence - phase_shift_influence
     # big_diff = np.where(abs(diff) >= 40)[0]
-    # np.array(network_data_filled.branch_types)[big_diff]
-    # np.array(network_data_filled.branch_ids)[big_diff]
-    # network_data_filled.susceptances[big_diff]
+    # np.array(oberrhein_network_data_filled.branch_types)[big_diff]
+    # np.array(oberrhein_network_data_filled.branch_ids)[big_diff]
+    # oberrhein_network_data_filled.susceptances[big_diff]
     # b_bus[big_diff].argmax()
     # from pandapower.toolbox import get_connected_elements_dict
     # elements = get_connected_elements_dict(loaded_net, buses=big_diff[0])
     assert np.allclose(expected_phaseshift_influence.real, phase_shift_influence)
 
 
-def test_pandapower_vs_ppci_nodal_injections(data_folder: Path, network_data: NetworkData) -> None:
-    grid_file_path = data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+def test_pandapower_vs_ppci_nodal_injections(oberrhein_data_folder: Path, oberrhein_network_data: NetworkData) -> None:
+    grid_file_path = oberrhein_data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     net = pp.from_json(grid_file_path)
     pp.rundcpp(net)
     pp_nodal_injections = np.concatenate(
@@ -212,7 +216,7 @@ def test_pandapower_vs_ppci_nodal_injections(data_folder: Path, network_data: Ne
     ppci_injection_load = net._ppc["internal"]["bus"][:, PD]
     ppci_injection_shunt = net._ppc["internal"]["bus"][:, GS]
     # ppci innjections without gen
-    ppci_injection = ppci_injection_load + ppci_injection_shunt / network_data.base_mva
+    ppci_injection = ppci_injection_load + ppci_injection_shunt / oberrhein_network_data.base_mva
     # Add generator injection
     np.add.at(
         ppci_injection,
@@ -220,16 +224,16 @@ def test_pandapower_vs_ppci_nodal_injections(data_folder: Path, network_data: Ne
         -1 * net._ppc["internal"]["gen"][:, 1],
     )
     # Exclude slack
-    pp_nodal_injections = np.delete(pp_nodal_injections, [network_data.slack])
-    ppci_injection = np.delete(ppci_injection, [network_data.slack])
+    pp_nodal_injections = np.delete(pp_nodal_injections, [oberrhein_network_data.slack])
+    ppci_injection = np.delete(ppci_injection, [oberrhein_network_data.slack])
     assert np.allclose(pp_nodal_injections, ppci_injection.real)
 
 
 def test_combined_ptdfpsdf_returns_correct_powerflow(
     loaded_net: pp.pandapowerNet,
-    network_data_filled: NetworkData,
+    oberrhein_network_data_filled: NetworkData,
 ) -> None:
-    network_data = combine_phaseshift_and_injection(network_data_filled)
+    network_data = combine_phaseshift_and_injection(oberrhein_network_data_filled)
     shift_nodal_injection = network_data.nodal_injection[0]  # Only one timestep
     psdf_ptdf = network_data.ptdf
     powerflow = psdf_ptdf @ shift_nodal_injection

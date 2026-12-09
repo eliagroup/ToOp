@@ -23,11 +23,11 @@ from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 from toop_engine_interfaces.stored_action_set import load_action_set_fs
 from toop_engine_topology_optimizer.ac.optimizer import (
     AcNotConvergedError,
-    raise_if_base_case_not_converged,
     DcStoppedWithoutResultsError,
     initialize_optimization,
     make_runner,
     process_remaining_results,
+    raise_if_base_case_not_converged,
     run_fast_failing_epoch,
     run_remaining_epoch,
     wait_for_first_dc_results,

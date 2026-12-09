@@ -13,9 +13,8 @@ import pandera.typing as pat
 from toop_engine_interfaces.asset_topology.assets import AssetBay
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
-from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.nminus1_definition import GridElement
-from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
+from toop_engine_interfaces.node_breaker_update import SwitchRole, SwitchUpdateSchema
 
 
 def get_disconnected_asset_ids(
@@ -74,7 +73,7 @@ def get_changing_switches_from_disconnections(
     Returns
     -------
     pat.DataFrame[SwitchUpdateSchema]
-        Switch update rows representing the requested disconnections.
+        Switch update rows representing the requested disconnections, with the role ``breaker`` in a ``role`` column.
 
     Raises
     ------
@@ -99,12 +98,10 @@ def get_changing_switches_from_disconnections(
                 {
                     "grid_model_id": asset.breaker_grid_model_id,
                     "open": True,
+                    "role": SwitchRole.BREAKER,
                 }
             )
 
-    if not switch_updates:
-        return get_empty_dataframe_from_model(SwitchUpdateSchema)
-
-    return pd.DataFrame.from_records(switch_updates, columns=["grid_model_id", "open"]).astype(
-        {"grid_model_id": str, "open": bool}
+    return pd.DataFrame.from_records(switch_updates, columns=["grid_model_id", "open", "role"]).astype(
+        {"grid_model_id": str, "open": bool, "role": str}
     )

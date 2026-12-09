@@ -141,7 +141,9 @@ def _concat_switch_updates(switch_updates: list[pd.DataFrame]) -> pat.DataFrame[
     """Concatenate annotated switch updates, keeping the schema dtypes also when there are none."""
     if not switch_updates:
         return get_empty_dataframe_from_model(AnnotatedSwitchUpdateSchema)
-    return pd.concat(switch_updates, ignore_index=True).astype({"grid_model_id": str, "open": bool, "metadata_index": int})
+    return pd.concat(switch_updates, ignore_index=True).astype(
+        {"grid_model_id": str, "open": bool, "role": str, "metadata_index": int}
+    )
 
 
 def get_node_breaker_updates_from_local_actions(action_set: ActionSet, actions: list[int]) -> NodeBreakerUpdate:

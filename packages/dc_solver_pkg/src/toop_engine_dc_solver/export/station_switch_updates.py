@@ -17,8 +17,7 @@ import pandera.pandas as pa
 import pandera.typing as pat
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetConnection, RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
-from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
-from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
+from toop_engine_interfaces.node_breaker_update import SwitchRole, SwitchUpdateSchema
 
 
 def _get_busbar_lookup(bus_group: RuntimeBusGroup) -> dict[int, str]:
@@ -140,6 +139,7 @@ def _get_coupler_switch_diffs(
                 {
                     "grid_model_id": changed_coupler.grid_model_id,
                     "open": changed_coupler.open,
+                    "role": SwitchRole.COUPLER,
                 }
             )
     return diff_switches
@@ -214,13 +214,21 @@ def _get_branch_switch_diffs(
                         f"Bus-group action in bus group {changed_bus_group.bus_group_id} would disconnect "
                         f"asset {changed_asset_connection.asset.grid_model_id}."
                     )
-                diff_switches.append({"grid_model_id": asset_bay.breaker_grid_model_id, "open": True})
+                diff_switches.append(
+                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.BREAKER}
+                )
             continue
 
         for row in changed_rows:
             busbar_id = changed_busbar_lookup[int(row)]
             switch_id = asset_bay.busbar_disconnector_grid_model_id[busbar_id]
-            diff_switches.append({"grid_model_id": switch_id, "open": not bool(changed_switch_states[row])})
+            diff_switches.append(
+                {
+                    "grid_model_id": switch_id,
+                    "open": not bool(changed_switch_states[row]),
+                    "role": SwitchRole.BUSBAR_DISCONNECTOR,
+                }
+            )
 
     return diff_switches
 
@@ -299,13 +307,21 @@ def _get_injection_switch_diffs(
                         f"Station action in station {changed_bus_group.bus_group_id} would disconnect "
                         f"asset {changed_asset_connection.asset.grid_model_id}."
                     )
-                diff_switches.append({"grid_model_id": asset_bay.breaker_grid_model_id, "open": True})
+                diff_switches.append(
+                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.BREAKER}
+                )
             continue
 
         for row in changed_rows:
             busbar_id = changed_busbar_lookup[int(row)]
             switch_id = asset_bay.busbar_disconnector_grid_model_id[busbar_id]
-            diff_switches.append({"grid_model_id": switch_id, "open": not bool(changed_switch_states[row])})
+            diff_switches.append(
+                {
+                    "grid_model_id": switch_id,
+                    "open": not bool(changed_switch_states[row]),
+                    "role": SwitchRole.BUSBAR_DISCONNECTOR,
+                }
+            )
 
     return diff_switches
 
@@ -374,7 +390,7 @@ def _get_switch_updates_from_bus_group_ids(
     Returns
     -------
     pat.DataFrame[SwitchUpdateSchema]
-        Switch update rows for the requested stations.
+        Switch update rows for the requested stations, with the SwitchRole of each switch in a ``role`` column.
     """
     diff_switches: list[dict[str, str | bool]] = []
     for station_id in ordered_bus_group_ids:
@@ -396,11 +412,9 @@ def _get_switch_updates_from_bus_group_ids(
             raise ValueError(f"Changed bus group {station_id} changes no switch compared to the starting bus group.")
         diff_switches.extend(station_diff_switches)
 
-    diff_switch_df = pd.DataFrame.from_records(diff_switches, columns=["grid_model_id", "open"])
-    if diff_switch_df.empty:
-        diff_switch_df = get_empty_dataframe_from_model(SwitchUpdateSchema)
-    diff_switch_df = diff_switch_df.astype({"grid_model_id": str, "open": bool})
-    return diff_switch_df
+    return pd.DataFrame.from_records(diff_switches, columns=["grid_model_id", "open", "role"]).astype(
+        {"grid_model_id": str, "open": bool, "role": str}
+    )
 
 
 @pa.check_types
@@ -429,7 +443,8 @@ def get_changing_switches_from_changed_bus_groups(
     Returns
     -------
     pat.DataFrame[SwitchUpdateSchema]
-        Switch update rows containing only switches whose state differs from the starting bus groups.
+        Switch update rows containing only switches whose state differs from the starting bus groups, with the
+        SwitchRole of each switch in a ``role`` column.
 
     Raises
     ------

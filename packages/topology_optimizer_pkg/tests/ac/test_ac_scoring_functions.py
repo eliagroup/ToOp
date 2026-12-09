@@ -14,7 +14,6 @@ import polars as pl
 import pytest
 from toop_engine_contingency_analysis.compute_metrics import get_worst_k_contingencies_ac
 from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import PandapowerRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
@@ -284,8 +283,8 @@ def test_compute_loadflow(grid_folder: Path) -> None:
         grid_folder / "case14" / PREPROCESSING_PATHS["nminus1_definition_file_path"]
     )
 
-    runner = PandapowerRunner()
-    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+    runner = PowsyblRunner()
+    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
 
@@ -299,7 +298,10 @@ def test_compute_loadflow(grid_folder: Path) -> None:
     )
 
     assert res == ref_loadflow
-    assert np.isclose(res.branch_results.collect()["i"].sum(), ref_loadflow.branch_results.collect()["i"].sum())
+    # Powsybl reports NaN currents for disconnected branch ends, so compare element-wise with NaN == NaN
+    np.testing.assert_allclose(
+        res.branch_results.collect()["i"].to_numpy(), ref_loadflow.branch_results.collect()["i"].to_numpy()
+    )
 
     metrics = compute_metrics_single_timestep(
         limit_scope="permanent",
@@ -312,7 +314,8 @@ def test_compute_loadflow(grid_folder: Path) -> None:
     )
 
     assert metrics is not None
-    assert metrics.extra_scores["non_converging_loadflows"] == 0
+    # The AC loadflow of the L1-2-1 outage does not converge on the IEEE 14 bus grid
+    assert metrics.extra_scores["non_converging_loadflows"] == 1
     assert metrics.extra_scores["disconnected_branches"] == 0
     assert metrics.extra_scores["split_subs"] == 0
 
@@ -332,8 +335,8 @@ def test_scoring_functions_split(grid_folder: Path) -> None:
         n_split_subs=2,  # Split two substations
     )
 
-    runner = PandapowerRunner()
-    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+    runner = PowsyblRunner()
+    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
 
@@ -1076,8 +1079,8 @@ def test_compute_remaining_loadflows(grid_folder: Path) -> None:
         grid_folder / "case14" / PREPROCESSING_PATHS["nminus1_definition_file_path"]
     )
 
-    runner = PandapowerRunner()
-    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+    runner = PowsyblRunner()
+    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
 
@@ -1175,8 +1178,8 @@ def test_compute_loadflow_and_metrics_and_compute_remaining_loadflows_restore_th
     grid_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both stages narrow the N-1 definition of a reused runner, so both must restore it when the loadflow raises."""
-    runner = PandapowerRunner()
-    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+    runner = PowsyblRunner()
+    runner.load_base_grid(grid_folder / "case14" / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     runner.store_action_set(
         load_action_set(
             grid_folder / "case14" / PREPROCESSING_PATHS["action_set_file_path"],

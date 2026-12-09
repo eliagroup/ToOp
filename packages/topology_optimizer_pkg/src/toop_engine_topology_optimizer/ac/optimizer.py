@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pypowsybl
 import structlog
 from beartype.typing import Callable, Optional
@@ -32,6 +33,7 @@ from toop_engine_interfaces.filesystem_helper import load_pydantic_model_fs
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_result_helpers_polars import load_loadflow_results_polars, save_loadflow_results_polars
+from toop_engine_interfaces.loadflow_results import ConvergenceStatus
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.lf_service.loadflow_results import StoredLoadflowReference
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
@@ -41,7 +43,7 @@ from toop_engine_topology_optimizer.ac.evolution_functions import INF_FITNESS, e
 from toop_engine_topology_optimizer.ac.listener import poll_results_topic
 from toop_engine_topology_optimizer.ac.scoring_functions import (
     ACScoringParameters,
-    compute_loadflow_and_metrics,
+    compute_loadflow,
     compute_metrics_single_timestep,
     score_strategy_worst_k_batch,
     score_topology_batch,
@@ -82,6 +84,36 @@ class DcStoppedWithoutResultsError(Exception):
     def __init__(self, result: OptimizationStoppedResult) -> None:
         super().__init__(f"DC stopped before publishing results: reason={result.reason}, message={result.message}")
         self.result = result
+
+
+def raise_if_base_case_not_converged(loadflow: LoadflowResultsPolars, base_case_id: Optional[str]) -> None:
+    """Raise if the AC loadflow of the base case did not converge.
+
+    Without base case results, neither the N-0 metrics nor the fitness of the unsplit grid can be computed.
+
+    Parameters
+    ----------
+    loadflow : LoadflowResultsPolars
+        The initial AC loadflow results of the unsplit grid.
+    base_case_id : Optional[str]
+        The id of the base case in the loadflow results. Without a base case, there is nothing to check.
+
+    Raises
+    ------
+    AcNotConvergedError
+        If the base case has no converged result.
+    """
+    if base_case_id is None:
+        return
+    base_case_statuses = (
+        loadflow.converged.filter(pl.col("contingency") == base_case_id).select("status").collect()["status"].to_list()
+    )
+    # The base case can have one row per synchronous component. It passes if any of them converged, so a failing
+    # island does not stop the optimization while the main component converged.
+    if ConvergenceStatus.CONVERGED.value not in base_case_statuses:
+        raise AcNotConvergedError(
+            f"Initial AC loadflow did not converge in the base case {base_case_id!r}: statuses {base_case_statuses}"
+        )
 
 
 def update_initial_metrics_with_worst_k_contingencies(
@@ -366,33 +398,32 @@ def initialize_optimization(
     initial_loadflow_reference = params.initial_loadflow
     if initial_loadflow_reference is None:
         logger.info("No initial loadflow provided, computing initial AC loadflow")
-        initial_loadflow, _, initial_metrics = compute_loadflow_and_metrics(
-            topology=unsplit_topology,
+        initial_loadflow, initial_additional_info = compute_loadflow(
+            actions=unsplit_topology.actions,
+            disconnections=unsplit_topology.disconnections,
+            pst_setpoints=unsplit_topology.pst_setpoints,
             runner=runner_group[0],
-            base_case_id=base_case_id,
-            critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
-            critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
-            limit_scope=params.ga_config.limit_scope,
         )
         initial_loadflow_reference = store_loadflow(initial_loadflow)
         logger.debug(f"Initial AC loadflow computed and stored under reference={initial_loadflow_reference}")
     else:
         logger.info(f"Using precomputed initial loadflow reference={initial_loadflow_reference}")
         # If the initial loadflow is passed in, we load it from the database
-        initial_loadflow = loadflow_ref(initial_loadflow_reference)
-        # Compute the metrics for the initial loadflow
-        initial_metrics = compute_metrics_single_timestep(
-            actions=unsplit_topology.actions,
-            disconnections=unsplit_topology.disconnections,
-            loadflow=initial_loadflow,
-            additional_info=None,
-            base_case_id=base_case_id,
-            critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
-            critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
-            limit_scope=params.ga_config.limit_scope,
-            displayed_branch_ids=nminus1_definition.displayed_branch_ids,
-        )
-        logger.debug("Computed initial metrics from provided loadflow")
+        initial_loadflow, initial_additional_info = loadflow_ref(initial_loadflow_reference), None
+
+    # The metrics need the base case results, so a non-converging base case stops the optimization here
+    raise_if_base_case_not_converged(initial_loadflow, base_case_id)
+    initial_metrics = compute_metrics_single_timestep(
+        actions=unsplit_topology.actions,
+        disconnections=unsplit_topology.disconnections,
+        loadflow=initial_loadflow,
+        additional_info=initial_additional_info,
+        base_case_id=base_case_id,
+        critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
+        critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
+        limit_scope=params.ga_config.limit_scope,
+        displayed_branch_ids=nminus1_definition.displayed_branch_ids,
+    )
 
     # Update the initial metrics with the worst k contingencies
     update_initial_metrics_with_worst_k_contingencies(

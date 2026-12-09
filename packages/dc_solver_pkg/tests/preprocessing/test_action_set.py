@@ -156,43 +156,45 @@ def test_make_action_repo_large() -> None:
     make_action_repo(n_branches, separation_set=separation_set)
 
 
-def test_filter_splits(network_data: NetworkData) -> None:
+def test_filter_splits(oberrhein_network_data: NetworkData) -> None:
     # Manually preprocess but without computing branch actions
-    network_data = compute_bridging_branches(network_data)
-    # network_data = filter_relevant_nodes(network_data)
-    assert_network_data(network_data)
-    network_data = compute_ptdf_if_not_given(network_data)
-    network_data = compute_psdf_if_not_given(network_data)
-    network_data = add_nodal_injections_to_network_data(network_data)
-    network_data = combine_phaseshift_and_injection(network_data)
+    oberrhein_network_data = compute_bridging_branches(oberrhein_network_data)
+    # oberrhein_network_data = filter_relevant_nodes(oberrhein_network_data)
+    assert_network_data(oberrhein_network_data)
+    oberrhein_network_data = compute_ptdf_if_not_given(oberrhein_network_data)
+    oberrhein_network_data = compute_psdf_if_not_given(oberrhein_network_data)
+    oberrhein_network_data = add_nodal_injections_to_network_data(oberrhein_network_data)
+    oberrhein_network_data = combine_phaseshift_and_injection(oberrhein_network_data)
 
-    network_data = exclude_bridges_from_outage_masks(network_data)
-    network_data = reduce_branch_dimension(network_data)
-    network_data = filter_disconnectable_branches_nminus2(network_data)
+    oberrhein_network_data = exclude_bridges_from_outage_masks(oberrhein_network_data)
+    oberrhein_network_data = reduce_branch_dimension(oberrhein_network_data)
+    oberrhein_network_data = filter_disconnectable_branches_nminus2(oberrhein_network_data)
 
-    network_data = compute_branch_topology_info(network_data)
+    oberrhein_network_data = compute_branch_topology_info(oberrhein_network_data)
 
-    network_data = convert_multi_outages(network_data)
-    network_data = filter_inactive_injections(network_data)
-    network_data = compute_injection_topology_info(network_data)
-    network_data = process_injection_outages(network_data)
-    # network_data = add_bus_b_columns_to_ptdf(network_data)
-    # network_data = compute_branch_actions(network_data)
-    network_data = simplify_asset_topology(network_data)
-    network_data = compute_separation_set_for_stations(network_data)
+    oberrhein_network_data = convert_multi_outages(oberrhein_network_data)
+    oberrhein_network_data = filter_inactive_injections(oberrhein_network_data)
+    oberrhein_network_data = compute_injection_topology_info(oberrhein_network_data)
+    oberrhein_network_data = process_injection_outages(oberrhein_network_data)
+    # oberrhein_network_data = add_bus_b_columns_to_ptdf(oberrhein_network_data)
+    # oberrhein_network_data = compute_branch_actions(oberrhein_network_data)
+    oberrhein_network_data = simplify_asset_topology(oberrhein_network_data)
+    oberrhein_network_data = compute_separation_set_for_stations(oberrhein_network_data)
 
     # Bus 22 has a lot of stubs, check if the actions on it are filtered properly
-    node_idx = network_data.node_names.index("Bus 22")
+    node_idx = oberrhein_network_data.node_names.index("Bus 22")
     # Count how many relevant subs are before this one, to get the right index
-    relevant_sub_idx = int(sum(network_data.relevant_node_mask[:node_idx]))
-    node_degree = len(network_data.branches_at_nodes[relevant_sub_idx])
+    relevant_sub_idx = int(sum(oberrhein_network_data.relevant_node_mask[:node_idx]))
+    node_degree = len(oberrhein_network_data.branches_at_nodes[relevant_sub_idx])
 
-    repo = make_action_repo(node_degree, separation_set=network_data.separation_sets_info[relevant_sub_idx].separation_set)
+    repo = make_action_repo(
+        node_degree, separation_set=oberrhein_network_data.separation_sets_info[relevant_sub_idx].separation_set
+    )
 
     filtered_repo = filter_splits_by_bridge_lookup(
         relevant_sub_idx,
         repo,
-        network_data,
+        oberrhein_network_data,
     )
 
     assert filtered_repo.shape[0] <= repo.shape[0]
@@ -206,7 +208,7 @@ def test_filter_splits(network_data: NetworkData) -> None:
     filtered_repo_2 = filter_splits_by_bsdf(
         relevant_sub_idx,
         repo,
-        network_data,
+        oberrhein_network_data,
     )
     assert filtered_repo_2.shape == (1, node_degree)
 
@@ -319,51 +321,53 @@ def test_enumerate_action_set_converges_powsybl(preprocessed_powsybl_data_folder
 
 
 def test_remove_relevant_subs_without_actions(
-    network_data: NetworkData,
+    oberrhein_network_data: NetworkData,
 ) -> None:
     # Manually preprocess but without computing branch actions
-    network_data = compute_bridging_branches(network_data)
-    network_data = replace(network_data, bridging_branch_mask=np.zeros_like(network_data.bridging_branch_mask))
+    oberrhein_network_data = compute_bridging_branches(oberrhein_network_data)
+    oberrhein_network_data = replace(
+        oberrhein_network_data, bridging_branch_mask=np.zeros_like(oberrhein_network_data.bridging_branch_mask)
+    )
 
-    network_data = filter_relevant_nodes_branch_count(network_data)
-    network_data = compute_bridging_branches(network_data)
+    oberrhein_network_data = filter_relevant_nodes_branch_count(oberrhein_network_data)
+    oberrhein_network_data = compute_bridging_branches(oberrhein_network_data)
 
-    assert_network_data(network_data)
+    assert_network_data(oberrhein_network_data)
 
-    network_data = compute_ptdf_if_not_given(network_data)
-    network_data = add_nodal_injections_to_network_data(network_data)
-    network_data = compute_psdf_if_not_given(network_data)
-    network_data = combine_phaseshift_and_injection(network_data)
-    network_data = exclude_bridges_from_outage_masks(network_data)
-    network_data = reduce_branch_dimension(network_data)
-    network_data = filter_disconnectable_branches_nminus2(network_data)
-    network_data = compute_branch_topology_info(network_data)
-    network_data = filter_inactive_injections(network_data)
-    network_data = compute_injection_topology_info(network_data)
-    network_data = convert_multi_outages(network_data)
-    network_data = add_missing_asset_topo_info(network_data)
-    assert network_data.asset_topology is not None
-    network_data = simplify_asset_topology(network_data)
-    network_data = compute_separation_set_for_stations(network_data)
+    oberrhein_network_data = compute_ptdf_if_not_given(oberrhein_network_data)
+    oberrhein_network_data = add_nodal_injections_to_network_data(oberrhein_network_data)
+    oberrhein_network_data = compute_psdf_if_not_given(oberrhein_network_data)
+    oberrhein_network_data = combine_phaseshift_and_injection(oberrhein_network_data)
+    oberrhein_network_data = exclude_bridges_from_outage_masks(oberrhein_network_data)
+    oberrhein_network_data = reduce_branch_dimension(oberrhein_network_data)
+    oberrhein_network_data = filter_disconnectable_branches_nminus2(oberrhein_network_data)
+    oberrhein_network_data = compute_branch_topology_info(oberrhein_network_data)
+    oberrhein_network_data = filter_inactive_injections(oberrhein_network_data)
+    oberrhein_network_data = compute_injection_topology_info(oberrhein_network_data)
+    oberrhein_network_data = convert_multi_outages(oberrhein_network_data)
+    oberrhein_network_data = add_missing_asset_topo_info(oberrhein_network_data)
+    assert oberrhein_network_data.asset_topology is not None
+    oberrhein_network_data = simplify_asset_topology(oberrhein_network_data)
+    oberrhein_network_data = compute_separation_set_for_stations(oberrhein_network_data)
 
-    actions = enumerate_branch_actions(network_data)
+    actions = enumerate_branch_actions(oberrhein_network_data)
     # We know that bus 22 has only stubs and no sensible actions
     # Hence, this relevant sub isn't actually a sensible relevant sub
     assert len(actions[0]) == 1
     has_actions = [len(x) > 1 and np.any(x) for x in actions]
     n_rel_subs = sum(has_actions)
 
-    network_data = replace(network_data, branch_action_set=actions)
+    oberrhein_network_data = replace(oberrhein_network_data, branch_action_set=actions)
 
-    network_data = remove_relevant_subs_without_actions(network_data)
+    oberrhein_network_data = remove_relevant_subs_without_actions(oberrhein_network_data)
 
-    assert np.sum(network_data.relevant_node_mask) == n_rel_subs
-    assert len(network_data.branches_at_nodes) == n_rel_subs
-    assert len(network_data.branch_direction) == n_rel_subs
-    assert len(network_data.num_branches_per_node) == n_rel_subs
-    assert len(network_data.injection_idx_at_nodes) == n_rel_subs
-    assert len(network_data.num_injections_per_node) == n_rel_subs
-    assert len(network_data.active_injections) == n_rel_subs
+    assert np.sum(oberrhein_network_data.relevant_node_mask) == n_rel_subs
+    assert len(oberrhein_network_data.branches_at_nodes) == n_rel_subs
+    assert len(oberrhein_network_data.branch_direction) == n_rel_subs
+    assert len(oberrhein_network_data.num_branches_per_node) == n_rel_subs
+    assert len(oberrhein_network_data.injection_idx_at_nodes) == n_rel_subs
+    assert len(oberrhein_network_data.num_injections_per_node) == n_rel_subs
+    assert len(oberrhein_network_data.active_injections) == n_rel_subs
 
 
 def test_remove_relevant_subs_without_actions_removes_pst_only_station(
@@ -384,10 +388,10 @@ def test_remove_relevant_subs_without_actions_removes_pst_only_station(
 
 def test_enumerate_nodal_injections(
     network_data_preprocessed: NetworkData,
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
 ):
     network_data = compute_injection_actions(network_data_preprocessed)
-    topo_indices, static_information = jax_inputs_oberrhein
+    topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     topo_indices = topo_indices[0]
 
     di = static_information.dynamic_information
@@ -413,9 +417,11 @@ def test_enumerate_nodal_injections(
             local_action_index = 0
             # This means that the sub is unsplit -> this correposnds to the action vector of all False
         else:
+            # The global action set pads every station to the widest one; compare only this station's branches
+            local_branch_actions = network_data.branch_action_set[rel_sub_index]
             local_action_index = np.argmax(
                 np.all(
-                    network_data.branch_action_set[rel_sub_index] == (action_set.branch_actions[action_index]),
+                    local_branch_actions == action_set.branch_actions[action_index][: local_branch_actions.shape[1]],
                     axis=1,
                 )
             )

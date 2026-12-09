@@ -22,9 +22,9 @@ from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
 
 @pytest.mark.xdist_group("ray")
 @pytest.mark.parametrize("method", ["dc", "ac"])
-def test_benchmark(preprocessed_data_folder: Path, method: str, init_ray) -> None:
+def test_benchmark(oberrhein_preprocessed_data_folder: Path, method: str, init_ray) -> None:
     runner, topologies = setup_benchmark(
-        data_folder=preprocessed_data_folder,
+        data_folder=oberrhein_preprocessed_data_folder,
         n_topologies=4,
         n_substations_split=2,
         n_processes_per_topology=2,
@@ -35,7 +35,7 @@ def test_benchmark(preprocessed_data_folder: Path, method: str, init_ray) -> Non
     n_loadflows, n_success, time = run_benchmark(runner, topologies, method=method)
 
     nminus1_definition = load_nminus1_definition(
-        preprocessed_data_folder / PREPROCESSING_PATHS["dc_nminus1_definition_file_path"]
+        oberrhein_preprocessed_data_folder / PREPROCESSING_PATHS["dc_nminus1_definition_file_path"]
     )
     assert n_loadflows == 4 * (len(nminus1_definition.contingencies) - 1), (
         "Number of loadflows does not match the expected number of contingencies. Basecase is not included here!"
@@ -44,11 +44,11 @@ def test_benchmark(preprocessed_data_folder: Path, method: str, init_ray) -> Non
     assert time > 0
 
 
-def test_main(preprocessed_data_folder: Path) -> None:
+def test_main(oberrhein_preprocessed_data_folder: Path) -> None:
     with TemporaryDirectory() as res_folder:
         res_file = Path(res_folder) / "results.json"
         args = Args(
-            data_folder=str(preprocessed_data_folder),
+            data_folder=str(oberrhein_preprocessed_data_folder),
             framework="pandapower",
             n_topologies=4,
             n_substations_split=2,

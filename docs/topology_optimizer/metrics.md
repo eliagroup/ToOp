@@ -77,6 +77,6 @@ These metrics measure operational aspects of the topology rather than electrical
   - `critical_branch_count_artificial_limit_n_0`, `critical_branch_count_artificial_limit_n_1`
 - AC metrics have no overload energy: AC overloads are measured as overload current in A. `compute_metrics(include_overload_energy=True)` adds the `overload_energy_*` family in MW for DC loadflows, which the importer uses for the artificial DC limits.
 
-- **non_converging_loadflows**: The number of loadflow cases (N-0 or N-1) that did not converge. In the DC optimizer, this value is always 0 as either the entire loadflow converges or the solver returns a separate success flag which invalidates all other returns. On AC this is not the case, so this metric is useful to track.
+- **non_converging_loadflows**: The number of loadflow cases (N-0 or N-1) that did not converge. In the DC optimizer, this value is always 0 as either the entire loadflow converges or the solver returns a separate success flag which invalidates all other returns. On AC this is not the case, so this metric is useful to track. The AC optimizer does not start if the AC loadflow of the unsplit grid does not converge in the base case, or if more than half of its N-1 cases do not converge.
 
 - **fitness_dc**: Legacy fitness metric for DC stage. TODO: Remove when Topology is refactored to accept different stages like "dc", "dc+" and "ac".

@@ -48,7 +48,7 @@ def test_serialization(kafka_command_topic: str, kafka_connection_str: str, stat
             optimization_id="test",
             grid_files=[
                 GridFile(
-                    framework=Framework.PANDAPOWER,
+                    framework=Framework.PYPOWSYBL,
                     grid_folder="test",
                 )
             ],

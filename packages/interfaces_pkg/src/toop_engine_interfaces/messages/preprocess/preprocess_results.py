@@ -140,7 +140,7 @@ class ImportResult(BaseModel):
     n_black_list_applied: Optional[NonNegativeInt] = 0
     """The number of elements in the blacklist that were successfully matched and applied"""
 
-    grid_type: Literal["ucte", "cgmes", "power_factory", "hybrid"] = "cgmes"
+    grid_type: Literal["ucte", "cgmes"] = "cgmes"
     """The type of grid that was imported, e.g. ucte or cgmes"""
 
 

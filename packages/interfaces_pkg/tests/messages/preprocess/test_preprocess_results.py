@@ -28,6 +28,12 @@ def test_ucte_import_result_defaults(tmp_path):
     assert result.data_folder == tmp_path
 
 
+@pytest.mark.parametrize("grid_type", ["power_factory", "hybrid"])
+def test_import_result_rejects_grid_types_without_a_powsybl_import(tmp_path: Path, grid_type: str) -> None:
+    with pytest.raises(ValidationError, match="grid_type"):
+        ImportResult(data_folder=tmp_path, grid_type=grid_type)
+
+
 def test_dynamic_information_stats_defaults():
     result = DynamicInformationStats()
     assert isinstance(result, DynamicInformationStats)

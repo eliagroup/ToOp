@@ -37,6 +37,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import (
     DynamicInformationStats,
     extract_dynamic_information_stats,
 )
+from toop_engine_topology_optimizer.dc.distributed import first_device_copy
 from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
@@ -277,8 +278,7 @@ def get_repertoire_metrics(
     dict[MetricType, float]
         The metrics as defined in METRICS
     """
-    distributed = len(repertoire.fitnesses.shape) > 1
-    repertoire = jax.tree_util.tree_map(lambda x: x[0], repertoire) if distributed else repertoire
+    repertoire = first_device_copy(repertoire, distributed=len(repertoire.fitnesses.shape) > 1)
 
     fitnesses = repertoire.fitnesses
     # Get best individual and its metrics
@@ -478,7 +478,7 @@ def algo_setup(
     )
 
     initial_fitness, initial_metrics = get_repertoire_metrics(
-        jax.tree_util.tree_map(lambda x: x[0], jax_data.repertoire) if lf_args.distributed else jax_data.repertoire,
+        first_device_copy(jax_data.repertoire, lf_args.distributed),
         ga_args.observed_metrics,
     )
 

@@ -146,27 +146,28 @@ def compute_loadflow_and_metrics(
     if cases_subset is not None:
         update_runner_nminus1(runner, original_n_minus1_def, cases_subset)
 
-    lfs, topology_metrics = compute_loadflow(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        pst_setpoints=topology.pst_setpoints,
-        runner=runner,
-    )
-    metrics = compute_metrics_single_timestep(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        loadflow=lfs,
-        topology_metrics=topology_metrics,
-        base_case_id=base_case_id,
-        critical_voltage_jump_percent=critical_voltage_jump_percent,
-        critical_va_diff_degree=critical_va_diff_degree,
-        limit_scope=limit_scope,
-        displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
-    )
-
-    if cases_subset is not None:
-        # Restore the original N-1 definitions in the runners
-        runner.store_nminus1_definition(original_n_minus1_def)
+    try:
+        lfs, topology_metrics = compute_loadflow(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            pst_setpoints=topology.pst_setpoints,
+            runner=runner,
+        )
+        metrics = compute_metrics_single_timestep(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            loadflow=lfs,
+            topology_metrics=topology_metrics,
+            base_case_id=base_case_id,
+            critical_voltage_jump_percent=critical_voltage_jump_percent,
+            critical_va_diff_degree=critical_va_diff_degree,
+            limit_scope=limit_scope,
+            displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
+        )
+    finally:
+        if cases_subset is not None:
+            # Restore the original N-1 definition even if the topology fails, the runner is reused for the next one
+            runner.store_nminus1_definition(original_n_minus1_def)
 
     return lfs, topology_metrics, metrics
 
@@ -498,30 +499,31 @@ def compute_remaining_loadflows(
     logger.info(f"Running N-1 analysis with {len(remaining_cases)} non-critical contingencies per timestep.")
     update_runner_nminus1(runner, original_n_minus1_def, remaining_cases)
 
-    lfs_remaining, topology_metrics = compute_loadflow(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        pst_setpoints=topology.pst_setpoints,
-        runner=runner,
-    )
+    try:
+        lfs_remaining, topology_metrics = compute_loadflow(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            pst_setpoints=topology.pst_setpoints,
+            runner=runner,
+        )
 
-    lfs = concatenate_loadflow_results_polars([loadflows_subset, lfs_remaining])
+        lfs = concatenate_loadflow_results_polars([loadflows_subset, lfs_remaining])
 
-    # We can pass the additional info from either critical or non critical contingencies as they are the same
-    metrics = compute_metrics_single_timestep(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        loadflow=lfs,
-        topology_metrics=topology_metrics,
-        base_case_id=base_case_id,
-        critical_voltage_jump_percent=critical_voltage_jump_percent,
-        critical_va_diff_degree=critical_va_diff_degree,
-        limit_scope=limit_scope,
-        displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
-    )
-
-    # Restore the original N-1 definitions in the runners
-    runner.store_nminus1_definition(original_n_minus1_def)
+        # The topology is the same for the critical and the remaining contingencies, so are its measured metrics
+        metrics = compute_metrics_single_timestep(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            loadflow=lfs,
+            topology_metrics=topology_metrics,
+            base_case_id=base_case_id,
+            critical_voltage_jump_percent=critical_voltage_jump_percent,
+            critical_va_diff_degree=critical_va_diff_degree,
+            limit_scope=limit_scope,
+            displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
+        )
+    finally:
+        # Restore the original N-1 definition even if the topology fails, the runner is reused for the next one
+        runner.store_nminus1_definition(original_n_minus1_def)
 
     return lfs, metrics
 

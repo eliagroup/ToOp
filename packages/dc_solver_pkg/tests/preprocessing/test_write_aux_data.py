@@ -12,6 +12,7 @@ import numpy as np
 import pypowsybl
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
+from tests.network_data_pickle import load_network_data
 from toop_engine_dc_solver.postprocess.write_aux_data import write_aux_data
 from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax
 from toop_engine_dc_solver.preprocess.network_data import (

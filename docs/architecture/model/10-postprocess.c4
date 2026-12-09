@@ -29,7 +29,11 @@ model {
       applyPw = component 'apply_asset_topo_powsybl' {
         #powsyblOnly
         link https://eliagroup.github.io/ToOp/latest/references/reference_dc_solver/#toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl 'apply_asset_topo_powsybl'
-        description 'Node-breaker switch changes, applied on a temporary network variant.'
+        description '
+          On node-breaker grids, applies the exported switch and PST changes
+          on a temporary network variant. On bus-branch grids, realizes the
+          bus groups directly.
+        '
       }
       dgsExport = component 'asset_topology_to_dgs' {
         link https://eliagroup.github.io/ToOp/latest/references/reference_dc_solver/#toop_engine_dc_solver.export.asset_topology_to_dgs 'asset_topology_to_dgs'

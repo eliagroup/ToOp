@@ -167,7 +167,7 @@ model {
 
   toop.interfaces.storedActionSet -> toop.postprocess.realize 'action to realize'
   toop.postprocess.realize -> toop.postprocess.applyPp 'realized topology'
-  toop.postprocess.realize -> toop.postprocess.applyPw 'realized topology'
+  toop.postprocess.realize -> toop.postprocess.applyPw 'realized topology, on bus-branch grids'
   toop.postprocess.realize -> toop.interfaces.switchUpdate 'switch id and new state'
 
   toop.postprocess.applyPp -> toop.contingency.ppCa 'grid with topology applied'
@@ -175,6 +175,7 @@ model {
   toop.postprocess.applyPw -> toop.contingency.pwViolationTable 'if use_limit_violations'
   toop.postprocess.applyPw -> toop.postprocess.sldExport 'modified network'
 
+  toop.interfaces.switchUpdate -> toop.postprocess.applyPw 'switch and PST changes, on node-breaker grids'
   toop.interfaces.switchUpdate -> toop.postprocess.dgsExport 'switch list'
   toop.interfaces.switchUpdate -> toop.postprocess.ucteExport 'switch list'
   toop.acValidator.summaryWriter -> toop.interfaces.switchUpdate 'accepted topology'

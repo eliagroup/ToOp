@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
+import pandas as pd
 import polars as pl
 import pytest
 from toop_engine_contingency_analysis.compute_metrics import get_worst_k_contingencies_ac
@@ -19,6 +20,7 @@ from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
 from toop_engine_interfaces.stored_action_set import load_action_set, random_actions
 from toop_engine_topology_optimizer.ac.scoring_functions import (
     ACScoringParameters,
@@ -354,6 +356,30 @@ def test_scoring_functions_split(grid_folder: Path) -> None:
     )
 
     assert "switching_distance" in metrics.extra_scores
+
+
+def test_extract_switching_distance_counts_switch_updates_of_node_breaker_update() -> None:
+    node_breaker_update = NodeBreakerUpdate(
+        switch_updates=pd.DataFrame(
+            {
+                "grid_model_id": ["switch-1", "breaker-2"],
+                "open": [True, True],
+                "metadata_index": [0, 1],
+            }
+        ),
+        pst_updates=pd.DataFrame({"grid_model_id": ["pst-1"], "tap": [3], "metadata_index": [2]}),
+        metadata=pd.DataFrame(
+            {
+                "metadata_index": [0, 1, 2],
+                "origin": ["local_action", "disconnection", "pst_setpoint"],
+                "action_set_index": pd.array([0, 1, 0], dtype="Int64"),
+                "station_name": ["Station A", None, None],
+                "voltage_level": [380.0, None, None],
+            }
+        ),
+    )
+
+    assert extract_switching_distance(node_breaker_update) == 2
 
 
 def test_score_strategy_worst_k_handles_disconnections_sensibly(grid_folder: Path) -> None:

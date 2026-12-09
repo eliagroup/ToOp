@@ -212,6 +212,8 @@ runner.apply_topology(parsed_topology)
 runner.run_dc_loadflow()
 ```
 
+On node-breaker grids, the [`PowsyblRunner`][toop_engine_dc_solver.postprocess.PowsyblRunner] applies a topology as the node-breaker update that the export produces for it with [`get_node_breaker_updates_from_action_set`][toop_engine_dc_solver.export.export.get_node_breaker_updates_from_action_set]. The AC validation therefore sees exactly the switch and PST changes that are written to the ORAO summary. Both fail with an error if a local action of the topology changes no switch or neither end of a disconnected branch has a breaker in an asset bay, so on bus-breaker grids such as UCTE, which have no asset bays, a topology with a disconnection cannot be validated this way. [`apply_node_breaker_updates`][toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl.apply_node_breaker_updates] applies any node-breaker update, also one that does not come from the action set.
+
 For the [`PowsyblRunner`][toop_engine_dc_solver.postprocess.PowsyblRunner], the expensive part of N-1 preparation is translating the monitored branch limits into the powsybl contingency-analysis input format. The runner therefore keeps a branch-limit cache and refreshes it only when the underlying inputs change.
 
 - The cache is built once both the base grid and the N-1 definition are loaded into the runner.

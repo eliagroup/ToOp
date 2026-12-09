@@ -21,10 +21,13 @@ import pytest
 from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jax_dataclasses import replace
+from pypowsybl.network import Network
 from tests.network_data_pickle import load_network_data
 from toop_engine_contingency_analysis.compute_metrics import compute_metrics
+from toop_engine_contingency_analysis.pypowsybl import get_full_nminus1_definition_powsybl
 from toop_engine_contingency_analysis.pypowsybl.contingency_analysis_powsybl import PowsyblBranchLimitCache
 from toop_engine_dc_solver.example_grids import complex_grid_with_nminus1_definition_data_folder
+from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_dc_solver.jax.compute_batch import compute_symmetric_batch
 from toop_engine_dc_solver.jax.injections import default_injection
 from toop_engine_dc_solver.jax.inputs import load_static_information
@@ -34,6 +37,7 @@ from toop_engine_dc_solver.jax.topology_computations import (
 )
 from toop_engine_dc_solver.jax.topology_looper import run_solver_symmetric
 from toop_engine_dc_solver.jax.types import ActionIndexComputations, NodalInjOptimResults, NodalInjStartOptions
+from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import apply_node_breaker_updates
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
     PowsyblRunner,
     apply_disconnections,
@@ -54,13 +58,12 @@ from toop_engine_dc_solver.preprocess.network_data import (
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import PreprocessParameters
 from toop_engine_grid_helpers.powsybl.example_grids import (
-    basic_node_breaker_network_powsybl,
     create_complex_grid_nminus1_definition,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import balance_grid
 from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
-from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup, to_simplified_bus_group
+from toop_engine_interfaces.asset_topology.simplified_runtime_topology import to_simplified_bus_group
 from toop_engine_interfaces.folder_structure import (
     OUTPUT_FILE_NAMES,
     POSTPROCESSING_PATHS,
@@ -78,7 +81,8 @@ from toop_engine_interfaces.nminus1_definition import (
     Nminus1Definition,
     load_nminus1_definition,
 )
-from toop_engine_interfaces.stored_action_set import ActionSet, load_action_set
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
+from toop_engine_interfaces.stored_action_set import ActionSet, PSTRange, load_action_set
 
 
 def test_apply_topology(preprocessed_powsybl_data_folder: Path) -> None:
@@ -109,43 +113,188 @@ def test_apply_topology(preprocessed_powsybl_data_folder: Path) -> None:
         assert dc_res[0].status == pypowsybl.loadflow.ComponentStatus.CONVERGED
 
 
-def test_apply_topology_node_breaker_uses_simplified_bus_groups_directly(
-    basic_node_breaker_topology,
-    monkeypatch: pytest.MonkeyPatch,
+def _load_node_breaker_runner(data_folder: Path) -> tuple[PowsyblRunner, Network, ActionSet]:
+    """Set up a runner on the preprocessed node-breaker example grid."""
+    net = pypowsybl.network.load(data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    network_data = load_network_data(data_folder / "network_data.pkl")
+    action_set = extract_action_set(network_data)
+    runner = PowsyblRunner(lf_params=load_lf_params(data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
+    runner.replace_grid(deepcopy(net))
+    runner.store_action_set(action_set)
+    runner.store_nminus1_definition(extract_nminus1_definition(network_data))
+    return runner, net, action_set
+
+
+def _switch_states(net: Network) -> pd.Series:
+    return net.get_switches(attributes=["open"])["open"].sort_index()
+
+
+def test_apply_topology_applies_exported_switch_updates_on_node_breaker_grid(
+    node_breaker_grid_preprocessed_data_folder: Path,
 ) -> None:
-    """Verify that node-breaker apply_topology forwards simplified action bus groups directly."""
-    starting_bus_groups = basic_node_breaker_topology
-    simplified_bus_groups = [to_simplified_bus_group(bus_group) for bus_group in starting_bus_groups]
+    _, net, action_set = _load_node_breaker_runner(node_breaker_grid_preprocessed_data_folder)
+    # Action 0 of the example grid is the starting configuration, action 1 switches
+    expected = get_node_breaker_updates_from_action_set(action_set=action_set, actions=[1])
+    assert not expected.switch_updates.empty
+
+    result = apply_topology(net=net, actions=[1], action_set=action_set)
+
+    assert isinstance(result, NodeBreakerUpdate)
+    assert result.switch_updates.equals(expected.switch_updates)
+    applied_states = _switch_states(net).loc[expected.switch_updates["grid_model_id"]]
+    assert applied_states.tolist() == expected.switch_updates["open"].tolist()
+
+
+def _human_node_breaker_update(open_by_switch: dict[str, bool], pst_updates: pd.DataFrame) -> NodeBreakerUpdate:
+    """Build an update that does not come from the action set, as an operator would edit it."""
+    return NodeBreakerUpdate(
+        switch_updates=pd.DataFrame(
+            {
+                "grid_model_id": pd.Series(list(open_by_switch), dtype=object),
+                "open": pd.Series(list(open_by_switch.values()), dtype=bool),
+                "metadata_index": pd.Series([0] * len(open_by_switch), dtype=int),
+            }
+        ),
+        pst_updates=pst_updates.assign(metadata_index=0),
+        metadata=pd.DataFrame(
+            {
+                "metadata_index": [0],
+                "origin": ["human"],
+                "action_set_index": pd.array([None], dtype="Int64"),
+                "station_name": [None],
+                "voltage_level": [None],
+            }
+        ),
+    )
+
+
+def test_apply_node_breaker_updates_sets_switches_and_pst_taps() -> None:
+    net = pypowsybl.network.create_four_substations_node_breaker_network()
+    switches = net.get_switches(attributes=["open"])
+    switch_id = str(switches.index[~switches["open"]][0])
+    # TWT is a PST at tap 15
+    node_breaker_updates = _human_node_breaker_update(
+        {switch_id: True}, pd.DataFrame({"grid_model_id": ["TWT"], "tap": [3]})
+    )
+
+    apply_node_breaker_updates(net, node_breaker_updates)
+
+    assert net.get_switches(attributes=["open"]).loc[switch_id, "open"]
+    assert net.get_phase_tap_changers(attributes=["tap"]).loc["TWT", "tap"] == 3
+
+
+# A two-winding transformer of micro_grid_be without a phase tap changer
+MICRO_GRID_BE_TRANSFORMER_WITHOUT_PHASE_TAP_CHANGER = "b94318f6-6d24-4f56-96b9-df2531ad6543"
+
+
+def test_apply_node_breaker_updates_raises_when_the_transformer_has_no_phase_tap_changer() -> None:
+    net = pypowsybl.network.create_micro_grid_be_network()
+    node_breaker_updates = _human_node_breaker_update(
+        {}, pd.DataFrame({"grid_model_id": [MICRO_GRID_BE_TRANSFORMER_WITHOUT_PHASE_TAP_CHANGER], "tap": [3]})
+    )
+
+    with pytest.raises(ValueError, match=f"{MICRO_GRID_BE_TRANSFORMER_WITHOUT_PHASE_TAP_CHANGER} has no phase tap changer"):
+        apply_node_breaker_updates(net, node_breaker_updates)
+
+
+def test_powsybl_runner_builds_base_grid_plus_exported_update_when_topology_has_disconnections(
+    node_breaker_grid_preprocessed_data_folder: Path,
+) -> None:
+    runner, net, action_set = _load_node_breaker_runner(node_breaker_grid_preprocessed_data_folder)
+    actions = [1]
+    # Only one end of L1 is in a bus group, so the export opens one breaker where net.disconnect opens both line ends
+    disconnections = [0]
+    exported = get_node_breaker_updates_from_action_set(
+        action_set=action_set, actions=actions, disconnections=disconnections
+    )
+    expected_net = deepcopy(net)
+    expected_net.update_switches(
+        id=exported.switch_updates["grid_model_id"].tolist(), open=exported.switch_updates["open"].tolist()
+    )
+
+    topology_net = runner.build_topology_network(actions, disconnections)
+
+    assert _switch_states(topology_net).equals(_switch_states(expected_net))
+
+
+def test_powsybl_runner_last_action_info_is_exported_update_when_topology_has_disconnections(
+    node_breaker_grid_preprocessed_data_folder: Path,
+) -> None:
+    runner, _, action_set = _load_node_breaker_runner(node_breaker_grid_preprocessed_data_folder)
+    actions = [1]
+    # Only one end of L1 is in a bus group, so the export opens one breaker where net.disconnect opens both line ends
+    disconnections = [0]
+    exported = get_node_breaker_updates_from_action_set(
+        action_set=action_set, actions=actions, disconnections=disconnections
+    )
+
+    _ = runner.run_dc_loadflow(actions, disconnections)
+    last_action_info = runner.get_last_action_info()
+
+    assert isinstance(last_action_info, NodeBreakerUpdate)
+    assert last_action_info.switch_updates.equals(exported.switch_updates)
+    assert last_action_info.pst_updates.empty
+
+
+def _four_substations_pst_runner() -> tuple[PowsyblRunner, str, int]:
+    """Set up a runner on a node-breaker grid with one controllable PST and no bus groups.
+
+    Returns the runner, the PST id and its low tap, which differs from its current tap.
+    """
+    net = pypowsybl.network.create_four_substations_node_breaker_network()
+    phase_tap_changers = net.get_phase_tap_changers(attributes=["tap", "low_tap", "high_tap"])
+    pst_id = str(phase_tap_changers.index[0])
+    low_tap = int(phase_tap_changers.loc[pst_id, "low_tap"])
     action_set = ActionSet.model_construct(
-        starting_bus_groups=starting_bus_groups,
-        simplified_starting_bus_groups=simplified_bus_groups,
+        starting_bus_groups=[],
+        simplified_starting_bus_groups=[],
         connectable_branches=[],
         disconnectable_branches=[],
-        pst_ranges=[],
+        pst_ranges=[
+            PSTRange(
+                id=pst_id,
+                type="TWO_WINDINGS_TRANSFORMER",
+                name="",
+                kind="branch",
+                starting_tap=int(phase_tap_changers.loc[pst_id, "tap"]),
+                low_tap=low_tap,
+                high_tap=int(phase_tap_changers.loc[pst_id, "high_tap"]),
+            )
+        ],
         hvdc_ranges=[],
-        local_actions=simplified_bus_groups,
+        local_actions=[],
     )
-    observed_bus_groups: list[SimplifiedBusGroup] = []
+    runner = PowsyblRunner(lf_params=get_cgmes_distributed_slack_parameters())
+    runner.replace_grid(net)
+    runner.store_action_set(action_set)
+    runner.store_nminus1_definition(get_full_nminus1_definition_powsybl(net))
 
-    monkeypatch.setattr(
-        "toop_engine_dc_solver.postprocess.postprocess_powsybl.is_node_breaker_grid",
-        lambda *_args, **_kwargs: True,
-    )
+    assert low_tap != int(phase_tap_changers.loc[pst_id, "tap"])
+    return runner, pst_id, low_tap
 
-    def fake_apply_node_breaker_bus_groups(_net, input_bus_groups: list[SimplifiedBusGroup]):
-        """Capture node-breaker busgroups passed through apply_topology."""
-        observed_bus_groups.extend(input_bus_groups)
-        return pd.DataFrame({"grid_model_id": [], "open": []}).astype({"grid_model_id": str, "open": bool})
 
-    monkeypatch.setattr(
-        "toop_engine_dc_solver.postprocess.postprocess_powsybl.apply_node_breaker_bus_groups",
-        fake_apply_node_breaker_bus_groups,
-    )
+def test_powsybl_runner_last_action_info_holds_pst_taps_when_only_psts_change_on_node_breaker_grid() -> None:
+    runner, pst_id, low_tap = _four_substations_pst_runner()
 
-    result = apply_topology(net=basic_node_breaker_network_powsybl(), actions=[0], action_set=action_set)
+    _ = runner.run_dc_loadflow([], [], [low_tap])
+    last_action_info = runner.get_last_action_info()
 
-    assert isinstance(result, pd.DataFrame)
-    assert observed_bus_groups == [simplified_bus_groups[0]]
+    assert isinstance(last_action_info, NodeBreakerUpdate)
+    assert last_action_info.switch_updates.empty
+    assert last_action_info.pst_updates.to_dict(orient="records") == [
+        {"grid_model_id": pst_id, "tap": low_tap, "metadata_index": 0}
+    ]
+    assert last_action_info.metadata[["metadata_index", "origin", "action_set_index"]].to_dict(orient="records") == [
+        {"metadata_index": 0, "origin": "pst_setpoint", "action_set_index": 0}
+    ]
+
+
+def test_powsybl_runner_builds_network_with_pst_tap_when_only_psts_change_on_node_breaker_grid() -> None:
+    runner, pst_id, low_tap = _four_substations_pst_runner()
+
+    topology_net = runner.build_topology_network([], [], [low_tap])
+
+    assert topology_net.get_phase_tap_changers(attributes=["tap"]).loc[pst_id, "tap"] == low_tap
 
 
 def test_apply_topology_bus_branch_uses_simplified_bus_groups_directly(

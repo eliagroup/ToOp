@@ -210,7 +210,7 @@ class PowsyblBackend:
     def _get_branches(self) -> pd.DataFrame:
         """Merge information into the branches list
 
-        This gathers informations from lines, trafos and tie lines into a unified dataframe.
+        This gathers information from lines, trafos and tie lines into a unified dataframe.
         It also only displays branches which are connected to the nodes from _get_nodes().
 
         Doesn't know about 3 winding transformers yet
@@ -263,7 +263,7 @@ class PowsyblBackend:
         mask_filename: str
             The filename of the mask to load
         default_value: Union[bool, float]
-            The default value to set, if the mask file cant be loaded
+            The default value to set, if the mask file can't be loaded
         default_shape: np._ShapeType
             The shape of the returned default mask
 
@@ -394,7 +394,7 @@ class PowsyblBackend:
 
     @functools.lru_cache
     def _get_trafos(self) -> pat.DataFrame[BranchModel]:
-        """Ddd N-1 and observation masks to the transformers
+        """Add N-1 and observation masks to the transformers
 
         also corrects the x and r values for phase and ratio tap changers according to the math in
         https://www.powsybl.org/pages/documentation/grid/model/#transformers
@@ -552,7 +552,7 @@ class PowsyblBackend:
 
         Note that the solver does not support distributed slack nodes, if you have a
         distributed slack, replace all but one slack node by their injections or create
-        a virtual slack node that is connected with same-impendance lines to the other
+        a virtual slack node that is connected with same-impedance lines to the other
         slack nodes.
 
         Returns
@@ -641,9 +641,9 @@ class PowsyblBackend:
     def get_max_mw_flows(self) -> Float[np.ndarray, " n_timestep n_branch"]:
         """Get the maximum flow per branch
 
-        The timestep dimension is added to represent temperature-dependent capacity
-        limits. If the capacity limits are not temperature-dependent, the same value
-        should be returned for all timesteps.
+        The limit is the branch's artificial DC N-0 limit, or its artificial N-0 limit if it has no DC one, converted
+        to MW (see :func:`get_p_max`). Branches without either limit get 99999 MW. The backend reads a single
+        timestep, so the timestep dimension has length 1.
 
         Returns
         -------
@@ -659,13 +659,14 @@ class PowsyblBackend:
         address an overload in practice - a line won't melt right away if it's overloaded for a
         few seconds until the operators can react.
 
-        If not overloaded, returns all NaNs and hence the values from get_max_mw_flows will be
-        used.
+        The limit is the branch's artificial DC N-1 limit, or its artificial N-1 limit if it has no DC one, converted
+        to MW (see :func:`get_p_max`). The importer sets these limits on the monitored branches. Branches without
+        either limit get 99999 MW, so they are effectively unlimited in N-1.
 
         Returns
         -------
         Float[np.ndarray, " n_timestep n_branch"]
-            The maximum flow per branch and per timestep if overridden, else NaN
+            The maximum N-1 flow per branch and per timestep
         """
         return np.expand_dims(self._get_branches()["p_max_mw_n_1"].values, axis=0)
 
@@ -674,7 +675,7 @@ class PowsyblBackend:
 
         This can be used to penalize overloads on certain branches more than on others.
 
-        If this funcion is not overloaded, returns all ones.
+        The weights come from the monitored elements of the N-1 definition. Branches that are not monitored get 1.0.
 
         Returns
         -------
@@ -694,16 +695,21 @@ class PowsyblBackend:
         N-0 to N-1 maximum delta and will always incur a penalty of 0. See
         dc_solver.jax.aggregate_results.compute_n0_n1_max_diff for how these factors are used
 
-        If this function is not overloaded, returns all minus ones (i.e. no branch has a limit).
+        Only two-winding transformers can have a factor, read from the ``trafo_n0_n1_max_diff_factor`` mask. All
+        other branches, and transformers without the mask, get -1.0, i.e. no limit.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch"]
+            The N-0 to N-1 maximum difference factor per branch
         """
         return self._get_branches()["n0_n1_max_diff_factor"].values
 
     def get_shift_angles(self) -> Float[np.ndarray, " n_timestep n_branch"]:
         """Get the shift angles of the branches in degree
 
-        The timestep dimension is added to represent time-varying phase shift angles.
-        If the phase shift angles are not time-varying, the same value should be returned
-        for all timesteps.
+        Branches without a phase tap changer get 0. The backend reads a single timestep, so the timestep dimension has
+        length 1.
 
         Returns
         -------
@@ -767,8 +773,9 @@ class PowsyblBackend:
         """Return the effective branch susceptance at every controllable PST tap.
 
         The returned lists must align with get_phase_shift_taps() and get_controllable_phase_shift_mask().
-        By default, repeat the current branch susceptance for every tap, which is correct for PSTs whose
-        effective branch parameters do not vary with the tap.
+        The susceptance at each tap scales the PST's current effective reactance with that tap's reactance and ratio
+        from the phase tap changer steps. If the current step cancels out the reactance, the current susceptance is
+        used for every tap.
         """
         controllable_branches = self._get_branches()[self.get_controllable_phase_shift_mask()]
         if controllable_branches.empty:
@@ -814,8 +821,12 @@ class PowsyblBackend:
         controllable_phase_shift_mask). The inner np array has as many entries as there are taps for the given PST with each
         value representing the angle shift for the given tap position. The taps are ordered smallest to largest angle shift.
 
-        If this function is not overloaded, it is assumed that all controllable PSTs
-        start at their lowest tap position (i.e. index 0).
+        The starting tap is the PST's current tap position in the grid model, minus its lowest tap.
+
+        Returns
+        -------
+        Int[np.ndarray, " n_controllable_psts"]
+            The starting tap index per controllable PST
         """
         psts = self._get_branches()[self.get_controllable_phase_shift_mask()].index
         tap_changers = self.net.get_phase_tap_changers().loc[psts]
@@ -911,9 +922,7 @@ class PowsyblBackend:
 
         True means a branch is in maintenance, False means it is not in maintenance
 
-        The timestep dimension is added to represent time-varying maintenance schedules.
-        If the maintenance schedules are not time-varying, the same value should be returned
-        for all timesteps.
+        The backend has no maintenance schedules, so no branch is in maintenance. The timestep dimension has length 1.
 
         Returns
         -------
@@ -981,9 +990,8 @@ class PowsyblBackend:
     def get_mw_injections(self) -> Float[np.ndarray, " n_timestep n_injection"]:
         """Get the MW injections of the injections
 
-        The timestep dimension is added to represent time-varying injections.
-        If the injections are not time-varying, the same value should be returned
-        for all timesteps.
+        The values are the active powers of the injections after the DC loadflow that the backend runs on
+        initialisation. The backend reads a single timestep, so the timestep dimension has length 1.
 
         Returns
         -------
@@ -1019,8 +1027,8 @@ class PowsyblBackend:
 
         Returns
         -------
-        Union[Sequence[str], Sequence[int]]
-            The ids of the nodes
+        Sequence[str]
+            The powsybl bus ids of the nodes, from the bus view
         """
         return self._get_nodes().index.to_list()
 
@@ -1029,8 +1037,8 @@ class PowsyblBackend:
 
         Returns
         -------
-        Union[Sequence[str], Sequence[int]]
-            The ids of the branches
+        Sequence[str]
+            The powsybl ids of the lines, transformers and tie lines
         """
         return self._get_branches().index.to_list()
 
@@ -1039,8 +1047,8 @@ class PowsyblBackend:
 
         Returns
         -------
-        Union[Sequence[str], Sequence[int]]
-            The ids of the injections
+        Sequence[str]
+            The powsybl ids of the generators, loads, boundary lines, batteries and HVDC converter stations
         """
         return self._get_injections().index.to_list()
 
@@ -1049,8 +1057,8 @@ class PowsyblBackend:
 
         Returns
         -------
-        Union[Sequence[str], Sequence[int]]
-            The ids of the multi-outages
+        Sequence[str]
+            The ids of the N-1 contingencies that outage several branches at once
         """
         return [contingency.id for contingency in self._project_contingencies_to_dc()[1]]
 

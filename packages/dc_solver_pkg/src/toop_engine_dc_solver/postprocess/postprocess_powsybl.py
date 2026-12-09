@@ -308,16 +308,15 @@ def compute_cross_coupler_flows(
 class PowsyblRunner:
     """A loadflow runner for powsybl based networks, applying topologies and running AC and DC loadflows.
 
-    A loadflow runner goes through the following state transitions:
+    Before it can run loadflows, the runner needs three inputs:
 
-    - unloaded: object just created, no grid data in the Loadflow runner
-    - base grid loaded: Only the unsplit base grid is loaded, but no topology is applied
-    - network data extracted: The network data is extracted from the grid
-    - topology applied: The topology is applied to the grid, the runner is ready to perform
-        loadflows
-    -> AC + DC loadflows can be run
+    - the base grid, through :meth:`load_base_grid`, :meth:`load_base_grid_fs` or :meth:`replace_grid`;
+    - the action set, through :meth:`store_action_set`;
+    - the N-1 definition, through :meth:`store_nminus1_definition`.
 
-    It can run in parallel using ray's remote mechanic.
+    :meth:`run_ac_loadflow` and :meth:`run_dc_loadflow` then apply a topology (actions, disconnections and PST
+    setpoints) to a temporary variant of the base grid and run the N-1 analysis on it, so the base grid itself is never
+    modified. The N-1 analysis runs in ``n_processes`` threads of the powsybl security analysis.
     """
 
     def __init__(
@@ -661,8 +660,6 @@ class PowsyblRunner:
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
         """Run the AC loadflow on the grid.
-
-        Implements run_ac_loadflow from the abstract runner interface.
 
         Note that this will currently always return n_timesteps=1, as multi-timesteps haven't been
         implemented yet

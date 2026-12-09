@@ -110,6 +110,10 @@ class PowsyblBackend:
     The outaged elements (contingencies), the loading constraints of the branches and the overload weights are
     read from the N-1 definition, not from masks. Tie lines have no mask files.
 
+    Positive values flow from ``get_from_nodes()`` to ``get_to_nodes()``. The returned
+    values must be ordered consistently with ``get_branch_ids()`` and contain one row per
+    timestep.
+
     Currently, the backend doesn't accept chronics, i.e. only a single timestep.
     """
 
@@ -625,10 +629,6 @@ class PowsyblBackend:
 
     def get_basecase_dc_branch_flows(self) -> Float[np.ndarray, " n_timestep n_branch"]:
         """Return base-case DC branch flows in the solver's branch orientation.
-
-        Positive values flow from ``get_from_nodes()`` to ``get_to_nodes()``. The returned
-        values must be ordered consistently with ``get_branch_ids()`` and contain one row per
-        timestep.
 
         Returns
         -------
@@ -1274,19 +1274,6 @@ class PowsyblBackend:
             The PSDF matrix, not including the PTDF.
         """
         return None
-
-    def get_controllable_pst_node_mask(self) -> Bool[np.ndarray, " n_node"]:
-        """Get the mask of controllable phase shifters over nodes
-
-        True means a node is (bogus node and) a controllable phase shifter, i.e. is connected to a branch
-        that is a controllable phase shifter. False means it normal node.
-
-        Returns
-        -------
-        Bool[np.ndarray, " n_node"]
-            The mask of controllable phase shifters over nodes
-        """
-        return np.zeros(self.get_relevant_node_mask().shape, dtype=bool)
 
     def get_controllable_phase_shift_ids(self) -> list[str]:
         """Get branch ids of controllable PSTs aligned with controllable PST arrays."""

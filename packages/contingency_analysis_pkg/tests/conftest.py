@@ -9,7 +9,6 @@ import os
 import time
 import uuid
 from copy import deepcopy
-from pathlib import Path
 
 os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
 

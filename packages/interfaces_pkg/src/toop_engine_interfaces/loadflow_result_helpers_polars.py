@@ -14,9 +14,8 @@ import json
 from pathlib import Path
 
 import numpy as np
-import pandera.typing.polars as patpl
 import polars as pl
-from beartype.typing import Literal, Optional
+from beartype.typing import Any, Literal, Optional, Sequence
 from fsspec import AbstractFileSystem
 from jaxtyping import Bool, Float
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
@@ -100,16 +99,11 @@ def save_loadflow_results_polars(
     with fs.open(file_path + "/metadata.json", "w") as f:
         json.dump(metadata, f)
 
-    with fs.open(file_path + "/branch_results.parquet", "wb") as f:
-        loadflows.branch_results.sink_parquet(f)
-    with fs.open(file_path + "/node_results.parquet", "wb") as f:
-        loadflows.node_results.sink_parquet(f)
-    with fs.open(file_path + "/regulating_element_results.parquet", "wb") as f:
-        loadflows.regulating_element_results.sink_parquet(f)
-    with fs.open(file_path + "/converged.parquet", "wb") as f:
-        loadflows.converged.sink_parquet(f)
-    with fs.open(file_path + "/va_diff_results.parquet", "wb") as f:
-        loadflows.va_diff_results.sink_parquet(f)
+    for name in ("branch_results", "node_results", "regulating_element_results", "converged", "va_diff_results"):
+        frame = getattr(loadflows, name)
+        assert frame is not None, f"Cannot save loadflow results without {name}"
+        with fs.open(file_path + f"/{name}.parquet", "wb") as f:
+            frame.sink_parquet(f)
     for name in (
         "branch_limits",
         "connectivity_result",
@@ -176,7 +170,9 @@ def load_loadflow_results_polars(
     switch_results = _scan_optional_frame(fs, file_path + "/switch_results.parquet")
     spps_results = _scan_optional_frame(fs, file_path + "/spps_results.parquet")
     connectivity_result = _scan_optional_frame(fs, file_path + "/connectivity_result.parquet")
-    violations = {name: _scan_optional_frame(fs, file_path + f"/{name}.parquet") for name in LIMIT_VIOLATION_FIELDS}
+    violations: dict[str, Any] = {
+        name: _scan_optional_frame(fs, file_path + f"/{name}.parquet") for name in LIMIT_VIOLATION_FIELDS
+    }
 
     if validate:
         return LoadflowResultsPolars(
@@ -253,7 +249,7 @@ def concatenate_loadflow_results_polars(
     connectivity_result_list = [
         res.connectivity_result for res in loadflow_results_list if res.connectivity_result is not None
     ]
-    violations: dict[str, Optional[pl.LazyFrame]] = {}
+    violations: dict[str, Any] = {}
     for name in LIMIT_VIOLATION_FIELDS:
         frames = [getattr(res, name) for res in loadflow_results_list if getattr(res, name) is not None]
         violations[name] = pl.concat(frames, how="diagonal") if frames else None
@@ -295,9 +291,12 @@ def concatenate_loadflow_results_polars(
     )
 
 
-def _filter_limit_violations(
-    loadflow_results: LoadflowResultsPolars, condition: pl.Expr
-) -> dict[str, Optional[pl.LazyFrame]]:
+def _filtered(frame: Optional[pl.LazyFrame], condition: pl.Expr) -> Optional[pl.LazyFrame]:
+    """Filter a result frame, keeping an absent frame None."""
+    return frame.filter(condition) if frame is not None else None
+
+
+def _filter_limit_violations(loadflow_results: LoadflowResultsPolars, condition: pl.Expr) -> dict[str, Any]:
     """Filter every limit violation frame of the results, keeping the absent ones None.
 
     Parameters
@@ -309,13 +308,10 @@ def _filter_limit_violations(
 
     Returns
     -------
-    dict[str, Optional[pl.LazyFrame]]
+    dict[str, Any]
         The filtered frames keyed by their field name in LoadflowResultsPolars, None where the results have no frame.
     """
-    return {
-        name: frame.filter(condition) if (frame := getattr(loadflow_results, name)) is not None else None
-        for name in LIMIT_VIOLATION_FIELDS
-    }
+    return {name: _filtered(getattr(loadflow_results, name), condition) for name in LIMIT_VIOLATION_FIELDS}
 
 
 def select_timestep_polars(loadflow_results: LoadflowResultsPolars, timestep: int) -> LoadflowResultsPolars:
@@ -333,26 +329,19 @@ def select_timestep_polars(loadflow_results: LoadflowResultsPolars, timestep: in
     LoadflowResultsPolars
         The loadflow results for the selected timestep.
     """
+    in_timestep = pl.col("timestep") == timestep
     return LoadflowResultsPolars(
         job_id=loadflow_results.job_id,
-        branch_results=loadflow_results.branch_results.filter(pl.col("timestep") == timestep),
-        branch_limits=(
-            loadflow_results.branch_limits.filter(pl.col("timestep") == timestep)
-            if loadflow_results.branch_limits is not None
-            else None
-        ),
-        node_results=loadflow_results.node_results.filter(pl.col("timestep") == timestep),
-        regulating_element_results=loadflow_results.regulating_element_results.filter(pl.col("timestep") == timestep),
-        converged=loadflow_results.converged.filter(pl.col("timestep") == timestep),
-        va_diff_results=loadflow_results.va_diff_results.filter(pl.col("timestep") == timestep),
-        cascade_results=(
-            loadflow_results.cascade_results.filter(pl.col("timestep") == timestep)
-            if loadflow_results.cascade_results is not None
-            else None
-        ),
+        branch_results=_filtered(loadflow_results.branch_results, in_timestep),
+        branch_limits=_filtered(loadflow_results.branch_limits, in_timestep),
+        node_results=_filtered(loadflow_results.node_results, in_timestep),
+        regulating_element_results=_filtered(loadflow_results.regulating_element_results, in_timestep),
+        converged=_filtered(loadflow_results.converged, in_timestep),
+        va_diff_results=_filtered(loadflow_results.va_diff_results, in_timestep),
+        cascade_results=_filtered(loadflow_results.cascade_results, in_timestep),
         # The connectivity table has no timestep column, it is kept as it is
         connectivity_result=loadflow_results.connectivity_result,
-        **_filter_limit_violations(loadflow_results, pl.col("timestep") == timestep),
+        **_filter_limit_violations(loadflow_results, in_timestep),
         warnings=loadflow_results.warnings,
     )
 
@@ -372,43 +361,34 @@ def subset_contingencies_polars(loadflow_results: LoadflowResultsPolars, conting
     LoadflowResultsPolars
         The loadflow results for the selected contingencies.
     """
+    in_contingencies = pl.col("contingency").is_in(contingencies)
     return LoadflowResultsPolars(
         job_id=loadflow_results.job_id,
-        branch_results=loadflow_results.branch_results.filter(pl.col("contingency").is_in(contingencies)),
+        branch_results=_filtered(loadflow_results.branch_results, in_contingencies),
         branch_limits=loadflow_results.branch_limits,
-        node_results=loadflow_results.node_results.filter(pl.col("contingency").is_in(contingencies)),
-        regulating_element_results=loadflow_results.regulating_element_results.filter(
-            pl.col("contingency").is_in(contingencies)
-        ),
-        converged=loadflow_results.converged.filter(pl.col("contingency").is_in(contingencies)),
-        va_diff_results=loadflow_results.va_diff_results.filter(pl.col("contingency").is_in(contingencies)),
-        cascade_results=(
-            loadflow_results.cascade_results.filter(pl.col("contingency").is_in(contingencies))
-            if loadflow_results.cascade_results is not None
-            else None
-        ),
-        connectivity_result=(
-            loadflow_results.connectivity_result.filter(pl.col("contingency").is_in(contingencies))
-            if loadflow_results.connectivity_result is not None
-            else None
-        ),
-        **_filter_limit_violations(loadflow_results, pl.col("contingency").is_in(contingencies)),
+        node_results=_filtered(loadflow_results.node_results, in_contingencies),
+        regulating_element_results=_filtered(loadflow_results.regulating_element_results, in_contingencies),
+        converged=_filtered(loadflow_results.converged, in_contingencies),
+        va_diff_results=_filtered(loadflow_results.va_diff_results, in_contingencies),
+        cascade_results=_filtered(loadflow_results.cascade_results, in_contingencies),
+        connectivity_result=_filtered(loadflow_results.connectivity_result, in_contingencies),
+        **_filter_limit_violations(loadflow_results, in_contingencies),
         warnings=loadflow_results.warnings,
     )
 
 
 def extract_branch_results_polars(
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars],
+    branch_results: pl.LazyFrame,
     timestep: int,
     contingencies: list[str],
-    monitored_branches: list[GridElement],
+    monitored_branches: Sequence[GridElement],
     basecase: str,
 ) -> tuple[Float[np.ndarray, " n_branches_monitored"], Float[np.ndarray, " n_contingencies n_branches_monitored"]]:
     """Extract the branch results for a specific timestep.
 
     Parameters
     ----------
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars],
+    branch_results: pl.LazyFrame,
         The branch results dataframe to extract the branch results from.
     timestep : int
         The selected timestep to pull from the loadflow results.
@@ -486,10 +466,10 @@ def extract_branch_results_polars(
 
 
 def extract_node_matrices_polars(
-    node_results: patpl.LazyFrame[NodeResultSchemaPolars],
+    node_results: pl.LazyFrame,
     timestep: int,
     contingencies: list[str],
-    monitored_nodes: list[GridElement],
+    monitored_nodes: Sequence[GridElement],
     basecase: str = "BASECASE",
 ) -> tuple[
     Float[np.ndarray, " n_nodes_monitored"],
@@ -501,7 +481,7 @@ def extract_node_matrices_polars(
 
     Parameters
     ----------
-    node_results: patpl.LazyFrame[NodeResultSchemaPolars],
+    node_results: pl.LazyFrame,
         The node results polars dataframe to extract the node results from.
     timestep : int
         The selected timestep to pull from the loadflow results.
@@ -530,25 +510,25 @@ def extract_node_matrices_polars(
     if (n_monitored_nodes == 0) or (n_contingencies == 0 and basecase is None):
         # If there are no monitored nodes, return empty arrays
         return (
-            np.full(n_monitored_nodes, dtype=float),
-            np.full(n_monitored_nodes, dtype=float),
-            np.full((n_contingencies, n_monitored_nodes), dtype=float),
-            np.full((n_contingencies, n_monitored_nodes), dtype=float),
+            np.full(n_monitored_nodes, np.nan, dtype=float),
+            np.full(n_monitored_nodes, np.nan, dtype=float),
+            np.full((n_contingencies, n_monitored_nodes), np.nan, dtype=float),
+            np.full((n_contingencies, n_monitored_nodes), np.nan, dtype=float),
         )
 
     # Get the node results for the given job_id and timestep
     contingency_df = pl.LazyFrame({"contingency": [basecase, *contingencies]})
     all_cases_df = contingency_df.join(pl.LazyFrame({"element": [elem.id for elem in monitored_nodes]}), how="cross")
-    node_results = all_cases_df.join(
+    timestep_results = all_cases_df.join(
         node_results.filter(pl.col("timestep") == timestep).select(["contingency", "element", "vm", "va"]),
         on=["contingency", "element"],
         how="left",
     )
-    v_n0 = node_results.filter(pl.col("contingency") == basecase).select(["vm", "va"]).collect()
+    v_n0 = timestep_results.filter(pl.col("contingency") == basecase).select(["vm", "va"]).collect()
     vm_n0 = v_n0["vm"].to_numpy()
     va_n0 = v_n0["va"].to_numpy()
 
-    v_n1 = node_results.filter(pl.col("contingency") != basecase).select(["vm", "va"]).collect()
+    v_n1 = timestep_results.filter(pl.col("contingency") != basecase).select(["vm", "va"]).collect()
     vm_n1 = v_n1["vm"].to_numpy()
     va_n1 = v_n1["va"].to_numpy()
     # reshape the results to have the contingencies as first dimension
@@ -591,6 +571,8 @@ def extract_solver_matrices_polars(
     assert basecase is not None, "No basecase contingency found in the N-1 definition."
     contingency_order = [cont.id for cont in nminus1_definition.contingencies if not cont.is_basecase()]
 
+    assert loadflow_results.converged is not None, "Loadflow results without convergence information"
+    assert loadflow_results.branch_results is not None, "Loadflow results without branch results"
     # Only consider the selected timestep
     timestep_filter = pl.col("timestep") == timestep
     # For n-1 results, only consider non-basecase contingencies
@@ -651,6 +633,8 @@ def extract_worst_case_branch_results_polars(
     basecase = next((cont for cont in nminus1_definition.contingencies if cont.is_basecase()), None)
     assert basecase is not None, "No basecase contingency found in the N-1 definition."
 
+    assert loadflow_results.converged is not None, "Loadflow results without convergence information"
+    assert loadflow_results.branch_results is not None, "Loadflow results without branch results"
     timestep_filter = pl.col("timestep") == timestep
     usable_status = list(ConvergenceStatus.converged_values())
     usable_contingencies = loadflow_results.converged.filter(

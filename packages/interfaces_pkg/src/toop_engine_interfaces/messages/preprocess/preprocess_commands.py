@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
+from beartype.typing import Any, Literal, Optional, TypeAlias, Union
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 from toop_engine_interfaces.types import LimitCase
 
@@ -238,7 +238,7 @@ class BaseImporterParameters(BaseModel):
     For instance a .uct for UCTE data or a .zip for CGMES data.
     """
 
-    data_type: Final[GridModelType]
+    data_type: GridModelType
     """The type of data that is being imported.
 
     This will determine the importer that is used to load the data."""

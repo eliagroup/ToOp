@@ -12,9 +12,11 @@ them globally unique.
 """
 
 import pandas as pd
-from beartype.typing import Optional, Union
+from beartype.typing import Optional, TypeVar, Union
 
 SEPARATOR = "%%"
+
+PandasIdsType = TypeVar("PandasIdsType", pd.Index, pd.Series)
 
 
 def get_globally_unique_id(elem_id: Union[str, int], elem_type: Optional[str]) -> str:
@@ -63,22 +65,22 @@ def parse_globally_unique_id(globally_unique_id: str) -> tuple[int, str]:
     return int(elem_id), elem_type
 
 
-def get_globally_unique_id_from_index(element_idx: pd.Index | pd.Series, element_type: str) -> pd.Index | pd.Series:
-    """Parse a series of globally unique ids into a dataframe
+def get_globally_unique_id_from_index(element_idx: PandasIdsType, element_type: str) -> PandasIdsType:
+    """Get globally unique ids from a pandas Index or Series of element ids
 
     Parameters
     ----------
     element_idx : pd.Index | pd.Series
-        The index of the element table
+        The index of the element table, or a series holding element table ids
     element_type : str
         The type of the element table (e.g. "bus", "line", etc.)
 
     Returns
     -------
-    pd.Index
-        The index with added table name as prefix to make it globally unique
+    pd.Index | pd.Series
+        The ids with the table name as suffix to make them globally unique, same container type as the input
     """
-    globally_unique_ids = element_idx.astype(str) + SEPARATOR + element_type
+    globally_unique_ids: PandasIdsType = element_idx.astype(str) + SEPARATOR + element_type
     return globally_unique_ids
 
 
@@ -95,13 +97,13 @@ def parse_globally_unique_id_series(globally_unique_ids: pd.Series) -> pd.DataFr
     pd.DataFrame
         A dataframe with the id, type and name of the elements
     """
-    parsed_ids = globally_unique_ids.str.split(SEPARATOR, expand=True)
+    parsed_ids: pd.DataFrame = globally_unique_ids.str.split(SEPARATOR, expand=True)
     parsed_ids.columns = ["id", "type"]
     parsed_ids["id"] = parsed_ids["id"].astype(int)
     return parsed_ids
 
 
-def table_id(globally_unique_id: str) -> Union[int, str]:
+def table_id(globally_unique_id: str) -> int:
     """Get the id in the pandapower table from a globally unique id
 
     Parameters
@@ -111,7 +113,7 @@ def table_id(globally_unique_id: str) -> Union[int, str]:
 
     Returns
     -------
-    Union[int, str]
+    int
         The id in the pandapower table
     """
     elem_id, _ = parse_globally_unique_id(globally_unique_id)

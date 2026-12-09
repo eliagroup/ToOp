@@ -204,8 +204,10 @@ model {
       switchUpdate = schema 'Node-breaker updates' {
         link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.node_breaker_update 'node_breaker_update'
         description '
-          A flat list of grid model switch ids with their new open/closed state,
-          plus the PSTs with the tap their phase tap changer is set to.
+          A flat list of grid model switch ids with their new open/closed state
+          and their role (busbar disconnector, coupler, breaker or asset
+          disconnector), plus the PSTs with the tap their phase tap changer is
+          set to.
           Each change points to metadata: the local action,
           disconnection or PST setpoint of the action set it comes from, or a
           human, and the station name and voltage level if known. Also describes

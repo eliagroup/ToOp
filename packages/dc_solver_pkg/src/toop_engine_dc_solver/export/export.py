@@ -60,13 +60,22 @@ def _get_changed_bus_groups_from_action_indices(
     Raises
     ------
     ValueError
-        If any action index is negative or beyond the available range.
+        If any action index is negative or beyond the available range, or two actions change the same bus group, so
+        the topology would describe two states of one station.
     """
     changed_bus_groups: list[SimplifiedBusGroup] = []
+    action_by_bus_group: dict[str, int] = {}
     for action_index in actions:
         if action_index < 0 or action_index >= len(action_set.local_actions):
             raise ValueError(f"Action index {action_index} is out of bounds for the action set")
-        changed_bus_groups.append(action_set.local_actions[action_index])
+        changed_bus_group = action_set.local_actions[action_index]
+        if changed_bus_group.bus_group_id in action_by_bus_group:
+            raise ValueError(
+                f"Local actions {action_by_bus_group[changed_bus_group.bus_group_id]} and {action_index} both change "
+                f"bus group {changed_bus_group.bus_group_id}, a topology can only change a bus group once"
+            )
+        action_by_bus_group[changed_bus_group.bus_group_id] = action_index
+        changed_bus_groups.append(changed_bus_group)
     return changed_bus_groups
 
 
@@ -166,7 +175,8 @@ def get_node_breaker_updates_from_local_actions(action_set: ActionSet, actions: 
     Raises
     ------
     ValueError
-        If an action index is out of bounds or a local action changes no switch.
+        If an action index is out of bounds, two actions change the same bus group, or a local action changes no
+        switch.
     """
     changed_bus_groups = _get_changed_bus_groups_from_action_indices(action_set=action_set, actions=actions)
     switch_updates = [
@@ -312,8 +322,9 @@ def get_node_breaker_updates_from_action_set(
     Raises
     ------
     ValueError
-        If an action or disconnection index is out of bounds, a local action changes no switch, neither end of a
-        disconnected branch has a breaker in an asset bay, or the PST setpoints do not fit the controllable PSTs.
+        If an action or disconnection index is out of bounds, two actions change the same bus group, a local action
+        changes no switch, neither end of a disconnected branch has a breaker in an asset bay, or the PST setpoints do
+        not fit the controllable PSTs.
     """
     local_action_updates = get_node_breaker_updates_from_local_actions(action_set=action_set, actions=actions)
     disconnection_updates = get_node_breaker_updates_from_disconnections(

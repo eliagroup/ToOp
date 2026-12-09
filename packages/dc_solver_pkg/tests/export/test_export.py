@@ -222,6 +222,12 @@ def test_get_node_breaker_updates_from_pst_setpoints_returns_an_empty_update_whe
     assert result.metadata.empty
 
 
+def test_get_node_breaker_updates_from_pst_setpoints_accepts_the_lowest_and_highest_tap_of_each_pst() -> None:
+    result = get_node_breaker_updates_from_pst_setpoints(action_set=_pst_action_set(), pst_setpoints=[-5, 10])
+
+    assert result.pst_updates["tap"].tolist() == [-5, 10]
+
+
 def test_get_node_breaker_updates_from_pst_setpoints_raises_when_count_differs_from_controllable_psts() -> None:
     with pytest.raises(ValueError, match="Number of PST setpoints must match number of controllable PSTs"):
         get_node_breaker_updates_from_pst_setpoints(action_set=_pst_action_set(), pst_setpoints=[1])
@@ -366,6 +372,21 @@ def test_get_node_breaker_updates_from_action_set_names_the_role_of_each_switch(
     assert role_by_switch
     assert set(role_by_switch) <= busbar_disconnector_ids
     assert set(role_by_switch.values()) == {"busbar_disconnector"}
+
+
+@pytest.mark.parametrize("second_action", [1, 2], ids=["same-action-twice", "other-action-of-the-same-bus-group"])
+def test_get_node_breaker_updates_from_local_actions_raises_when_two_actions_change_the_same_bus_group(
+    basic_node_breaker_topology, second_action: int
+) -> None:
+    action_set = _split_and_disconnection_action_set(basic_node_breaker_topology)
+    split_action = action_set.local_actions[1]
+    other_split_action = split_action.model_copy(
+        update={"branch_switching_table": np.array([[True, True, False], [False, False, True]], dtype=bool)}
+    )
+    action_set = action_set.model_copy(update={"local_actions": [*action_set.local_actions, other_split_action]})
+
+    with pytest.raises(ValueError, match=f"bus group {split_action.bus_group_id}"):
+        get_node_breaker_updates_from_local_actions(action_set=action_set, actions=[1, second_action])
 
 
 def test_get_node_breaker_updates_from_action_set_points_a_shared_switch_to_the_disconnection(

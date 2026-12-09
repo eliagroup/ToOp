@@ -10,6 +10,7 @@
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from warnings import deprecated
 
 from beartype.typing import Literal, Optional, Union
 from pydantic import (
@@ -20,6 +21,7 @@ from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.types import MetricType
 
 
+@deprecated("We only support Powsybl and will remove this enum in the future.")
 class Framework(str, Enum):
     """The grid modelling framework in use with the data. pypowsybl is the only supported framework."""
 

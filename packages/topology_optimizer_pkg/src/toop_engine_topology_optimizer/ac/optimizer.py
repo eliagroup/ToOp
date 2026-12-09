@@ -108,6 +108,8 @@ def raise_if_base_case_not_converged(loadflow: LoadflowResultsPolars, base_case_
     base_case_statuses = (
         loadflow.converged.filter(pl.col("contingency") == base_case_id).select("status").collect()["status"].to_list()
     )
+    # The base case can have one row per synchronous component. It passes if any of them converged, so a failing
+    # island does not stop the optimization while the main component converged.
     if ConvergenceStatus.CONVERGED.value not in base_case_statuses:
         raise AcNotConvergedError(
             f"Initial AC loadflow did not converge in the base case {base_case_id!r}: statuses {base_case_statuses}"

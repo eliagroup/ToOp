@@ -23,6 +23,7 @@ from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 from toop_engine_interfaces.stored_action_set import load_action_set_fs
 from toop_engine_topology_optimizer.ac.optimizer import (
     AcNotConvergedError,
+    raise_if_base_case_not_converged,
     DcStoppedWithoutResultsError,
     initialize_optimization,
     make_runner,
@@ -675,3 +676,36 @@ def test_process_remaining_results_sends_each_topology() -> None:
     assert len(returned_results) == 3
     assert optimizer_data.store_loadflow_fn.call_count == 3
     assert len(results) == 3
+
+
+def _loadflow_with_convergence(contingencies: list[str], statuses: list[str]) -> LoadflowResultsPolars:
+    converged = pl.LazyFrame(
+        {"timestep": [0] * len(contingencies), "contingency": contingencies, "status": statuses},
+    )
+    return LoadflowResultsPolars(job_id="job", converged=converged)
+
+
+def test_raise_if_base_case_not_converged_raises_when_the_base_case_failed() -> None:
+    loadflow = _loadflow_with_convergence(["BASECASE", "C1"], ["MAX_ITERATION_REACHED", "CONVERGED"])
+
+    with pytest.raises(AcNotConvergedError, match="did not converge in the base case 'BASECASE'"):
+        raise_if_base_case_not_converged(loadflow, "BASECASE")
+
+
+def test_raise_if_base_case_not_converged_passes_when_any_base_case_row_converged() -> None:
+    loadflow = _loadflow_with_convergence(["BASECASE", "BASECASE", "C1"], ["FAILED", "CONVERGED", "FAILED"])
+
+    raise_if_base_case_not_converged(loadflow, "BASECASE")
+
+
+def test_raise_if_base_case_not_converged_raises_when_the_base_case_is_missing() -> None:
+    loadflow = _loadflow_with_convergence(["C1"], ["CONVERGED"])
+
+    with pytest.raises(AcNotConvergedError):
+        raise_if_base_case_not_converged(loadflow, "BASECASE")
+
+
+def test_raise_if_base_case_not_converged_passes_without_a_base_case_id() -> None:
+    loadflow = _loadflow_with_convergence(["C1"], ["FAILED"])
+
+    raise_if_base_case_not_converged(loadflow, None)

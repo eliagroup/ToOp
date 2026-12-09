@@ -564,7 +564,7 @@ class PowsyblRunner:
     def store_nminus1_definition(self, nminus1_definition: Nminus1Definition) -> None:
         """Store the N-1 definition in the loadflow runner.
 
-        This needs to reference the grid data.
+        Note that the N-1 definition needs to correspond to the grid file.
         """
         self.nminus1_definition = nminus1_definition
         _ = self._refresh_branch_limit_cache()
@@ -583,7 +583,7 @@ class PowsyblRunner:
     def store_action_set(self, action_set: ActionSet) -> None:
         """Store the action set in the loadflow runner.
 
-        This needs to reference the grid data.
+        Note that the action set needs to correspond to the grid file.
         """
         self.action_set = action_set
 

@@ -22,6 +22,7 @@ from qdax.core.emitters.standard_emitters import EmitterState
 from toop_engine_dc_solver.jax.types import SolverConfig
 from toop_engine_dc_solver.preprocess.convert_to_jax import DynamicInformationStats
 from toop_engine_interfaces.types import MetricType
+from toop_engine_topology_optimizer.dc.distributed import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.initialization import (
     JaxOptimizerData,
     algo_setup,
@@ -365,10 +366,10 @@ def extract_topologies(optimizer_data: OptimizerData) -> list[Topology]:
 
     # Get grid_model_low_tap if nodal injection information is available
     nodal_inj_info = optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information
-    grid_model_low_tap = nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None
-    if grid_model_low_tap is not None and optimizer_data.start_params.loadflow_solver_config.distributed:
-        # The distributed epoch replicates the dynamic information on every device
-        grid_model_low_tap = grid_model_low_tap[0]
+    grid_model_low_tap = first_device_copy(
+        nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None,
+        optimizer_data.start_params.loadflow_solver_config.distributed,
+    )
 
     topologies = summarize_repo(
         optimizer_data.jax_data.repertoire,

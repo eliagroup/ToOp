@@ -31,6 +31,7 @@ from toop_engine_dc_solver.jax.types import (
     int_max,
 )
 from toop_engine_interfaces.types import MetricType
+from toop_engine_topology_optimizer.dc.distributed import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import (
     Genotype,
     deduplicate_genotypes,
@@ -344,9 +345,7 @@ def filter_repo(
     DiscreteMapElitesRepertoire
         The reduced repertoire with only valid and deduplicated topologies.
     """
-    distributed = len(repertoire.fitnesses.shape) > 1
-    if distributed:
-        repertoire = repertoire[0]
+    repertoire = first_device_copy(repertoire, distributed=len(repertoire.fitnesses.shape) > 1)
 
     assert len(repertoire.fitnesses.shape) == 1, "Wrong shape on repertoire"
     # Deduplicate the repertoire and remove invalid entries

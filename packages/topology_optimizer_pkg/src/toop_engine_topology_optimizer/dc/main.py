@@ -43,6 +43,7 @@ from fsspec.implementations.local import LocalFileSystem
 from pydantic import BaseModel, Field
 from tensorboardX import SummaryWriter
 from toop_engine_interfaces.types import MetricType
+from toop_engine_topology_optimizer.dc.distributed import first_device_copy
 from toop_engine_topology_optimizer.dc.ga_helpers import (
     EmitterState,
     init_running_means,
@@ -172,10 +173,9 @@ def write_summary(
     # Here we assume that contingency_ids are the same for all topos in the repertoire
     contingency_ids = optimizer_data.solver_configs[0].contingency_ids
     nodal_inj_info = optimizer_data.jax_data.dynamic_informations[0].nodal_injection_information
-    grid_model_low_tap = nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None
-    if grid_model_low_tap is not None and cli_args.lf_config.distributed:
-        # The distributed epoch replicates the dynamic information on every device
-        grid_model_low_tap = grid_model_low_tap[0]
+    grid_model_low_tap = first_device_copy(
+        nodal_inj_info.grid_model_low_tap if nodal_inj_info is not None else None, cli_args.lf_config.distributed
+    )
     summary = summarize(
         repertoire=repertoire,
         emitter_state=emitter_state,
@@ -289,16 +289,8 @@ def main(
             optimizer_data = run_epoch(optimizer_data)
 
             with jax.default_device(jax.devices("cpu")[0]):
-                repertoire = (
-                    jax.tree_util.tree_map(lambda x: x[0], optimizer_data.jax_data.repertoire)
-                    if args.lf_config.distributed
-                    else optimizer_data.jax_data.repertoire
-                )
-                emitter_state = (
-                    jax.tree_util.tree_map(lambda x: x[0], optimizer_data.jax_data.emitter_state)
-                    if args.lf_config.distributed
-                    else optimizer_data.jax_data.emitter_state
-                )
+                repertoire = first_device_copy(optimizer_data.jax_data.repertoire, args.lf_config.distributed)
+                emitter_state = first_device_copy(optimizer_data.jax_data.emitter_state, args.lf_config.distributed)
 
                 fitness, metrics = get_repertoire_metrics(repertoire, args.ga_config.observed_metrics)
                 log_tensorboard(fitness, metrics, epoch, writer)
@@ -326,12 +318,8 @@ def main(
 
     final_results = partial_write_summary(
         optimizer_data,
-        jax.tree_util.tree_map(lambda x: x[0], optimizer_data.jax_data.repertoire)
-        if args.lf_config.distributed
-        else optimizer_data.jax_data.repertoire,
-        jax.tree_util.tree_map(lambda x: x[0], optimizer_data.jax_data.emitter_state)
-        if args.lf_config.distributed
-        else optimizer_data.jax_data.emitter_state,
+        first_device_copy(optimizer_data.jax_data.repertoire, args.lf_config.distributed),
+        first_device_copy(optimizer_data.jax_data.emitter_state, args.lf_config.distributed),
         iteration=epoch,
         final_results=True,
     )

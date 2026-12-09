@@ -31,7 +31,7 @@ from toop_engine_dc_solver.jax.types import (
     int_max,
 )
 from toop_engine_interfaces.types import MetricType
-from toop_engine_topology_optimizer.dc.distributed import first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import (
     Genotype,
     deduplicate_genotypes,

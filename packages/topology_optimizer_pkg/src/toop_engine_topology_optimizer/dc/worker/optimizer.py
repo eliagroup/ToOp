@@ -22,7 +22,7 @@ from qdax.core.emitters.standard_emitters import EmitterState
 from toop_engine_dc_solver.jax.types import SolverConfig
 from toop_engine_dc_solver.preprocess.convert_to_jax import DynamicInformationStats
 from toop_engine_interfaces.types import MetricType
-from toop_engine_topology_optimizer.dc.distributed import first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.initialization import (
     JaxOptimizerData,
     algo_setup,

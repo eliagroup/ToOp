@@ -6,7 +6,7 @@
 # Mozilla Public License, version 2.0
 
 import jax.numpy as jnp
-from toop_engine_topology_optimizer.dc.distributed import first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 
 
 def test_first_device_copy_takes_the_first_copy_of_every_leaf_when_distributed() -> None:

@@ -37,8 +37,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import (
     DynamicInformationStats,
     extract_dynamic_information_stats,
 )
-from toop_engine_topology_optimizer.dc.distributed import first_device_copy
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
+from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter, first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )

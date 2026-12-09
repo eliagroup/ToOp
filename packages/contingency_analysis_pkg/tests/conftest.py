@@ -20,7 +20,6 @@ import pandera
 import polars as pl
 import pypowsybl
 import pytest
-import ray
 from beartype.typing import Generator, Optional
 from docker.client import DockerClient
 from docker.models.containers import Container
@@ -48,22 +47,6 @@ from toop_engine_interfaces.loadflow_results_polars import (
 )
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 from toop_engine_interfaces.types import OperationalLimit
-
-
-@pytest.fixture(scope="module")
-def init_ray(worker_id) -> Generator[bool, None, None]:
-    path_to_ray_tmp = Path("/tmp") / f"tr-{worker_id}"
-    path_to_ray_tmp.mkdir(parents=True, exist_ok=True)
-    ray.init(
-        _temp_dir=str(path_to_ray_tmp),
-        ignore_reinit_error=True,
-        include_dashboard=False,
-        namespace=f"pytest-{os.environ.get('PYTEST_XDIST_WORKER', 'local')}",
-        # optional (works too): _temp_dir=str(ray_tmp),
-    )
-    # Return a dummy bool so it can be used as a fixture on only those tests that need ray, autouse is a bit overkill
-    yield True
-    ray.shutdown()
 
 
 @pytest.fixture(scope="session")

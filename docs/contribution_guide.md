@@ -249,7 +249,7 @@ Know what a test costs before you add it:
 - **Pure unit tests** (plain functions, small arrays, case14) should run in well under a second. Prefer this tier.
 - **JAX tests** pay compilation on first call. Reuse compiled shapes and avoid parametrizing over many shapes.
   Set `JAX_PLATFORMS=cpu` without a GPU.
-- **Service tests** need Docker (Kafka, Ray). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
+- **Service tests** need Docker (Kafka). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
 - Give slow tests an explicit `@pytest.mark.timeout(...)`.
 
 Coverage must stay above 90% (`.coveragerc`). Treat it as a signal for untested behaviour, not as a target to hit with

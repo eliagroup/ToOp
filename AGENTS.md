@@ -16,7 +16,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
   - **Numerics:** JAX + Equinox + jaxtyping (DC solver), Polars / pandas + Pandera (tabular results).
   - **Grid backend:** pypowsybl (UCTE, CGMES, XIIDM import and AC loadflow). pandapower support was dropped
     (ADR-024); the last line with it is the `release/pandapower-support` branch.
-  - **Orchestration:** Kafka workers (DC optimizer, AC validator), Ray for parallel AC analysis.
+  - **Orchestration:** Kafka workers (DC optimizer, AC validator); the AC N-1 analysis runs in parallel threads of the powsybl security analysis.
   - **Testing:** pytest with xdist, beartype runtime checks.
   - **Linting/Formatting/Typecheck:** Ruff (`ruff.toml`), ty, pre-commit.
 - **Architecture:** Monorepo of six packages in `packages/`, each with `src/toop_engine_<name>/` and `tests/`.

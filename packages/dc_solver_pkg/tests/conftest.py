@@ -27,7 +27,6 @@ import numpy as np
 import pandera
 import pypowsybl
 import pytest
-import ray
 import yaml
 from beartype.typing import Generator
 from docker import DockerClient
@@ -121,22 +120,6 @@ config = pandera.config.PanderaConfig(
     validation_enabled=True, validation_depth=pandera.config.ValidationDepth.SCHEMA_AND_DATA
 )
 pandera.config.reset_config_context(config)
-
-
-@pytest.fixture(scope="module")
-def init_ray(worker_id) -> Generator[bool, None, None]:
-    path_to_ray_tmp = Path("/tmp") / f"tr-{worker_id}"
-    path_to_ray_tmp.mkdir(parents=True, exist_ok=True)
-    ray.init(
-        _temp_dir=str(path_to_ray_tmp),
-        ignore_reinit_error=True,
-        include_dashboard=False,
-        namespace=f"pytest-{os.environ.get('PYTEST_XDIST_WORKER', 'local')}",
-        # optional (works too): _temp_dir=str(ray_tmp),
-    )
-    # Return a dummy bool so it can be used as a fixture on only those tests that need ray, autouse is a bit overkill
-    yield True
-    ray.shutdown()
 
 
 @pytest.fixture(scope="session")

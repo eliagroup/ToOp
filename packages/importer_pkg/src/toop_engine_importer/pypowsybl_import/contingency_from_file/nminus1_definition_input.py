@@ -69,8 +69,9 @@ def _get_grid_element_names(network: Network) -> dict[str, str]:
         elif element_type == "TIE_LINE" and "elementName_1" in elements:
             element_names = element_names.where(elements["elementName_1"].isna(), ids)
         names.append(element_names)
-    names = pd.concat(names)
-    return names[names != ""].to_dict()
+    all_names = pd.concat(names)
+    named: dict[str, str] = all_names[all_names != ""].to_dict()
+    return named
 
 
 def _get_outage_name(

@@ -283,9 +283,8 @@ def test_get_node_breaker_updates_from_action_set_combines_switch_and_pst_tap_up
     ]
 
 
-def test_get_node_breaker_updates_from_action_set_points_each_change_to_where_it_comes_from(
-    basic_node_breaker_topology,
-) -> None:
+def _split_and_disconnection_action_set(basic_node_breaker_topology: list) -> ActionSet:
+    """An action set whose local action 1 splits a station and whose disconnection 1 opens the breaker of L8."""
     starting_bus_groups = simplify_stations(basic_node_breaker_topology)
     starting_bus_group = starting_bus_groups[0].model_copy(
         update={
@@ -313,6 +312,13 @@ def test_get_node_breaker_updates_from_action_set_points_each_change_to_where_it
         hvdc_ranges=[],
         local_actions=[starting_bus_group, changed_bus_group],
     )
+    return action_set
+
+
+def test_get_node_breaker_updates_from_action_set_points_each_change_to_where_it_comes_from(
+    basic_node_breaker_topology,
+) -> None:
+    action_set = _split_and_disconnection_action_set(basic_node_breaker_topology)
     action_switch_ids = get_node_breaker_updates_from_local_actions(action_set=action_set, actions=[1]).switch_updates[
         "grid_model_id"
     ]
@@ -339,6 +345,27 @@ def test_get_node_breaker_updates_from_action_set_points_each_change_to_where_it
         "pst-1": ("pst_setpoint", 0, None, None),
         "pst-2": ("pst_setpoint", 1, None, None),
     }
+
+
+def test_get_node_breaker_updates_from_action_set_names_the_role_of_each_switch(basic_node_breaker_topology) -> None:
+    action_set = _split_and_disconnection_action_set(basic_node_breaker_topology)
+    (starting_bus_group,) = action_set.simplified_starting_bus_groups
+    coupler_ids = {coupler.grid_model_id for coupler in starting_bus_group.couplers}
+    busbar_disconnector_ids = {
+        switch_id
+        for connection in starting_bus_group.branch_connections
+        if connection.asset_bay is not None
+        for switch_id in connection.asset_bay.busbar_disconnector_grid_model_id.values()
+    }
+
+    result = get_node_breaker_updates_from_action_set(action_set=action_set, actions=[1], disconnections=[1])
+
+    role_by_switch = dict(zip(result.switch_updates["grid_model_id"], result.switch_updates["role"], strict=True))
+    assert role_by_switch.pop("L82_BREAKER") == "breaker"
+    assert {role_by_switch.pop(coupler_id) for coupler_id in coupler_ids & set(role_by_switch)} == {"coupler"}
+    assert role_by_switch
+    assert set(role_by_switch) <= busbar_disconnector_ids
+    assert set(role_by_switch.values()) == {"busbar_disconnector"}
 
 
 def test_get_node_breaker_updates_from_action_set_points_a_shared_switch_to_the_disconnection(

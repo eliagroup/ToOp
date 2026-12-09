@@ -46,7 +46,7 @@ def test_get_coupler_switch_diffs(basic_node_breaker_topology):
         starting_bus_group=starting_station,
     )
 
-    assert result == [{"grid_model_id": "VL4_BREAKER", "open": True}]
+    assert result == [{"grid_model_id": "VL4_BREAKER", "open": True, "role": "coupler"}]
 
 
 def test_get_asset_switch_diffs(basic_node_breaker_topology):
@@ -69,8 +69,8 @@ def test_get_asset_switch_diffs(basic_node_breaker_topology):
     )
 
     assert result == [
-        {"grid_model_id": "L42_DISCONNECTOR_3_0", "open": True},
-        {"grid_model_id": "L42_DISCONNECTOR_3_1", "open": False},
+        {"grid_model_id": "L42_DISCONNECTOR_3_0", "open": True, "role": "busbar_disconnector"},
+        {"grid_model_id": "L42_DISCONNECTOR_3_1", "open": False, "role": "busbar_disconnector"},
     ]
 
 
@@ -121,7 +121,7 @@ def test_get_asset_switch_diffs_allows_multiple_active_busbars(basic_node_breake
         starting_bus_group=starting_station,
     )
 
-    assert result == [{"grid_model_id": "L42_DISCONNECTOR_3_1", "open": True}]
+    assert result == [{"grid_model_id": "L42_DISCONNECTOR_3_1", "open": True, "role": "busbar_disconnector"}]
 
 
 def test_get_changing_switches_from_changed_stations_matches_network_diff(
@@ -163,7 +163,12 @@ def test_get_changing_switches_from_changed_stations_matches_network_diff(
     )
 
     SwitchUpdateSchema.validate(result)
-    assert result.reset_index(drop=True).equals(expected.reset_index(drop=True))
+    assert result.drop(columns="role").reset_index(drop=True).equals(expected.reset_index(drop=True))
+    coupler_ids = {coupler.grid_model_id for coupler in changed_station.couplers}
+    assert result["role"].tolist() == [
+        "coupler" if switch_id in coupler_ids else "busbar_disconnector" for switch_id in result["grid_model_id"]
+    ]
+    assert "coupler" in result["role"].tolist()
 
 
 def test_get_changing_switches_from_changed_bus_groups_raises_when_a_bus_group_changes_no_switch(

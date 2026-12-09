@@ -80,4 +80,5 @@ def test_get_changing_switches_from_disconnections_matches_network_diff(
 
     SwitchUpdateSchema.validate(result)
     expected_disconnection_switches = expected.loc[expected["grid_model_id"] == "L82_BREAKER"]
-    assert result.reset_index(drop=True).equals(expected_disconnection_switches.reset_index(drop=True))
+    assert result.drop(columns="role").reset_index(drop=True).equals(expected_disconnection_switches.reset_index(drop=True))
+    assert result["role"].tolist() == ["breaker"]

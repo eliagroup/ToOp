@@ -382,18 +382,19 @@ def _get_switch_updates_from_bus_group_ids(
             raise ValueError(f"Changed station {station_id} not found in starting stations.")
         starting_station = starting_bus_group_lookup[station_id]
         changed_station = changed_bus_group_lookup.get(station_id, starting_station)
-        diff_switches.extend(
-            _get_coupler_switch_diffs(
+        station_diff_switches = [
+            *_get_coupler_switch_diffs(
                 changed_bus_group=changed_station,
                 starting_bus_group=starting_station,
-            )
-        )
-        diff_switches.extend(
-            _get_asset_switch_diffs(
+            ),
+            *_get_asset_switch_diffs(
                 changed_bus_group=changed_station,
                 starting_bus_group=starting_station,
-            )
-        )
+            ),
+        ]
+        if not station_diff_switches:
+            raise ValueError(f"Changed bus group {station_id} changes no switch compared to the starting bus group.")
+        diff_switches.extend(station_diff_switches)
 
     diff_switch_df = pd.DataFrame.from_records(diff_switches, columns=["grid_model_id", "open"])
     if diff_switch_df.empty:
@@ -433,8 +434,8 @@ def get_changing_switches_from_changed_bus_groups(
     Raises
     ------
     ValueError
-        If a changed bus group is duplicated, missing from the starting bus groups, or is structurally
-        incompatible with the reference bus group.
+        If a changed bus group is duplicated, missing from the starting bus groups, structurally incompatible with the
+        reference bus group, or changes no switch, e.g. because it equals the starting bus group.
     """
     starting_bus_group_lookup, changed_bus_group_lookup, ordered_changed_bus_group_ids = _resolve_changed_bus_groups(
         changed_bus_groups=changed_bus_groups,

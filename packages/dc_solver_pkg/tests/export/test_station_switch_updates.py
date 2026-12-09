@@ -164,3 +164,15 @@ def test_get_changing_switches_from_changed_stations_matches_network_diff(
 
     SwitchUpdateSchema.validate(result)
     assert result.reset_index(drop=True).equals(expected.reset_index(drop=True))
+
+
+def test_get_changing_switches_from_changed_bus_groups_raises_when_a_bus_group_changes_no_switch(
+    basic_node_breaker_topology,
+) -> None:
+    starting_bus_group = to_simplified_bus_group(basic_node_breaker_topology[0])
+
+    with pytest.raises(ValueError, match=f"Changed bus group {starting_bus_group.bus_group_id} changes no switch"):
+        get_changing_switches_from_changed_bus_groups(
+            changed_bus_groups=[starting_bus_group.model_copy(deep=True)],
+            starting_bus_groups=[starting_bus_group],
+        )

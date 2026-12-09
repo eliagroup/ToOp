@@ -18,16 +18,15 @@ import pytest
 from fsspec.implementations.dirfs import DirFileSystem
 from pypowsybl.network import Network
 from sqlmodel import Session
-from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
+from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_powsybl_from_fs
 from toop_engine_interfaces.folder_structure import POSTPROCESSING_PATHS
-from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
-from toop_engine_interfaces.stored_action_set import ActionSet, load_action_set_fs, random_actions
+from toop_engine_interfaces.stored_action_set import ActionSet, PSTRange, load_action_set_fs, random_actions
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology, create_session
 from toop_engine_topology_optimizer.ac.summary import (
-    changing_switches_to_orao_dict,
-    db_topology_to_changing_switches,
+    db_topology_to_node_breaker_updates,
     export_topology,
+    node_breaker_updates_to_orao_dict,
     write_summary,
 )
 from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
@@ -80,7 +79,7 @@ def _sample_topologies(
     rng_seed: int,
     n_topologies: int,
 ) -> list[ACOptimTopology]:
-    """Sample DB topologies from the stored action set until they trigger actual switch changes."""
+    """Sample DB topologies from the stored action set whose every action changes a switch."""
 
     rng = np.random.default_rng(rng_seed)
     sampled_topologies: list[ACOptimTopology] = []
@@ -117,9 +116,13 @@ def _sample_topologies(
             worst_k_contingency_cases=[],
             acceptance=True,
         )
-        # Keep only topologies that produce a non-empty switch diff on the grid.
-        switch_updates = db_topology_to_changing_switches(db_topology=topology, action_set=action_set)
-        if switch_updates.empty:
+        # random_actions can pick the unsplit action of a station, which the DC optimizer never stores and the export
+        # rejects because it changes no switch.
+        try:
+            db_topology_to_node_breaker_updates(db_topology=topology, action_set=action_set)
+        except ValueError as error:
+            if "changes no switch" not in str(error):
+                raise
             continue
 
         sampled_topologies.append(topology)
@@ -195,16 +198,16 @@ def _output_path(grid_root: Path, grid_file: GridFile, topology: ACOptimTopology
     )
 
 
-def test_changing_switches_to_orao_dict_formats_switch_updates(
+def test_node_breaker_updates_to_orao_dict_formats_switch_updates(
     complex_grid_summary_context: SummaryGridContext,
     stored_topologies: StoredTopologyContext,
 ) -> None:
-    switch_updates = db_topology_to_changing_switches(
+    node_breaker_updates = db_topology_to_node_breaker_updates(
         db_topology=stored_topologies.accepted_topologies[0],
         action_set=complex_grid_summary_context.action_set,
     )
 
-    result = changing_switches_to_orao_dict(switch_updates=switch_updates)
+    result = node_breaker_updates_to_orao_dict(node_breaker_updates=node_breaker_updates)
 
     expected_actions = [
         {
@@ -213,7 +216,7 @@ def test_changing_switches_to_orao_dict_formats_switch_updates(
             "switchId": switch_update["grid_model_id"],
             "open": bool(switch_update["open"]),
         }
-        for switch_update in switch_updates.to_dict(orient="records")
+        for switch_update in node_breaker_updates.switch_updates.to_dict(orient="records")
     ]
     assert result == {
         "forced-actions": {
@@ -225,25 +228,26 @@ def test_changing_switches_to_orao_dict_formats_switch_updates(
     }
 
 
-def test_db_topology_to_changing_switches_matches_direct_grid_computation(
+def test_db_topology_to_node_breaker_updates_matches_direct_export(
     complex_grid_summary_context: SummaryGridContext,
     stored_topologies: StoredTopologyContext,
 ) -> None:
     db_topology = stored_topologies.accepted_topologies[0]
 
-    result = db_topology_to_changing_switches(
+    result = db_topology_to_node_breaker_updates(
         db_topology=db_topology,
         action_set=complex_grid_summary_context.action_set,
     )
-    expected = get_changing_switches_from_action_set(
+    expected = get_node_breaker_updates_from_action_set(
         action_set=complex_grid_summary_context.action_set,
         actions=db_topology.actions,
         disconnections=db_topology.disconnections,
+        pst_setpoints=db_topology.pst_setpoints,
     )
 
-    SwitchUpdateSchema.validate(result)
-    assert not result.empty
-    assert result.reset_index(drop=True).equals(expected.reset_index(drop=True))
+    assert not result.switch_updates.empty
+    assert result.switch_updates.reset_index(drop=True).equals(expected.switch_updates.reset_index(drop=True))
+    assert result.pst_updates.empty
 
 
 def test_export_topology_writes_expected_json_for_grid(
@@ -260,7 +264,7 @@ def test_export_topology_writes_expected_json_for_grid(
         root_folder=complex_grid_summary_context.grid_file.grid_folder,
     )
 
-    expected_switch_updates = db_topology_to_changing_switches(
+    expected_node_breaker_updates = db_topology_to_node_breaker_updates(
         db_topology=db_topology,
         action_set=complex_grid_summary_context.action_set,
     )
@@ -271,7 +275,55 @@ def test_export_topology_writes_expected_json_for_grid(
     )
 
     assert output_path.exists()
-    assert json.loads(output_path.read_text()) == changing_switches_to_orao_dict(expected_switch_updates)
+    assert json.loads(output_path.read_text()) == node_breaker_updates_to_orao_dict(expected_node_breaker_updates)
+
+
+def test_export_topology_writes_pst_taps_of_topology_after_its_switch_changes(
+    complex_grid_summary_context: SummaryGridContext,
+    stored_topologies: StoredTopologyContext,
+) -> None:
+    action_set = complex_grid_summary_context.action_set.model_copy(
+        update={
+            "pst_ranges": [
+                PSTRange(
+                    id="pst-1",
+                    type="TWO_WINDINGS_TRANSFORMER",
+                    name="",
+                    kind="branch",
+                    starting_tap=0,
+                    low_tap=-5,
+                    high_tap=5,
+                )
+            ]
+        }
+    )
+    db_topology = stored_topologies.accepted_topologies[0].model_copy(update={"pst_setpoints": [-3]})
+
+    export_topology(
+        db_topology=db_topology,
+        action_set=action_set,
+        processed_gridfile_fs=complex_grid_summary_context.filesystem,
+        root_folder=complex_grid_summary_context.grid_file.grid_folder,
+    )
+
+    output_path = _output_path(
+        complex_grid_summary_context.grid_root,
+        complex_grid_summary_context.grid_file,
+        db_topology,
+    )
+    actions = json.loads(output_path.read_text())["forced-actions"]["preventive-actions-list"]["actions"]
+    switch_actions, pst_actions = actions[:-1], actions[-1:]
+    assert switch_actions
+    assert {action["type"] for action in switch_actions} == {"SWITCH"}
+    assert pst_actions == [
+        {
+            "type": "PHASE_TAP_CHANGER_TAP_POSITION",
+            "id": "Set phase tap of pst-1 to -3",
+            "transformerId": "pst-1",
+            "tapPosition": -3,
+            "relativeValue": False,
+        }
+    ]
 
 
 def test_write_summary_exports_only_accepted_topologies(
@@ -299,8 +351,8 @@ def test_write_summary_exports_only_accepted_topologies(
         for topology in stored_topologies.accepted_topologies
     ]
     expected_payloads = {
-        path: changing_switches_to_orao_dict(
-            db_topology_to_changing_switches(
+        path: node_breaker_updates_to_orao_dict(
+            db_topology_to_node_breaker_updates(
                 db_topology=topology,
                 action_set=complex_grid_summary_context.action_set,
             )

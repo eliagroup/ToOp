@@ -236,7 +236,13 @@ The *action set* holds all allowed actions of all relevant stations. Topologies 
 
 A remedial action that opens a branch. Only branches flagged as disconnectable may be disconnected.
 
-- **Code:** masks `*_disconnectable`; `disconnectable_branches`; `Topology.disconnections`; metric `disconnected_branches`.
+In a [node-breaker update](#node-breaker-update), a disconnection opens the breaker in the asset bay of each end of the
+branch. A disconnection can therefore only be exported if at least one end of the branch has a breaker in an asset bay
+of a bus group; otherwise the export fails. ToOp builds no asset bays for bus-breaker grids such as UCTE, so a topology
+with a disconnection cannot be exported there.
+
+- **Code:** masks `*_disconnectable`; `disconnectable_branches`; `Topology.disconnections`; metric `disconnected_branches`;
+  export: `get_changing_switches_from_disconnections`.
 
 ### Bridging branch
 
@@ -273,11 +279,12 @@ reassignment and coupler openings of one station), a disconnection or a PST setp
 there, or a human. It can also hold the name and voltage level of the station, for human changes as well. Every row
 has at least one change. When a local action and a disconnection change the same switch, the change points to the
 disconnection, which decides the state. Updates can be merged into one; a later update decides a switch or PST that
-several of them change.
+several of them change. Exports such as the ORAO summary are written from it.
 
 - **Code:** `NodeBreakerUpdate` with `AnnotatedSwitchUpdateSchema`, `AnnotatedPSTUpdateSchema` (column
   `metadata_index`) and `NodeBreakerUpdateMetadataSchema` (`origin` as a `ChangeOrigin`, `action_set_index`,
-  `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`.
+  `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`; from the action set with
+  `get_node_breaker_updates_from_action_set`.
 - **Variants in use:** *switch updates* (`SwitchUpdateSchema`) and *PST updates* (`PSTUpdateSchema`) for the changes
   without metadata.
 

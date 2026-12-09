@@ -150,6 +150,8 @@ class NodeBreakerUpdate(BaseModel):
         metadata_indices = set(self.metadata["metadata_index"].tolist())
         referenced_indices: set[int] = set()
         for name, changes in (("switch_updates", self.switch_updates), ("pst_updates", self.pst_updates)):
+            if changes["grid_model_id"].duplicated().any():
+                raise ValueError(f"{name} must contain at most one change per grid_model_id")
             change_indices = set(changes["metadata_index"].tolist())
             missing = sorted(change_indices - metadata_indices)
             if missing:

@@ -364,6 +364,7 @@ def test_extract_switching_distance_counts_switch_updates_of_node_breaker_update
             {
                 "grid_model_id": ["switch-1", "breaker-2"],
                 "open": [True, True],
+                "role": ["busbar_disconnector", "breaker"],
                 "metadata_index": [0, 1],
             }
         ),

@@ -81,7 +81,7 @@ from toop_engine_interfaces.nminus1_definition import (
     Nminus1Definition,
     load_nminus1_definition,
 )
-from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate, SwitchRole
 from toop_engine_interfaces.stored_action_set import ActionSet, PSTRange, load_action_set
 
 
@@ -146,12 +146,16 @@ def test_apply_topology_applies_exported_switch_updates_on_node_breaker_grid(
 
 
 def _human_node_breaker_update(open_by_switch: dict[str, bool], pst_updates: pd.DataFrame) -> NodeBreakerUpdate:
-    """Build an update that does not come from the action set, as an operator would edit it."""
+    """Build an update that does not come from the action set, as an operator would edit it.
+
+    Every switch gets the role breaker, the role does not change what is applied.
+    """
     return NodeBreakerUpdate(
         switch_updates=pd.DataFrame(
             {
                 "grid_model_id": pd.Series(list(open_by_switch), dtype=object),
                 "open": pd.Series(list(open_by_switch.values()), dtype=bool),
+                "role": pd.Series([SwitchRole.BREAKER] * len(open_by_switch), dtype=object),
                 "metadata_index": pd.Series([0] * len(open_by_switch), dtype=int),
             }
         ),

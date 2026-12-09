@@ -17,7 +17,6 @@ from copy import deepcopy
 import networkx as nx
 import numpy as np
 import pandas as pd
-import pandera.pandas as pa
 import pandera.typing as pat
 import pypowsybl
 import structlog
@@ -387,7 +386,7 @@ def get_monitored_branch_ids_for_powsybl(nminus1_definition: Nminus1Definition, 
 
 def translate_monitored_elements_to_powsybl(
     nminus1_definition: Nminus1Definition, branches: pd.DataFrame, buses: pd.DataFrame, switches: pd.DataFrame
-) -> tuple[PowsyblMonitoredElements, dict[str, str], list[GridElement]]:
+) -> tuple[PowsyblMonitoredElements, dict[str, str], list[MonitoredElement]]:
     """Translate the monitored elements to a format that can be used in Powsybl.
 
     Also adds busses that are not monitored per se, but are needed for the voltage angle difference calculation.
@@ -411,7 +410,7 @@ def translate_monitored_elements_to_powsybl(
         A dictionary containing the monitored elements in a format that can be used in Powsybl.
     element_name_mapping: dict[str, str]
         A mapping from element ids to their names. This is used to convert the element ids to their names in the results.
-    missing_elements: list[GridElement]
+    missing_elements: list[MonitoredElement]
         A list of monitored elements that are not present in the network.
     """
     monitored_elements = nminus1_definition.monitored_elements
@@ -500,7 +499,8 @@ def prepare_branch_limits(branch_limits: pd.DataFrame, chosen_limit: str, monito
     limits_per_side = limits_per_side[list(BRANCH_LIMIT_NAMES)]
     limits_per_side.columns.name = None
     limits_per_side.insert(0, "value", chosen_values)
-    return limits_per_side
+    limits: pd.DataFrame = limits_per_side
+    return limits
 
 
 def get_blank_va_diff(
@@ -654,7 +654,6 @@ def get_busbar_bus_breaker_buses(net: Network, bus_breaker_bus_ids: Sequence[str
     return busbar_buses
 
 
-@pa.check_types
 def get_va_diff_results(
     bus_results: pd.DataFrame, outages: list[str], va_diff_with_buses: pd.DataFrame, bus_map: pd.DataFrame, timestep: int
 ) -> pat.DataFrame[VADiffResultSchema]:
@@ -680,7 +679,7 @@ def get_va_diff_results(
         The dataframe containing the voltage angle difference results for the given outages.
     """
     if len(va_diff_with_buses) == 0:
-        return get_empty_dataframe_from_model(VADiffResultSchema)
+        return VADiffResultSchema.validate(get_empty_dataframe_from_model(VADiffResultSchema))
     basecase_in_result = ""
     iteration_va_diff = va_diff_with_buses.loc[
         va_diff_with_buses.index.get_level_values("contingency").isin([basecase_in_result, *outages])
@@ -729,7 +728,7 @@ def get_va_diff_results(
     iteration_va_diff["element_name"] = ""
     iteration_va_diff["contingency_name"] = ""
 
-    return iteration_va_diff
+    return VADiffResultSchema.validate(iteration_va_diff)
 
 
 def get_busbar_mapping(net: Network) -> pd.DataFrame:
@@ -754,7 +753,7 @@ def get_busbar_mapping(net: Network) -> pd.DataFrame:
     mapping_cols = ["bus_breaker_bus_id", "bus_id", "voltage_level_id"]
     bus_breaker_buses = net.get_bus_breaker_view_buses(attributes=["voltage_level_id", "bus_id"])
     bus_breaker_buses["bus_breaker_bus_id"] = bus_breaker_buses.index
-    bus_map = pd.concat([busbar_sections[mapping_cols], bus_breaker_buses[mapping_cols]], axis=0)
+    bus_map: pd.DataFrame = pd.concat([busbar_sections[mapping_cols], bus_breaker_buses[mapping_cols]], axis=0)
     return bus_map
 
 
@@ -975,7 +974,6 @@ def translate_nminus1_for_powsybl(
     )
 
 
-@pa.check_types
 def get_regulating_element_results(
     monitored_buses: list[str], timestep: int, basecase_name: str | None = None
 ) -> pat.DataFrame[RegulatingElementResultSchema]:
@@ -999,7 +997,7 @@ def get_regulating_element_results(
     """
     regulating_elements = get_empty_dataframe_from_model(RegulatingElementResultSchema)
     if not basecase_name or not monitored_buses:
-        return regulating_elements
+        return RegulatingElementResultSchema.validate(regulating_elements)
 
     fake_rows = [
         {
@@ -1026,10 +1024,9 @@ def get_regulating_element_results(
         )
 
     fake_regulating_elements = pd.DataFrame(fake_rows).set_index(["timestep", "contingency", "element"])
-    return pd.concat([regulating_elements, fake_regulating_elements], axis=0)
+    return RegulatingElementResultSchema.validate(pd.concat([regulating_elements, fake_regulating_elements], axis=0))
 
 
-@pa.check_types
 def get_node_results(
     bus_results: pd.DataFrame,
     monitored_buses: list[str],
@@ -1068,7 +1065,7 @@ def get_node_results(
         The node results for the given outages and timestep
     """
     if bus_results.empty:
-        return get_failed_node_results(timestep, failed_outages, monitored_buses)
+        return NodeResultSchema.validate(get_failed_node_results(timestep, failed_outages, monitored_buses))
     # Translate bus_ids that could be busbar sections or bus_breaker_buses to the monitored buses
     # Should work for both busbar and bus_breaker models
     node_results = deepcopy(bus_results)
@@ -1135,10 +1132,9 @@ def get_node_results(
     all_node_results["element_name"] = ""
     all_node_results["contingency_name"] = ""
 
-    return all_node_results
+    return NodeResultSchema.validate(all_node_results)
 
 
-@pa.check_types
 def get_branch_results(
     branch_results: pd.DataFrame,
     three_winding_results: pd.DataFrame,
@@ -1212,10 +1208,9 @@ def get_branch_results(
     converted_branch_results = pd.concat([converted_branch_results, failed_branch_results], axis=0)
     converted_branch_results["element_name"] = converted_branch_results["element_name"].fillna("")
     converted_branch_results["contingency_name"] = converted_branch_results["contingency_name"].fillna("")
-    return converted_branch_results
+    return BranchResultSchema.validate(converted_branch_results)
 
 
-@pa.check_types
 def get_convergence_result_df(
     post_contingency_results: dict[str, PostContingencyResult],
     pre_contingency_result: PreContingencyResult,
@@ -1246,7 +1241,7 @@ def get_convergence_result_df(
     list[str]
         The list of failed outages
     """
-    converge_converted_df = pd.DataFrame(index=outages)
+    converge_converted_df = pd.DataFrame(index=pd.Index(outages))
     converge_converted_df.index.name = "contingency"
     converge_converted_df["timestep"] = timestep
     converge_converted_df.set_index(["timestep"], inplace=True, append=True)
@@ -1283,7 +1278,7 @@ def get_convergence_result_df(
     converge_converted_df["warnings"] = ""
     converge_converted_df["contingency_name"] = ""
 
-    return converge_converted_df, failed_outages
+    return ConvergedSchema.validate(converge_converted_df), failed_outages
 
 
 def update_basename(
@@ -1311,10 +1306,12 @@ def update_basename(
     LOADFLOW_RESULT_TABLE
         The updated dataframes with the basecase name set or removed.
     """
-    contingency_index_level = result_df.index.names.index("contingency")
+    index = result_df.index
+    assert isinstance(index, pd.MultiIndex), "The results are expected to have a multi-index"
+    contingency_index_level = index.names.index("contingency")
     if basecase_name is not None:
-        result_df.index = result_df.index.set_levels(
-            result_df.index.levels[contingency_index_level].map(lambda x: basecase_name if x == "" else x),
+        result_df.index = index.set_levels(
+            index.levels[contingency_index_level].map(lambda x: basecase_name if x == "" else x),
             level=contingency_index_level,
         )
         return result_df
@@ -1371,40 +1368,42 @@ def get_full_nminus1_definition_powsybl(net: pypowsybl.network.Network) -> Nminu
         The complete N-1 definition for the given Powsybl network.
     """
     lines = [
-        MonitoredElement(id=id, name=getattr(row, "name", ""), type="LINE", kind="branch")
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="LINE", kind="branch")
         for id, row in net.get_lines(attributes=["name"]).iterrows()
     ]
     tie_lines = [
-        MonitoredElement(id=id, name=getattr(row, "name", ""), type="TIE_LINE", kind="branch")
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="TIE_LINE", kind="branch")
         for id, row in net.get_tie_lines(attributes=["name"]).iterrows()
     ]
     trafo2w = [
-        MonitoredElement(id=id, name=getattr(row, "name", ""), type="TWO_WINDINGS_TRANSFORMER", kind="branch")
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="TWO_WINDINGS_TRANSFORMER", kind="branch")
         for id, row in net.get_2_windings_transformers(attributes=["name"]).iterrows()
     ]
     trafos3w = [
-        MonitoredElement(id=id, name=getattr(row, "name", ""), type="THREE_WINDINGS_TRANSFORMER", kind="branch")
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="THREE_WINDINGS_TRANSFORMER", kind="branch")
         for id, row in net.get_3_windings_transformers(attributes=["name"]).iterrows()
     ]
 
     branch_elements = [*lines, *tie_lines, *trafo2w, *trafos3w]
 
     switches = [
-        MonitoredElement(id=id, name=getattr(row, "name", ""), type="SWITCH", kind="switch")
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="SWITCH", kind="switch")
         for id, row in net.get_switches(attributes=["name"]).iterrows()
     ]
     buses = net.get_busbar_sections(attributes=[])
     if buses.empty:
         buses = net.get_bus_breaker_view_buses(attributes=[])
-    buses = [MonitoredElement(id=id, name=getattr(row, "name", ""), type="BUS", kind="bus") for id, row in buses.iterrows()]
+    buses = [
+        MonitoredElement(id=str(id), name=getattr(row, "name", ""), type="BUS", kind="bus") for id, row in buses.iterrows()
+    ]
     monitored_elements = [*branch_elements, *switches, *buses]
 
     generators = [
-        GridElement(id=id, name=getattr(row, "name", ""), type="GENERATOR", kind="injection")
+        GridElement(id=str(id), name=getattr(row, "name", ""), type="GENERATOR", kind="injection")
         for id, row in net.get_generators(attributes=["name"]).iterrows()
     ]
     loads = [
-        GridElement(id=id, name=getattr(row, "name", ""), type="LOAD", kind="injection")
+        GridElement(id=str(id), name=getattr(row, "name", ""), type="LOAD", kind="injection")
         for id, row in net.get_loads(attributes=["name"]).iterrows()
     ]
     outaged_elements = [*branch_elements, *generators, *loads]

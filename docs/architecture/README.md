@@ -3,11 +3,9 @@
 Architecture-as-code for the ToOp engine, written in [LikeC4](https://likec4.dev).
 The `.c4` files here are the source of truth; everything else is generated.
 
-<!-- markdown-link-check-disable -->
 **[Browse the diagrams online](https://eliagroup.github.io/ToOp/latest/architecture/app/)**
 — the interactive app, published with the docs for the newest release. Pan,
 zoom, search, and click into any nested element.
-<!-- markdown-link-check-enable -->
 
 For a lighter, narrated tour of the same pipeline, open the interactive tour,
 [`docs/tour/index.html`](../tour/index.html): a standalone page with no build

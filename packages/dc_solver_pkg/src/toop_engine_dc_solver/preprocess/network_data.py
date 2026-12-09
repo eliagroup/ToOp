@@ -1080,7 +1080,7 @@ def extract_action_set(network_data: NetworkData) -> ActionSet:
             kind="branch",
             starting_tap=start + low,  # Convert from index to absolute grid model tap position
             low_tap=low,
-            high_tap=low + len(taps),
+            high_tap=low + len(taps) - 1,  # The highest tap, the taps run from low to low + len(taps) - 1
             pst_group=_get_parallel_pst_group_id(network_data=network_data, pst_idx=pst_idx, branch_idx=int(index)),
         )
         for pst_idx, (index, start, low, taps) in enumerate(

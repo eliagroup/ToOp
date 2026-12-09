@@ -9,8 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pypowsybl
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
+from tests.network_data_pickle import load_network_data
 from toop_engine_dc_solver.example_grids import case30_with_psts_pandapower
 from toop_engine_dc_solver.postprocess.write_aux_data import write_aux_data
 from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax
@@ -164,6 +166,22 @@ def test_write_aux_data_pst_ranges(tmp_path_factory: pytest.TempPathFactory) -> 
     assert len(action_set.pst_ranges) == network_data.controllable_phase_shift_mask.sum()
 
 
+def test_extract_action_set_takes_the_tap_range_of_each_pst_from_the_grid_model(
+    three_node_pst_example_data_folder: Path,
+) -> None:
+    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
+    net = pypowsybl.network.load(three_node_pst_example_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    tap_changers = net.get_phase_tap_changers(attributes=["low_tap", "high_tap"])
+
+    action_set = extract_action_set(network_data)
+
+    assert action_set.pst_ranges
+    assert [(pst_range.low_tap, pst_range.high_tap) for pst_range in action_set.pst_ranges] == [
+        (int(tap_changers.at[pst_range.id, "low_tap"]), int(tap_changers.at[pst_range.id, "high_tap"]))
+        for pst_range in action_set.pst_ranges
+    ]
+
+
 def test_write_aux_data_persists_pst_groups_and_clipped_ranges(
     network_data_preprocessed: NetworkData,
     tmp_path_factory: pytest.TempPathFactory,
@@ -207,5 +225,6 @@ def test_write_aux_data_persists_pst_groups_and_clipped_ranges(
 
     assert [pst_range.pst_group for pst_range in action_set.pst_ranges] == ["shared_group", "shared_group"]
     assert [pst_range.low_tap for pst_range in action_set.pst_ranges] == [5, 5]
-    assert [pst_range.high_tap for pst_range in action_set.pst_ranges] == [7, 7]
+    # Two taps from tap 5 on are taps 5 and 6
+    assert [pst_range.high_tap for pst_range in action_set.pst_ranges] == [6, 6]
     assert [pst_range.starting_tap for pst_range in action_set.pst_ranges] == [6, 6]

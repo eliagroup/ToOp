@@ -26,6 +26,7 @@ from toop_engine_topology_optimizer.ac.optimizer import (
     DcStoppedWithoutResultsError,
     initialize_optimization,
     make_runner,
+    persist_topology,
     process_remaining_results,
     run_fast_failing_epoch,
     run_remaining_epoch,
@@ -673,3 +674,45 @@ def test_process_remaining_results_sends_each_topology() -> None:
     assert len(returned_results) == 3
     assert optimizer_data.store_loadflow_fn.call_count == 3
     assert len(results) == 3
+
+
+def _persist_with_ac_metrics(ac_extra_scores: dict[str, float]) -> tuple[ACOptimTopology, Metrics]:
+    """Persist a topology the DC stage measured a switching distance of 3 for, with the given AC metrics."""
+    topology = ACOptimTopology(
+        actions=[1],
+        disconnections=[],
+        pst_setpoints=None,
+        unsplit=False,
+        timestep=0,
+        strategy_hash=bytes.fromhex("abcd1234"),
+        optimization_id="test",
+        optimizer_type=OptimizerType.DC,
+        fitness=-1.0,
+        metrics={"fitness_dc": -1.0, "switching_distance": 3, "split_subs": 1},
+    )
+    optimizer_data = Mock(spec=OptimizerData)
+    optimizer_data.session = create_session()
+    message_topology, _ = persist_topology(
+        topology=topology,
+        scoring_result=TopologyScoringResult(
+            loadflow_results=None,
+            metrics=Metrics(fitness=-2.0, extra_scores=ac_extra_scores),
+            rejection_reason=None,
+        ),
+        optimizer_data=optimizer_data,
+    )
+    return topology, message_topology.metrics
+
+
+def test_persist_topology_keeps_the_dc_switching_distance_when_the_ac_validation_measures_none() -> None:
+    topology, message_metrics = _persist_with_ac_metrics({"split_subs": 1})
+
+    assert topology.metrics["switching_distance"] == 3
+    assert message_metrics.extra_scores["switching_distance"] == 3
+
+
+def test_persist_topology_keeps_the_ac_switching_distance_when_the_ac_validation_measures_one() -> None:
+    topology, message_metrics = _persist_with_ac_metrics({"split_subs": 1, "switching_distance": 2})
+
+    assert topology.metrics["switching_distance"] == 2
+    assert message_metrics.extra_scores["switching_distance"] == 2

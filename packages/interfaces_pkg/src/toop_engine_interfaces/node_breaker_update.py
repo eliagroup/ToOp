@@ -51,20 +51,29 @@ class ChangeOrigin(StrEnum):
 class SwitchRole(StrEnum):
     """What a switch does in its station, following the switches of an asset bay and the busbar couplers.
 
+    Each role matches where the asset topology keeps the switch: the busbar disconnectors, the breaker and the asset
+    disconnector are the fields ``busbar_disconnector_grid_model_id``, ``breaker_grid_model_id`` and
+    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. Every switch of a busbar coupler is a coupler: the
+    ``BusbarCoupler`` itself and all switches of its ``CouplerBay``, also the busbar disconnectors on its sides
+    (``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``), because they connect busbars and move no
+    asset.
+
     The members are strings, so they can be written to and compared with the role column directly.
     """
 
     BUSBAR_DISCONNECTOR = "busbar_disconnector"
-    """Connects an asset bay to a busbar. Changing it moves an asset to another busbar."""
+    """Connects an asset bay to a busbar. Changing it moves an asset to another busbar. A busbar disconnector of a
+    coupler bay is a coupler."""
 
     COUPLER = "coupler"
-    """Connects two busbars. Opening it splits the busbars."""
+    """Connects two busbars: the coupler or any switch of its coupler bay. Opening it splits the busbars."""
 
     BREAKER = "breaker"
     """The breaker of an asset bay. Opening it disconnects the asset."""
 
     ASSET_DISCONNECTOR = "asset_disconnector"
-    """The disconnector of an asset bay on the side of the asset."""
+    """The disconnector of an asset bay on the side of the asset. ToOp leaves it as found, but a human change may set
+    it."""
 
 
 class SwitchUpdateSchema(pa.DataFrameModel):

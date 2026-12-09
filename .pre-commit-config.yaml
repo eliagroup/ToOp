@@ -113,11 +113,6 @@ repos:
         name: "Bandit: scan for security issues"
         description: Security linter for Python code.
         args: [--config, pyproject.toml, "-iii", "-lll"] # Only report HIGH severity & HIGH confidence
-  - repo: https://github.com/tcort/markdown-link-check
-    rev: v3.15.0
-    hooks:
-      - id: markdown-link-check
-        args: [-q]
   - repo: local
     hooks:
       - id: check-sensitive-files

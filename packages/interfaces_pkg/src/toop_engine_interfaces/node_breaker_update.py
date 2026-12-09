@@ -13,6 +13,9 @@ open state and the PSTs that are set to a tap. It can be applied to a node-break
 can also describe a topology that is not in the action set, e.g. one that an operator edited by hand. Exports to other
 tools, e.g. .dgs for PowerFactory or .json for OpenRAO, are built from it.
 
+Every switch change names the role of its switch in the station, e.g. a busbar disconnector or a coupler, so a
+consumer can tell an asset moving to another busbar from a split or a disconnection without the action set.
+
 Every change points to a row of the metadata table. The row says where the change comes from: a local action, a
 disconnection or a PST setpoint of the action set, or a human. It can also describe the station, e.g. its name and
 voltage level, for display in a UI. The metadata does not change what is applied to the grid.
@@ -43,6 +46,34 @@ class ChangeOrigin(StrEnum):
 
     HUMAN = "human"
     """A change that does not come from the action set, e.g. edited by an operator. It has no action set index."""
+
+
+class SwitchRole(StrEnum):
+    """What a switch does in its station, following the switches of an asset bay and the busbar couplers.
+
+    Each role matches where the asset topology keeps the switch: the busbar disconnectors, the breaker and the asset
+    disconnector are the fields ``busbar_disconnector_grid_model_id``, ``breaker_grid_model_id`` and
+    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. Every switch of a busbar coupler is a coupler: the
+    ``BusbarCoupler`` itself and all switches of its ``CouplerBay``, also the busbar disconnectors on its sides
+    (``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``), because they connect busbars and move no
+    asset.
+
+    The members are strings, so they can be written to and compared with the role column directly.
+    """
+
+    BUSBAR_DISCONNECTOR = "busbar_disconnector"
+    """Connects an asset bay to a busbar. Changing it moves an asset to another busbar. A busbar disconnector of a
+    coupler bay is a coupler."""
+
+    COUPLER = "coupler"
+    """Connects two busbars: the coupler or any switch of its coupler bay. Opening it splits the busbars."""
+
+    BREAKER = "breaker"
+    """The breaker of an asset bay. Opening it disconnects the asset."""
+
+    ASSET_DISCONNECTOR = "asset_disconnector"
+    """The disconnector of an asset bay on the side of the asset. ToOp leaves it as found, but a human change may set
+    it."""
 
 
 class SwitchUpdateSchema(pa.DataFrameModel):
@@ -105,6 +136,9 @@ class AnnotatedSwitchUpdateSchema(SwitchUpdateSchema):
     Every annotated switch update is also a valid SwitchUpdateSchema, so it can be applied and exported the same way.
     """
 
+    role: pat.Series[str] = pa.Field(isin=tuple(role.value for role in SwitchRole))
+    """What the switch does in its station, a SwitchRole."""
+
     metadata_index: pat.Series[int] = pa.Field(ge=0)
     """The metadata row of this switch change. If a local action and a disconnection change the same switch, the change
     points to the disconnection, because the disconnection decides the state of the switch."""
@@ -150,6 +184,8 @@ class NodeBreakerUpdate(BaseModel):
         metadata_indices = set(self.metadata["metadata_index"].tolist())
         referenced_indices: set[int] = set()
         for name, changes in (("switch_updates", self.switch_updates), ("pst_updates", self.pst_updates)):
+            if changes["grid_model_id"].duplicated().any():
+                raise ValueError(f"{name} must contain at most one change per grid_model_id")
             change_indices = set(changes["metadata_index"].tolist())
             missing = sorted(change_indices - metadata_indices)
             if missing:

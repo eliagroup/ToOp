@@ -274,6 +274,9 @@ open state and the PSTs whose phase tap changer is set to a tap. It can be appli
 also describe a topology that is not in the action set, e.g. one an operator edited by hand. ToOp sets no other tap
 changers.
 
+Every switch change also names the *role* of its switch in the station: a busbar disconnector (moves an asset to
+another busbar), a coupler, or the breaker or asset disconnector of an asset bay.
+
 Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
 reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index
 there, or a human. It can also hold the name and voltage level of the station, for human changes as well. Every row
@@ -281,10 +284,10 @@ has at least one change. When a local action and a disconnection change the same
 disconnection, which decides the state. Updates can be merged into one; a later update decides a switch or PST that
 several of them change. Exports such as the ORAO summary are written from it.
 
-- **Code:** `NodeBreakerUpdate` with `AnnotatedSwitchUpdateSchema`, `AnnotatedPSTUpdateSchema` (column
-  `metadata_index`) and `NodeBreakerUpdateMetadataSchema` (`origin` as a `ChangeOrigin`, `action_set_index`,
-  `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`; from the action set with
-  `get_node_breaker_updates_from_action_set`.
+- **Code:** `NodeBreakerUpdate` with `AnnotatedSwitchUpdateSchema` (`role` as a `SwitchRole`),
+  `AnnotatedPSTUpdateSchema` (both with column `metadata_index`) and `NodeBreakerUpdateMetadataSchema` (`origin` as a
+  `ChangeOrigin`, `action_set_index`, `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`; from
+  the action set with `get_node_breaker_updates_from_action_set`.
 - **Variants in use:** *switch updates* (`SwitchUpdateSchema`) and *PST updates* (`PSTUpdateSchema`) for the changes
   without metadata.
 

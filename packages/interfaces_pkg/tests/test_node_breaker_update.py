@@ -8,7 +8,12 @@
 import pandas as pd
 import pytest
 from pydantic import ValidationError
-from toop_engine_interfaces.node_breaker_update import ChangeOrigin, NodeBreakerUpdate, merge_node_breaker_updates
+from toop_engine_interfaces.node_breaker_update import (
+    ChangeOrigin,
+    NodeBreakerUpdate,
+    SwitchRole,
+    merge_node_breaker_updates,
+)
 
 
 def _metadata(origin: str = "human", action_set_index: int | None = None, metadata_index: int = 0) -> pd.DataFrame:
@@ -23,8 +28,8 @@ def _metadata(origin: str = "human", action_set_index: int | None = None, metada
     )
 
 
-def _switch_updates(metadata_index: int = 0) -> pd.DataFrame:
-    return pd.DataFrame({"grid_model_id": ["switch-1"], "open": [True], "metadata_index": [metadata_index]})
+def _switch_updates(metadata_index: int = 0, role: str = SwitchRole.BUSBAR_DISCONNECTOR) -> pd.DataFrame:
+    return pd.DataFrame({"grid_model_id": ["switch-1"], "open": [True], "role": [role], "metadata_index": [metadata_index]})
 
 
 def _pst_updates(metadata_index: int = 0) -> pd.DataFrame:
@@ -45,6 +50,7 @@ def test_node_breaker_update_keeps_where_each_change_comes_from() -> None:
         {
             "grid_model_id": ["coupler", "line-breaker", "hand-edited"],
             "open": [True, True, False],
+            "role": [SwitchRole.COUPLER, SwitchRole.BREAKER, SwitchRole.BUSBAR_DISCONNECTOR],
             "metadata_index": [0, 1, 3],
         }
     )
@@ -135,6 +141,18 @@ def test_node_breaker_update_rejects_metadata_when_a_row_has_no_changes() -> Non
         NodeBreakerUpdate(switch_updates=_switch_updates(), pst_updates=_pst_updates(), metadata=metadata)
 
 
+def test_node_breaker_update_rejects_switch_updates_when_the_role_is_unknown() -> None:
+    with pytest.raises(ValidationError, match="isin"):
+        NodeBreakerUpdate(switch_updates=_switch_updates(role="selector"), pst_updates=_pst_updates(), metadata=_metadata())
+
+
+def test_node_breaker_update_rejects_switch_updates_when_the_role_column_is_missing() -> None:
+    with pytest.raises(ValidationError, match="role' not in dataframe"):
+        NodeBreakerUpdate(
+            switch_updates=_switch_updates().drop(columns="role"), pst_updates=_pst_updates(), metadata=_metadata()
+        )
+
+
 @pytest.mark.parametrize("changes", ["switch_updates", "pst_updates"])
 def test_node_breaker_update_rejects_changes_when_the_metadata_index_column_is_missing(changes: str) -> None:
     updates = {"switch_updates": _switch_updates(), "pst_updates": _pst_updates()}
@@ -151,6 +169,9 @@ def test_node_breaker_update_rejects_pst_updates_when_the_tap_is_not_an_integer(
         NodeBreakerUpdate(switch_updates=_switch_updates(), pst_updates=pst_updates, metadata=_metadata())
 
 
+_ROLE_BY_SWITCH = {"coupler": SwitchRole.COUPLER, "line-breaker": SwitchRole.BREAKER}
+
+
 def _single_row_update(
     origin: str, action_set_index: int | None, open_by_switch: dict[str, bool], tap_by_pst: dict[str, int] | None = None
 ) -> NodeBreakerUpdate:
@@ -160,6 +181,10 @@ def _single_row_update(
             {
                 "grid_model_id": pd.Series(list(open_by_switch), dtype=object),
                 "open": pd.Series(list(open_by_switch.values()), dtype=bool),
+                "role": pd.Series(
+                    [_ROLE_BY_SWITCH.get(switch, SwitchRole.BUSBAR_DISCONNECTOR) for switch in open_by_switch],
+                    dtype=object,
+                ),
                 "metadata_index": pd.Series([0] * len(open_by_switch), dtype="int64"),
             }
         ),
@@ -187,8 +212,8 @@ def test_merge_node_breaker_updates_keeps_every_change_with_its_metadata_when_th
         {"metadata_index": 2, "origin": "pst_setpoint", "action_set_index": 0},
     ]
     assert merged.switch_updates.to_dict(orient="records") == [
-        {"grid_model_id": "coupler", "open": True, "metadata_index": 0},
-        {"grid_model_id": "line-breaker", "open": True, "metadata_index": 1},
+        {"grid_model_id": "coupler", "open": True, "role": "coupler", "metadata_index": 0},
+        {"grid_model_id": "line-breaker", "open": True, "role": "breaker", "metadata_index": 1},
     ]
     assert merged.pst_updates.to_dict(orient="records") == [{"grid_model_id": "pst-1", "tap": 12, "metadata_index": 2}]
 
@@ -200,8 +225,8 @@ def test_merge_node_breaker_updates_lets_the_later_update_decide_when_both_chang
     merged = merge_node_breaker_updates([first, second])
 
     assert merged.switch_updates.to_dict(orient="records") == [
-        {"grid_model_id": "other", "open": True, "metadata_index": 0},
-        {"grid_model_id": "shared", "open": True, "metadata_index": 1},
+        {"grid_model_id": "other", "open": True, "role": "busbar_disconnector", "metadata_index": 0},
+        {"grid_model_id": "shared", "open": True, "role": "busbar_disconnector", "metadata_index": 1},
     ]
     assert merged.pst_updates.to_dict(orient="records") == [{"grid_model_id": "pst-1", "tap": 7, "metadata_index": 1}]
 

@@ -104,7 +104,6 @@ Most workflows start like this, by turning a raw grid file into a processed grid
 
 The example notebooks explain every setting step by step and are the best place to continue:
 
-<!-- markdown-link-check-disable -->
 | Notebook | What it shows |
 | --- | --- |
 | [`example1_dc_loadflow_example`](https://github.com/eliagroup/ToOp/blob/main/notebooks/example1_dc_loadflow_example.ipynb) | the DC load flow above, with more detail – a good first step |
@@ -112,7 +111,6 @@ The example notebooks explain every setting step by step and are the best place 
 | [`example3_e2e_pipeline`](https://github.com/eliagroup/ToOp/blob/main/notebooks/example3_e2e_pipeline.ipynb) | the whole pipeline on any PyPowSyBl-compatible grid file of your choice |
 | [`example4_data_contracts`](https://github.com/eliagroup/ToOp/blob/main/notebooks/example4_data_contracts.ipynb) | the same journey with the packages called directly, so every hand-over is visible |
 | [`example5_e2e_ac_validation`](https://github.com/eliagroup/ToOp/blob/main/notebooks/example5_e2e_ac_validation.ipynb) | the whole pipeline called by hand, AC-validated end to end |
-<!-- markdown-link-check-enable -->
 
 To see how the stages fit together, take the interactive tour:
 

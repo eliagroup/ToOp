@@ -1,0 +1,123 @@
+ZUSAMMENFASSUNG: Test von compute_split_modf_main_grid bei Sammelschienen-Ausfällen
+Stand: 03.12.2026
+
+1. WAS WURDE GEMACHT
+--------------------
+Getestet wurde die Funktion compute_split_modf_main_grid (dc_solver_pkg, jax/split_modf_main_grid.py).
+Sie berechnet Leitungsflüsse nach einem Ausfall, auch wenn das Netz dabei in Inseln zerfällt. Sie
+behält nur die Insel mit dem Slack-Bus.
+
+Vorgehen:
+- Es wurden Sammelschienen getrennt, und zwar immer alle Zweige (Leitungen, Trafos) einer
+  Sammelschiene. Wie viele Sammelschienen gleichzeitig getrennt werden, ist einstellbar (1, 2 oder 3).
+  Geprüft wurden alle Kombinationen. Nur bei zwei großen Läufen wurde eine Auswahl von Sammelschienen
+  kombiniert (siehe Tabelle).
+- Als Referenz dient pypowsybl: Die Zweige werden dort wirklich geöffnet, danach läuft ein
+  DC-Lastfluss. Verglichen werden (1) die behaltene Insel und (2) die Flüsse auf dieser Insel.
+  Toleranz: 1e-6 MW.
+- Alle Kombinationen wurden geprüft, auch die einfachen. Die beiden im Notebook vorhandenen
+  Filter (nur Fälle mit neuer Insel, nur Fälle mit zusätzlich abgeschnittenen Bussen) waren aus.
+  Jeder Fall bekommt einen Status: bestanden, LEERE INSEL oder ABWEICHUNG.
+- Als Basis diente ein vorhandenes Notebook (modef_test_2), das einzelne Zweige ausfallen lässt. Daraus
+  wurde das neue Notebook modf_test_4_busbars.ipynb erstellt.
+
+2. ERGEBNIS
+-----------
+Es gibt keine Abweichungen. Im Slack-Modell der Funktion (einzelner Slack) stimmen in allen
+34.094 verglichenen Fällen die behaltene Insel und die Flüsse mit pypowsybl überein. In den
+übrigen 13 der 34.107 geprüften Fällen war die Slack-Insel leer, dort gab es nichts zu vergleichen
+(siehe Fußnote).
+
+Netz  Sammelschienen  Geprüfte Fälle  Bestanden  Leere Insel  Abweichung  Größte Abweichung  davon mit Zerfall
+case14  1  13  13  0  0  3e-13 MW  1
+case14  2  78  77  1  0  8e-13 MW  23
+case14  3  286  275  11  0  1e-12 MW  151
+case30  1  29  29  0  0  4e-13 MW  4
+case30  2  406  405  1  0  1e-12 MW  123
+case57  2  1.540  1.540  0  0  4e-12 MW  114
+case57  3  27.720  27.720  0  0  2e-11 MW  4.593
+case1354pegase  1  1.353  1.353  0  0  1e-9 MW  382
+case1354pegase  2 (40 Busse)  780  780  0  0  2e-10 MW  752
+case1888rte  1  1.887  1.887  0  0  2e-9 MW  639
+case1888rte  2 (6 Busse)  15  15  0  0  4e-10 MW  12
+
+* Leere Insel (13 Fälle bei case14 und case30): Alle Zweige des Slack-Busses fallen weg, die
+  Slack-Insel bleibt ohne Zweig. Das ist kein Rechenfehler, aber es gibt nichts zu vergleichen. Diese
+  Fälle zählen bewusst nicht als bestanden und sind im Notebook gesondert gekennzeichnet.
+"davon mit Zerfall" = Fälle, in denen zusätzlich zur getrennten Sammelschiene weitere Busse vom
+Slack abgeschnitten werden, das Netz also wirklich in mehrere Teile zerfällt. Bei case57 mit 3
+Sammelschienen bilden sich in diesen Fällen 2 bis 6 Inseln, bis zu 51 Busse werden zusätzlich
+abgeschnitten.
+Auswahl: Bei case1354pegase mit 2 Sammelschienen (40 von 1.353 Bussen: 30 Schnittpunkte und
+10 zufällig) und bei case1888rte mit 2 (6 Busse) wurden nur diese Busse kombiniert, bei den übrigen
+Zeilen alle Kombinationen. Alle Läufe vom 03.12.2026 mit denselben Einstellungen.
+
+Begriffe in der Tabelle:
+- Geprüfte Fälle: Zahl der Kombinationen von Sammelschienen, die tatsächlich gerechnet und mit
+  pypowsybl verglichen wurden. Ein Fall ist eine bestimmte Auswahl getrennter Sammelschienen,
+  z. B. eine einzelne oder zwei zusammen. Es wurde nichts aussortiert.
+- Bestanden: Zahl der Fälle, in denen alle drei Bedingungen erfüllt sind: (1) Die Funktion behält
+  genau die Zweige der Insel mit dem Slack-Bus, wie sie pypowsybl liefert. (2) Auf diesen Zweigen
+  weicht der Fluss höchstens 1e-6 MW von pypowsybl ab, ein NaN der Funktion zählt als Abweichung.
+  (3) Die Slack-Insel hat mindestens einen Zweig, sonst gibt es nichts zu vergleichen.
+- Größte Abweichung: größter Flussunterschied zwischen Funktion und pypowsybl über alle geprüften
+  Fälle, nur auf den Zweigen der Slack-Insel. Die Werte liegen bei Rundungsgenauigkeit.
+- Leere Insel: Die Slack-Insel hat keinen Zweig, es gibt nichts zu vergleichen. Das ist kein
+  Rechenfehler, aber auch kein Beleg für Korrektheit, daher zählt der Fall nicht als bestanden.
+- Abweichung: Fluss oder behaltene Insel stimmen nicht mit pypowsybl überein. Das wäre ein Fehler
+  der Funktion. Es ist kein solcher Fall aufgetreten.
+- davon mit Zerfall: Fälle, in denen zusätzlich zur getrennten Sammelschiene weitere Busse vom
+  Slack abgeschnitten werden (z. B. ein Bus, der nur über die getrennte Sammelschiene angebunden
+  war). Nur dort zerfällt das Netz wirklich in mehrere Teile, und die Funktion muss die richtige Insel
+  wählen und die Bilanz der abgetrennten Teile verwerfen. In den übrigen Fällen fällt nur die
+  getrennte Sammelschiene selbst ab und der Rest bleibt zusammenhängend. Die Spalte ist eine
+  Teilmenge der geprüften Fälle, alle wurden geprüft.
+
+Prüfung des Tests selbst: In die Funktion wurden absichtlich Fehler eingebaut und geprüft, ob das
+Notebook sie meldet (case30 mit 1 und 2 Sammelschienen, einzelner Slack).
+- Erkannt: Fluss +1 MW, Fluss +0,001 MW, Fluss um 0,1 % skaliert, NaN auf einem behaltenen Zweig,
+  falsche behaltene Insel (alle Zweige oder kein Zweig).
+- Falscher Slack-Bus: fast immer erkannt (bei 1 Sammelschiene bestand 1 von 25 Fällen trotzdem,
+  die Ursache wurde nicht geklärt; bei 2 Sammelschienen 3 von 401).
+- Nicht erkannt: Falsche Werte außerhalb der Slack-Insel. Dort ist das Ergebnis der Funktion laut
+  Definition NaN und wird bewusst nicht verglichen.
+Dieser Test lief vor Einführung der Status-Spalte, die Prüfkriterien sind dieselben.
+
+3. WEITERE ERKENNTNISSE
+-----------------------
+- Im Notebook mit Einzelzweig-Ausfällen trat bei case1888rte ein Fehler auf (11 Stichleitungen
+  ohne Fluss, Suszeptanz nicht schätzbar). Er ist behoben. Danach stimmten bei 964 Einzelausfällen
+  alle Flüsse überein (4,6e-10 MW).
+- Verteilter Slack: Hier weichen die Flüsse ab (in früheren Läufen bei case14, case30 und case1888rte
+  bis ca. 40 MW bei Sammelschienen, bei Einzelzweig-Ausfällen bis ca. 228 MW). Das ist erwartet.
+  Die Funktion verwirft die Leistungsbilanz abgetrennter Inseln und legt sie auf den Slack-Bus,
+  pypowsybl verteilt sie auf die Generatoren. Das ist eine Grenze der Funktion und kein
+  Rechenfehler. Der verteilte Slack ist im neuen Notebook abschaltbar (Standard: aus) und wurde in
+  den Läufen dieser Tabelle nicht gerechnet.
+- Werte außerhalb der Slack-Insel sind NaN (nicht definiert) und werden nicht verglichen.
+- Für große Netze ist die Zahl der Kombinationen die Grenze. Bei case1354pegase mit 2
+  Sammelschienen wären es 914.628 Kombinationen. Geschätzt rund 63 Stunden (je Fall ein eigener
+  pypowsybl-Lauf). Daher dort nur eine Auswahl. Gemessene Laufzeiten: case57 mit 3 Sammelschienen
+  12 min, case1354pegase mit 1 Sammelschiene 7 min, case1888rte mit 1 Sammelschiene 11 min.
+
+4. NICHT GEPRÜFT
+----------------
+- Netze mit 3-Wicklungs-Trafos. Keines der fünf Testnetze enthält welche. Die Modellierung ist im
+  Notebook vorhanden, aber nicht getestet.
+- Andere Lastzustände als der Basisfall. Es wurde ein Zeitschritt mit den Basis-Einspeisungen
+  geprüft.
+- Der verteilte Slack in den Läufen dieser Tabelle (nur in früheren Läufen gerechnet).
+- Netze mit echten Sammelschienen-Knoten (Knoten-Topologie). Die Testnetze sind Bus-Breaker-Netze, eine
+  Sammelschiene ist dort ein Bus.
+
+5. TESTUMGEBUNG
+---------------
+Branch feat/split_modf_test, Commit c9da7c9a. Dieser Commit enthält einen früheren Stand von
+modf_test_4_busbars.ipynb. Die späteren Änderungen (Filter-Schalter, Status-Spalte, blockweise
+Berechnung) und die Textdateien sind noch nicht committet. Python 3.11.18, pypowsybl 1.17.1, JAX 0.5.3, numpy 1.26.4, pandas 2.3.3.
+Die Netzdateien (case14 bis case1888rte, xiidm) liegen nicht im Repository (per .gitignore
+ausgeschlossen), ihre Herkunft ist hier nicht dokumentiert.
+
+Dateien (Ordner packages/dc_solver_pkg/src/toop_engine_dc_solver/eigene_nodebooks):
+modf_test_4_busbars.ipynb (neu), modef_test_2.ipynb (Einzelzweig-Test, mit Fix, committet),
+erkenntnisse_split_modf.txt (ausführliche Notizen).

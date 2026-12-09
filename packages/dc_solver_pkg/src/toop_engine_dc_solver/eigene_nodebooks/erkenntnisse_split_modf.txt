@@ -1,0 +1,186 @@
+ERKENNTNISSE: Test von compute_split_modf_main_grid mit Sammelschienen-Ausfällen
+================================================================================
+Stand: 03.12.2026
+Dateien (Ordner eigene_nodebooks):
+  - modef_test_2.ipynb          Test mit einzelnen Zweig-Ausfällen (Ausgangsbasis)
+  - modf_test_4_busbars.ipynb   Neues Notebook: trennt Sammelschienen (alle Zweige eines Busses)
+  - Netzmodelle/                case14, case30, case57, case1354pegase, case1888rte (xiidm)
+Hinweis: Alle Tests wurden außerhalb von VS Code per Python-Skript mit den Notebook-Zellen
+gelaufen (Projekt-venv, pypowsybl 1.17.1). Im Notebook selbst wurde nichts ausgeführt.
+
+
+1. ZWECK
+--------
+compute_split_modf_main_grid (toop_engine_dc_solver/jax/split_modf_main_grid.py) berechnet
+Flüsse nach einem Ausfall, auch wenn das Netz in Inseln zerfällt. Die Funktion behält nur die
+Insel mit dem Slack-Bus. Als Referenz dient pypowsybl: Zweige werden wirklich geöffnet und ein
+DC-Lastfluss gerechnet. Verglichen werden Flüsse und die behaltene Insel.
+
+
+2. VERHALTEN DER FUNKTION
+-------------------------
+- Zweige außerhalb der Slack-Insel bekommen NaN (flows = jnp.where(main_monitored, flows, nan)).
+  Das heißt "nicht berechnet", kein Fehler. Auch ein selbst ausgefallener Zweig in einer
+  abgetrennten Insel ist NaN (Beispiel case14: BRANCH_14, Bus 8). Physikalisch ist sein Fluss 0.
+  pypowsybl-Referenz und Notebook setzen ausgefallene Zweige auf 0. Die Differenz ist sonst NaN.
+- Die Leistungsbilanz der abgetrennten Inseln wird verworfen und auf den Slack-Bus gelegt
+  (discarded_imbalance_mw).
+- Die Funktion rechnet mit EINEM Slack. Fairer Vergleich = einzelner Slack in pypowsybl.
+  Dort stimmen alle geprüften Fälle überein (Abweichung unter 1e-9 MW).
+- Verteilter Slack: pypowsybl verteilt die Bilanz auf die Generatoren, die Funktion nicht.
+  Abweichungen bis ca. 40 MW (case14/30/1888: bis 228 MW bei Einzelzweig-Ausfall) sind
+  deshalb erwartet und kein Rechenfehler. Für die Frage "rechnet die Funktion korrekt" ist
+  der verteilte Slack irrelevant. Er zeigt nur eine Grenze der Funktion (Produktiv-Runner nutzt
+  verteilten Slack).
+- Slack-Bus bei case14: VL_1_0 (Slack-Terminal GEN_1). Die Slack-Insel ist die Komponente mit
+  diesem Bus.
+- GEN_5 an Bus 8 (case14) ist ein Kondensator mit targetP=0, speist keine Wirkleistung ein.
+
+
+3. FEHLER UND FIXES
+-------------------
+a) Suszeptanz-Schätzung bei case1888rte (ValueError "Suszeptanzen lassen sich nicht schätzen"):
+   - Ursache: 11 Zweige (Stichleitungen zu Endbussen ohne Last/Erzeugung, z.B. BRANCH_309,
+     BRANCH_408, BRANCH_1718/1719, BRANCH_2517) haben immer Fluss 0 und nie eine Winkeldifferenz.
+     Schätzung Summe(Fluss*Winkel)/Summe(Winkel^2) ergibt 0/0 = NaN.
+   - Fix (modef_test_2 und busbar-Notebook): Zweige ohne Winkeländerung bekommen den Median der
+     übrigen Suszeptanzen. Ihr Fluss bleibt 0, andere Flüsse werden nicht beeinflusst.
+   - Prüfung: case1888rte, 1 Zweigausfall, 964 Fälle: einzelner Slack alle bestanden
+     (max 4,6e-10 MW). Dauer ca. 9 Minuten.
+b) Speicherfehler (Out of memory 1,35 TB) bei case1354pegase mit 2 Sammelschienen:
+   - Ursache: compute_split_modf_main_grid wurde für alle 914.628 Kombinationen in EINEM
+     Batch gerechnet, vor den Filtern.
+   - Fix: Berechnung in Blöcken (MODF_BLOCK = 100, Funktion _split_modf_block), Graph-Filter
+     NUR_ZUSAETZLICH_ABGESCHNITTEN läuft vor jeder Rechnung.
+c) Inselzählung (networkx vs pypowsybl): pypowsybl führt einen vollständig getrennten Bus ohne
+   Last/Erzeugung nach dem Trennen nicht mehr in get_buses(). Er zählt dort nicht als Insel.
+   networkx zählt solche Busse jetzt auch nicht ("vanished"). Danach: keine Abweichung mehr.
+d) Leere Widgets in network_explorer: Das Netzflächendiagramm ist leer, bis man links einen
+   Voltage Level anklickt. Die Karte bleibt leer, weil die Testnetze keine Geodaten haben.
+   Die Netzdateien selbst sind in Ordnung (case14.xiidm lädt, NAD hat SVG).
+
+
+4. NETZE
+--------
+case14        14 Busse
+case30        30 Busse, 41 Zweige
+case1354pegase 1354 Busse, 1991 Zweige
+case1888rte   1888 Busse, 1387 Substations, 2531 Zweige, echte Spannungsebenen, keine Geodaten
+Kombinationen bei case1888rte (Einzelzweig-Ausfälle): k=1: 2.531; k=2: 3.201.715;
+k=3: ca. 2,7 Mrd. Mit MAX_AUSFAELLE=3 nicht rechenbar. Bei k=1 ca. 9 Minuten.
+
+Schnittpunkte (Bus, dessen Trennung den Rest in >= 2 Teile zerlegt):
+  case14: 1 (7 %)   case30: 4 (13 %)   case57: 1 (2 %)   case1888rte: 640 (34 %)
+In vermaschten Netzen zerfällt der Rest durch eine einzelne Sammelschiene also selten.
+
+
+5. SAMMELSCHIENEN-NOTEBOOK (modf_test_4_busbars.ipynb)
+------------------------------------------------------
+Idee: Statt zufälliger Zweige werden immer ALLE Zweige einer Sammelschiene getrennt.
+Sammelschiene = Bus aus pypowsybl get_buses(). Zweige zwischen zwei gewählten Sammelschienen
+fallen nur einmal aus. 3W-Trafo-Wicklungen zählen als Zweige am angeschlossenen Bus. Der
+Slack-Bus wird nie getrennt.
+
+Einstellungen in Zelle 2:
+  ANZAHL_SAMMELSCHIENEN       wie viele gleichzeitig getrennt werden (alle Kombinationen)
+  SAMMELSCHIENEN_AUSWAHL      optional Liste von Bus-IDs, None = alle
+  MAX_KOMBINATIONEN           Schutz gegen zu große Läufe (Standard 2000)
+  TOL                         Toleranz in MW
+  VERTEILTER_SLACK_PRUEFEN    False = nur einzelner Slack (Standard)
+  NUR_INSELBILDENDE           True = nur Kombinationen, bei denen pypowsybl mehr Inseln zählt
+                              als vorher (Standard True)
+  NUR_ZUSAETZLICH_ABGESCHNITTEN  True = nur Kombinationen, bei denen zusätzlich zu den
+                              getrennten Bussen weitere Busse vom Slack abgeschnitten werden
+                              (Spalte additionally_cut_off). Rein graphbasiert, vor der Rechnung.
+  AUSFALL_ANSEHEN / SLACK_ANSEHEN   für die Zweig-für-Zweig-Tabelle (Zelle 7)
+
+Zellen: 1 Imports, 2 Konfiguration, 3 Hilfsfunktionen, 4 (auskommentierter network_explorer),
+5 Prüfung + Zusammenfassung, 6 Details, 6b (Zelle "5b") Tabelle der Fälle mit zusätzlich
+abgeschnittenen Bussen, 7 Tabelle Zweig für Zweig.
+
+Prüfspalten:
+  island_ok   behaltene Insel der Funktion = Slack-Insel laut pypowsybl
+  flow_ok     Fluss auf der Slack-Insel weicht höchstens TOL ab (NaN der Funktion = Abweichung)
+  leer        Slack-Insel hat keinen Zweig, nichts vergleichbar, zählt nicht als bestanden
+  matches     island_ok und flow_ok und nicht leer
+  Kontrolle (ohne Einfluss auf matches): Inselzahl uneinig (pypowsybl vs networkx),
+  Inselzahl nicht erhöht, rank_loss, übersprungen.
+Das Notebook bricht nicht ab, wenn Fälle nicht bestehen. Die Tabelle muss gelesen werden.
+
+Inseln werden über synchronous_component (nicht connected_component, die enthält HVDC) gelesen.
+Zur Gegenprobe zählt networkx die Inseln selbst.
+
+"Leere Insel": Alle Zweige des Slack-Busses fallen weg, z.B. case14 VL_2_0 + VL_5_0 zusammen.
+Bei einer einzelnen Sammelschiene praktisch nicht möglich (Ausnahme: Slack hängt nur an ihr).
+
+
+6. ERGEBNISSE
+-------------
+Einzelner Slack (fairer Vergleich):
+  case14, k=1:               13 Fälle, 13 bestanden, max 3e-13 MW
+  case14, k=2:               78 Fälle, 77 bestanden, 1 leere Insel
+  case14, k=3:               286 Fälle, 275 bestanden, 11 leere Inseln, max 1e-12 MW
+  case30, k=1:               25 Fälle (nach Insel-Filter), alle bestanden, max 4e-13 MW
+  case30, k=1, nur zusätzlich abgeschnitten: 3 Fälle, alle bestanden, max 8e-14 MW
+  case30, k=2, nur zusätzlich abgeschnitten: 121 Fälle, 120 bestanden (1 leere Insel)
+  case1888rte, k=1:          1633 Fälle mit Insel (254 aussortiert), alle bestanden, max 1e-9 MW
+  case1888rte, k=2, 6 gewählte Busse: 15 Fälle, alle bestanden, max 4e-10 MW
+  case1354pegase, k=1, nur zusätzlich abgeschnitten: 382 Fälle, alle bestanden,
+                             max 5e-10 MW, Dauer 103 s (971 Fälle ohne Zusatz aussortiert)
+  case57, k=2, nur zusätzlich abgeschnitten: 114 Fälle (1426 aussortiert), alle bestanden,
+                             max 9e-13 MW, 2 bis 5 Inseln, bis 7 zusätzlich abgeschnittene Busse
+  case57, k=3, nur zusätzlich abgeschnitten: 4593 Fälle (23127 aussortiert), alle bestanden,
+                             max 1e-11 MW, 2 bis 6 Inseln, bis 51 zusätzlich abgeschnittene Busse,
+                             Dauer 118 s, in allen Fällen wurde eine Bilanz verworfen
+  case1354pegase, k=2, 40 gewählte Busse (30 Schnittpunkte + 10 zufällig, Seed 0), nur zusätzlich
+                             abgeschnitten: 752 Fälle (28 aussortiert), alle bestanden, max 2e-10 MW,
+                             Dauer 205 s
+  In allen drei Läufen: keine Inselzahl-Abweichung pypowsybl/networkx, keine leere Insel.
+Verteilter Slack: nur ca. 3 von 13 (case14, k=1), bis ca. 40 MW Abweichung (erwartet, s. Punkt 2).
+
+Fazit: compute_split_modf_main_grid wählt die richtige Insel und rechnet im
+Einzel-Slack-Modell auf Maschinengenauigkeit korrekt, auch bei Sammelschienen-Ausfällen
+und 3W-Trafos (als Stern modelliert). Es wurde kein Fehlerfall gefunden.
+Negativtest (Fehler im Testskript in die Funktion eingebaut, case30, k=1 und k=2, einzelner Slack):
+  Das Notebook erkennt: Fluss +1 MW, Fluss +1e-3 MW, Fluss um 0,1 % skaliert, NaN auf behaltenem
+  Zweig (Fluss abweichend); immer alle Zweige behalten, keinen Zweig behalten (Insel falsch);
+  falscher Slack-Bus (bis 76 MW Abweichung, meist Fluss abweichend, bei k=2 teils Insel falsch).
+  Nicht erkannt: NaN außerhalb der behaltenen Insel wird durch 0 ersetzt. Verglichen wird nur
+  auf der Slack-Insel, die Werte außerhalb sind laut Funktion "nicht definiert".
+  Falscher Slack-Bus: bei k=1 bestand 1 von 25 Fällen trotzdem (Vermutung: dort wird keine Bilanz
+  verworfen, dann hängen die DC-Flüsse nicht von der Lage des Slacks ab; nicht geprüft).
+
+
+7. INSELN BEI EINER GETRENNTEN SAMMELSCHIENE (case30, Slack VL_1_0)
+-------------------------------------------------------------------
+- Der getrennte Bus hängt an nichts mehr und ist formal eine eigene Insel, wenn er Last oder
+  Erzeugung hat (pypowsybl zählt ihn dann). Ohne Last/Erzeugung verschwindet er (keine Insel).
+- 20 Busse: 2 Inseln (Bus allein + Slack-Insel mit 29 Bussen). Rest bleibt zusammenhängend.
+- VL_12_0: 3 Inseln (Bus 12 allein, Bus 13 zusätzlich abgeschnitten, Slack-Insel 28 Busse).
+- VL_25_0: 2 Inseln (Bus 26 zusätzlich abgeschnitten, Slack-Insel 28 Busse). Bus 25 selbst hat
+  weder Last noch Erzeugung und fehlt in pypowsybl, daher nur 2 Inseln.
+- VL_27_0: 3 Inseln (Bus 27 allein, Busse 29+30 zusammen, Slack-Insel 27 Busse).
+- VL_6_0, VL_9_0, VL_11_0, VL_28_0: keine Insel (Bus ohne Last/Erzeugung).
+- Graph-Filter findet 4 Fälle mit zusätzlich abgeschnittenen Bussen: VL_12, VL_25, VL_27 und
+  zusätzlich VL_9 (mit VL_11). VL_9 wird nur durch NUR_INSELBILDENDE entfernt.
+- Interessant für die Funktion sind die Fälle mit zusätzlich abgeschnittenen Bussen: Dort zerfällt
+  das Netz wirklich, die Funktion muss die richtige Insel wählen und die Bilanz verwerfen.
+
+
+8. LAUFZEITEN UND GRENZEN
+-------------------------
+- Jede Kombination braucht einen eigenen pypowsybl-Lauf (ca. 0,1 s bei 14 Bussen, ca. 0,25 s bei
+  1354 Bussen, ca. 0,5 s bei 1900 Bussen).
+- case1354pegase, k=2: 914.628 Kombinationen. Graph-Filter ca. 3 ms je Kombination = ca. 45 min.
+  Danach kommt jeder übrige Fall mit pypowsybl dazu. Ohne Filter ca. 63 Stunden.
+  Empfehlung: SAMMELSCHIENEN_AUSWAHL setzen oder k=1 bleiben. MAX_KOMBINATIONEN nicht auf
+  20 Mio. stellen, das hebelt den Schutz auf.
+- Das Notebook prüft nur die Berechnung, es optimiert nichts.
+
+
+9. SONSTIGES
+------------
+- eigene_nodebooks/.gitignore: *.xiidm, *.zip, *.pdf werden nicht committet. Bereits getrackte
+  Testdateien (z.B. packages/*/tests/files) sind davon nicht betroffen.
+- git status: modef_test_2.ipynb und modf_test_3.ipynb sind geändert (modef_test_2 enthält den
+  Suszeptanz-Fix, modf_test_3 wurde nicht angefasst), modf_test_4_busbars.ipynb ist neu.

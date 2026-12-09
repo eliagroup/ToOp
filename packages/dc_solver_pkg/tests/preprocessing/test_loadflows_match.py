@@ -13,15 +13,12 @@ import numpy as np
 import pandapower as pp
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
-from jax_dataclasses import replace
 from pandapower.pypower.idx_brch import PF
 from tests.network_data_pickle import load_network_data
 from toop_engine_dc_solver.jax.compute_batch import compute_symmetric_batch
 from toop_engine_dc_solver.jax.injections import default_injection
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_dc_solver.jax.topology_computations import (
-    convert_topo_sel_sorted,
-    convert_topo_to_action_set_index,
     default_topology,
 )
 from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
@@ -30,9 +27,6 @@ from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_dc_solver.postprocess.validate_loadflow_results import validate_loadflow_results
 from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax, load_grid
-from toop_engine_dc_solver.preprocess.helpers.find_bridges import (
-    find_n_minus_2_safe_branches,
-)
 from toop_engine_dc_solver.preprocess.network_data import extract_action_set, extract_nminus1_definition
 from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
@@ -49,7 +43,6 @@ from toop_engine_interfaces.folder_structure import (
     PREPROCESSING_PATHS,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
-from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.stored_action_set import ActionSet
 
 
@@ -116,8 +109,8 @@ def _select_asset_covering_action_indices(action_set: ActionSet) -> list[int]:
     return selected_action_indices
 
 
-def test_grid_loadflow_uptodate(data_folder: Path) -> None:
-    grid_file_path = data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+def test_grid_loadflow_uptodate(oberrhein_data_folder: Path) -> None:
+    grid_file_path = oberrhein_data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     net = pp.from_json(grid_file_path)
     net_copy = deepcopy(net)
     pp.rundcpp(net_copy)
@@ -125,15 +118,15 @@ def test_grid_loadflow_uptodate(data_folder: Path) -> None:
     assert np.allclose(net.res_line.p_from_mw, net_copy.res_line.p_from_mw)
 
 
-def test_n_0_results(data_folder: Path, preprocessed_data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_n_0_results(oberrhein_data_folder: Path, oberrhein_preprocessed_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     pp.rundcpp(backend.net)
 
     abs_backend_loadflow = np.abs(backend.net._ppc["internal"]["branch"][backend.get_monitored_branch_mask(), PF].real)
 
     static_information = load_static_information(
-        preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
+        oberrhein_preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
     )
     lf_res, success = compute_symmetric_batch(
         default_topology(static_information.solver_config),
@@ -196,13 +189,13 @@ def test_powsybl_complex_grid_actions_match_runner(
 @pytest.mark.skip(
     reason="known issue: trafo3w sides (hv/mv/lv) in monitored elements unique_id (e.g. 12%%trafo3w_lv), causing incorrect/duplicated results"
 )
-def test_nminus1_results_one_timestep(data_folder: Path, preprocessed_data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_nminus1_results_one_timestep(oberrhein_data_folder: Path, oberrhein_preprocessed_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     pp.rundcpp(backend.net)
-    network_data = load_network_data(preprocessed_data_folder / "network_data.pkl")
+    network_data = load_network_data(oberrhein_preprocessed_data_folder / "network_data.pkl")
     static_information = load_static_information(
-        preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
+        oberrhein_preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
     )
 
     lf_res, success = compute_symmetric_batch(
@@ -225,102 +218,14 @@ def test_nminus1_results_one_timestep(data_folder: Path, preprocessed_data_folde
     assert np.allclose(n_1_loadflows[0, 0], n_1_ref, rtol=1e-3, atol=1e-3)
 
 
-def test_n_0_results_with_disconnection(data_folder: Path) -> None:
-    # Fake backend that always returns all branches as monitored
-    # This is needed to ensure we're not accidentally making N-2 safe branches only N-1 safe
-    # by removing the fallback-branches from the monitored branches
-    class FakeBackend(PandaPowerBackend):
-        def get_branch_loading_constraints(self):
-            loading_constraints = [LoadingConstraint.RELIEVE] * len(super().get_branch_loading_constraints())
-            # Exclude xwards aux-branches since they would always lead to islanding
-            from_branch, to_branch = self.net._pd2ppc_lookups["branch"]["xward"]
-            loading_constraints[from_branch:to_branch] = [LoadingConstraint.UNCONSTRAINED] * (to_branch - from_branch)
-            return loading_constraints
-
-    filesystem_dir = DirFileSystem(str(data_folder))
-    backend = FakeBackend(filesystem_dir)
-    network_data = preprocess(backend)
-    static_information = convert_to_jax(network_data)
-
-    static_information = replace(
-        static_information,
-        solver_config=replace(static_information.solver_config, batch_size_bsdf=1, batch_size_injection=1),
-    )
-
-    n_branch = np.sum(static_information.solver_config.branches_per_sub.val).item()
-    branch_topologies = jnp.zeros((static_information.solver_config.batch_size_bsdf, n_branch), dtype=bool)
-    branch_topology_batch = convert_topo_sel_sorted(branch_topologies, static_information.solver_config.branches_per_sub)
-    action_index_topo, _ = convert_topo_to_action_set_index(
-        topologies=branch_topology_batch,
-        branch_actions=static_information.dynamic_information.action_set,
-        extend_action_set=False,
-    )
-
-    n_2_safe_mask = find_n_minus_2_safe_branches(
-        from_node=np.array(static_information.dynamic_information.from_node),
-        to_node=np.array(static_information.dynamic_information.to_node),
-        number_of_branches=static_information.dynamic_information.ptdf.shape[0],
-        number_of_nodes=static_information.dynamic_information.ptdf.shape[1],
-    )
-
-    assert np.any(n_2_safe_mask)
-
-    disconnected_branch = 0
-
-    disconnection_batch = jnp.full(
-        (static_information.solver_config.batch_size_bsdf, 1),
-        disconnected_branch,
-        dtype=int,
-    )
-    inj_topology_batch = jnp.zeros(
-        (
-            static_information.solver_config.batch_size_bsdf,
-            action_index_topo.action.shape[1],
-            static_information.dynamic_information.generators_per_sub.max().item(),
-        ),
-        dtype=bool,
-    )
-
-    lf_res, success = compute_symmetric_batch(
-        action_index_topo,
-        disconnection_batch,
-        inj_topology_batch,
-        nodal_inj_start_options=None,
-        dynamic_information=static_information.dynamic_information,
-        solver_config=static_information.solver_config,
-    )
-    assert jnp.all(success)
-    abs_solver_loadflow = np.abs(lf_res.n_0_matrix)
-    actual_disconnected_branch = static_information.dynamic_information.disconnectable_branches[disconnected_branch]
-    if actual_disconnected_branch in static_information.dynamic_information.branches_monitored:
-        del_idx = np.argwhere(static_information.dynamic_information.branches_monitored == actual_disconnected_branch).item()
-        abs_solver_loadflow = np.delete(abs_solver_loadflow.flatten(), del_idx)
-
-    pp_type = network_data.branch_types[actual_disconnected_branch]
-    pp_id = table_id(network_data.branch_ids[actual_disconnected_branch])
-    full_id = network_data.branch_ids[actual_disconnected_branch]
-    net_copy = deepcopy(backend.net)
-    net_copy[pp_type].loc[pp_id, "in_service"] = False
-    orig_idx = backend.get_branch_ids().index(full_id)
-
-    pp.rundcpp(net_copy)
-
-    abs_backend_loadflow = np.abs(
-        net_copy._ppc["internal"]["branch"][np.delete(backend.get_monitored_branch_mask(), orig_idx), PF].real
-    )
-
-    assert np.allclose(abs_backend_loadflow, abs_solver_loadflow)
-    assert abs_backend_loadflow.shape == abs_solver_loadflow.shape
-
-
-def test_multi_timestep(data_folder: Path) -> None:
-    chronics_path = Path(data_folder) / PREPROCESSING_PATHS["chronics_path"]
+def test_multi_timestep(oberrhein_data_folder: Path) -> None:
+    chronics_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["chronics_path"]
     load_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["load_p"])
     gen_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["gen_p"])
     sgen_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["sgen_p"])
     dcline_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["dcline_p"])
 
-    filesystem_dir = DirFileSystem(str(data_folder))
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir, chronics_id=0, chronics_slice=slice(0, 3))
     network_data = preprocess(backend)
     static_information = convert_to_jax(network_data)
@@ -361,8 +266,8 @@ def test_multi_timestep(data_folder: Path) -> None:
     assert np.allclose(abs_backend_loadflow, abs_solver_loadflow, rtol=1e-3, atol=1e-3)
 
 
-def test_extract_loadflow_results(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_extract_loadflow_results(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     network_data = preprocess(backend)
     net = backend.net

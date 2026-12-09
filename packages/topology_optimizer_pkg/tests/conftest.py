@@ -29,12 +29,11 @@ from pypowsybl.network import Network
 from sqlmodel import Session, select
 from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import LongRunningKafkaConsumer
 from toop_engine_dc_solver.example_grids import (
-    case14_pandapower,
+    case14_powsybl,
     case30_with_psts_powsybl,
     case57_data_powsybl,
     case57_non_converging,
     complex_grid_battery_hvdc_svc_3w_trafo_data_folder,
-    oberrhein_data,
     three_node_pst_example_folder_powsybl,
 )
 from toop_engine_dc_solver.jax.types import ActionSet, StaticInformation
@@ -245,23 +244,17 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     def initialize_grid_dirs(target_path: Path) -> Path:
         target_path.mkdir(exist_ok=True)
 
-        oberrhein_path = target_path / "oberrhein"
-        if not oberrhein_path.exists():
-            oberrhein_data(oberrhein_path)
-            filesystem_dir = DirFileSystem(str(oberrhein_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
-
         case14_path = target_path / "case14"
         if not case14_path.exists():
-            case14_pandapower(case14_path)
+            case14_powsybl(case14_path)
             filesystem_dir = DirFileSystem(str(case14_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         case57_path = target_path / "case57"
         if not case57_path.exists():
             case57_data_powsybl(case57_path)
             filesystem_dir = DirFileSystem(str(case57_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=get_cgmes_distributed_slack_parameters())
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         complex_grid_path = target_path / "complex_grid"
         if not complex_grid_path.exists():
@@ -274,7 +267,7 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
         if not case30_path.exists():
             case30_with_psts_powsybl(case30_path)
             filesystem_dir = DirFileSystem(str(case30_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=get_cgmes_distributed_slack_parameters())
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         return target_path
 
@@ -323,7 +316,7 @@ def case57_non_converging_path(_case57_non_converging_path: Path, tmp_path: Path
 
 @pytest.fixture(scope="session")
 def static_information_file(_grid_folder: Path) -> Path:
-    return _grid_folder / "oberrhein" / PREPROCESSING_PATHS["static_information_file_path"]
+    return _grid_folder / "case14" / PREPROCESSING_PATHS["static_information_file_path"]
 
 
 @pytest.fixture(scope="session")
@@ -432,18 +425,11 @@ def build_dc_config(base_path: str, static_info_file: Path) -> DictConfig:
     )
 
 
-@pytest.fixture(scope="session", params=["oberrhein", "complex_grid"])
-def dc_config(
-    request, static_information_file: Path, static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory
-) -> DictConfig:
+@pytest.fixture(scope="session")
+def dc_config(static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
     """ToOp configuration to test the optimiser."""
-    if request.param == "oberrhein":
-        static_info_file = static_information_file
-    else:
-        static_info_file = static_information_file_complex
-
     base_path = str(tmp_path_factory.mktemp("base"))
-    return build_dc_config(base_path, static_info_file)
+    return build_dc_config(base_path, static_information_file_complex)
 
 
 def build_ac_config() -> DictConfig:

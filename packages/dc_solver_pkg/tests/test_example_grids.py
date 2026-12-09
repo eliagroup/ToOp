@@ -55,8 +55,8 @@ from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
 
 
-def test_random_topology_info(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_random_topology_info(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     pp_counters = PandapowerCounters(
         highest_bus_id=int(backend.net.bus.index.max()),

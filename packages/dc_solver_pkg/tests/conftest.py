@@ -314,59 +314,50 @@ def _oberrhein_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path
 
 
-@pytest.fixture(scope="session")
-def _data_folder(_oberrhein_data_folder: Path) -> Path:
-    return _oberrhein_data_folder
-
-
 @pytest.fixture(scope="function")
 def oberrhein_data_folder(_oberrhein_data_folder: Path, tmp_path: Path) -> Path:
     shutil.copytree(_oberrhein_data_folder, tmp_path, dirs_exist_ok=True)
     return tmp_path
 
 
-@pytest.fixture(scope="function")
-def data_folder(_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
 @pytest.fixture(scope="session")
-def network_data(_data_folder: Path) -> NetworkData:
-    fs_dir = DirFileSystem(str(_data_folder))
+def oberrhein_network_data(_oberrhein_data_folder: Path) -> NetworkData:
+    fs_dir = DirFileSystem(str(_oberrhein_data_folder))
     backend = PandaPowerBackend(fs_dir)
-    network_data = extract_network_data_from_interface(backend)
-    return network_data
+    oberrhein_network_data = extract_network_data_from_interface(backend)
+    return oberrhein_network_data
 
 
 @pytest.fixture(scope="session")
-def network_data_with_ptdf(network_data: NetworkData) -> NetworkData:
-    network_data = compute_ptdf_if_not_given(network_data)
-    return network_data
+def oberrhein_network_data_with_ptdf(oberrhein_network_data: NetworkData) -> NetworkData:
+    oberrhein_network_data = compute_ptdf_if_not_given(oberrhein_network_data)
+    return oberrhein_network_data
 
 
 @pytest.fixture(scope="session")
-def network_data_filled(network_data_with_ptdf: NetworkData) -> NetworkData:
-    network_data = compute_psdf_if_not_given(network_data_with_ptdf)
-    network_data = add_nodal_injections_to_network_data(network_data)
-    network_data = compute_bridging_branches(network_data)
-    return network_data
+def oberrhein_network_data_filled(oberrhein_network_data_with_ptdf: NetworkData) -> NetworkData:
+    oberrhein_network_data = compute_psdf_if_not_given(oberrhein_network_data_with_ptdf)
+    oberrhein_network_data = add_nodal_injections_to_network_data(oberrhein_network_data)
+    oberrhein_network_data = compute_bridging_branches(oberrhein_network_data)
+    return oberrhein_network_data
 
 
 @pytest.fixture(scope="session")
-def network_data_preprocessed(_data_folder: Path, oberrhein_outage_station_busbars_map: dict) -> NetworkData:
+def oberrhein_network_data_preprocessed(
+    _oberrhein_data_folder: Path, oberrhein_outage_station_busbars_map: dict
+) -> NetworkData:
     class TestBackend(PandaPowerBackend):
         def get_busbar_outage_map(self):
             return oberrhein_outage_station_busbars_map
 
-    fs_dir = DirFileSystem(str(_data_folder))
+    fs_dir = DirFileSystem(str(_oberrhein_data_folder))
     backend = TestBackend(fs_dir)
-    network_data = preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
-    return network_data
+    oberrhein_network_data = preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
+    return oberrhein_network_data
 
 
 @pytest.fixture(scope="session")
-def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+def _oberrhein_preprocessed_data_folder(_oberrhein_data_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("result")
     tmp_grid_file_path_pandapower = tmp_path / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     tmp_grid_file_path_pandapower.parent.mkdir(parents=True, exist_ok=True)
@@ -375,18 +366,18 @@ def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempP
 
     # Copy over the grid file
     shutil.copy(
-        _data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"],
+        _oberrhein_data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"],
         tmp_grid_file_path_pandapower,
     )
 
     # Extract data from the backend, run preprocessing
-    fs_dir = DirFileSystem(str(_data_folder))
+    fs_dir = DirFileSystem(str(_oberrhein_data_folder))
     backend = PandaPowerBackend(fs_dir)
-    network_data = preprocess(backend)
-    save_network_data(tmp_path / "network_data.pkl", network_data)
-    static_information = convert_to_jax(network_data, preprocess_bb_outages=False)
+    oberrhein_network_data = preprocess(backend)
+    save_network_data(tmp_path / "network_data.pkl", oberrhein_network_data)
+    static_information = convert_to_jax(oberrhein_network_data, preprocess_bb_outages=False)
     save_static_information(temp_static_information_file_path, static_information)
-    write_aux_data(data_folder=tmp_path, network_data=network_data)
+    write_aux_data(data_folder=tmp_path, network_data=oberrhein_network_data)
 
     # Generate random "optimization results"
     static_information = replace(
@@ -444,14 +435,14 @@ def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempP
 
 
 @pytest.fixture(scope="function")
-def preprocessed_data_folder(_preprocessed_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_preprocessed_data_folder, tmp_path, dirs_exist_ok=True)
+def oberrhein_preprocessed_data_folder(_oberrhein_preprocessed_data_folder: Path, tmp_path: Path) -> Path:
+    shutil.copytree(_oberrhein_preprocessed_data_folder, tmp_path, dirs_exist_ok=True)
     return tmp_path
 
 
 @pytest.fixture(scope="session")
-def loaded_net(_data_folder: Path) -> pp.pandapowerNet:
-    grid_file_path = _data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+def loaded_net(_oberrhein_data_folder: Path) -> pp.pandapowerNet:
+    grid_file_path = _oberrhein_data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     net = pp.from_json(grid_file_path)
     pp.rundcpp(net)
     return net
@@ -489,19 +480,19 @@ def benchmark_config(benchmark_config_file: Path) -> dict:
 
 @pytest.fixture(scope="session")
 def _data_folder_with_more_branches(
-    _data_folder: Path,
-    network_data_preprocessed: NetworkData,
+    _oberrhein_data_folder: Path,
+    oberrhein_network_data_preprocessed: NetworkData,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Path:
     temp_dir = tmp_path_factory.mktemp("more_branches")
     # Copy everything over
-    shutil.copytree(_data_folder, temp_dir, dirs_exist_ok=True)
+    shutil.copytree(_oberrhein_data_folder, temp_dir, dirs_exist_ok=True)
     grid_file_path = temp_dir / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     mask_path = temp_dir / PREPROCESSING_PATHS["masks_path"]
 
     # Redo the same network data object but with one more branch that ends in a relevant substation
     # Find a suitable branch
-    nd = network_data_preprocessed
+    nd = oberrhein_network_data_preprocessed
     net = pp.from_json(grid_file_path)
     relevant_nodes = [table_id(nd.node_ids[i]) for i in np.flatnonzero(nd.relevant_node_mask)]
 
@@ -639,6 +630,84 @@ def _preprocessed_powsybl_data_folder(_powsybl_case57_folder: Path, tmp_path_fac
 def preprocessed_powsybl_data_folder(_preprocessed_powsybl_data_folder: Path, tmp_path: Path) -> Path:
     shutil.copytree(_preprocessed_powsybl_data_folder, tmp_path, dirs_exist_ok=True)
     return tmp_path
+
+
+@pytest.fixture(scope="session")
+def _data_folder(_create_complex_grid_battery_hvdc_svc_3w_trafo_linear_0_0_data_path: Path) -> Path:
+    """The imported complex grid: the general-purpose grid of the preprocessing and busbar outage tests."""
+    return _create_complex_grid_battery_hvdc_svc_3w_trafo_linear_0_0_data_path
+
+
+@pytest.fixture(scope="function")
+def data_folder(_data_folder: Path, tmp_path: Path) -> Path:
+    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
+    return tmp_path
+
+
+@pytest.fixture(scope="session")
+def network_data(_data_folder: Path) -> NetworkData:
+    """The complex grid's network data straight from the backend, before any preprocessing step."""
+    return extract_network_data_from_interface(PowsyblBackend(DirFileSystem(str(_data_folder))))
+
+
+@pytest.fixture(scope="session")
+def network_data_with_ptdf(network_data: NetworkData) -> NetworkData:
+    return compute_ptdf_if_not_given(network_data)
+
+
+@pytest.fixture(scope="session")
+def network_data_filled(network_data_with_ptdf: NetworkData) -> NetworkData:
+    network_data = compute_psdf_if_not_given(network_data_with_ptdf)
+    network_data = add_nodal_injections_to_network_data(network_data)
+    return compute_bridging_branches(network_data)
+
+
+@pytest.fixture(scope="session")
+def network_data_preprocessed(_data_folder: Path) -> NetworkData:
+    """The complex grid fully preprocessed, including its declared busbar outages."""
+    backend = PowsyblBackend(DirFileSystem(str(_data_folder)))
+    return preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
+
+
+@pytest.fixture(scope="session")
+def outage_station_busbars_map(network_data_preprocessed: NetworkData) -> dict[str, list[str]]:
+    """The complex grid's busbar outages that survived preprocessing, as station id -> busbar ids.
+
+    The importer declares more; preprocessing drops busbars whose outage would island the grid.
+    """
+    assert network_data_preprocessed.busbar_outage_map is not None
+    return network_data_preprocessed.busbar_outage_map
+
+
+@pytest.fixture(scope="session")
+def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of the complex grid folder after load_grid wrote the static information and auxiliary data."""
+    tmp_path = tmp_path_factory.mktemp("complex_grid_preprocessed")
+    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
+    load_grid(DirFileSystem(str(tmp_path)))
+    return tmp_path
+
+
+@pytest.fixture(scope="function")
+def preprocessed_data_folder(_preprocessed_data_folder: Path, tmp_path: Path) -> Path:
+    shutil.copytree(_preprocessed_data_folder, tmp_path, dirs_exist_ok=True)
+    return tmp_path
+
+
+@pytest.fixture(scope="session")
+def jax_inputs_complex_grid_bb_outage(
+    network_data_preprocessed: NetworkData,
+) -> tuple[ActionIndexComputations, StaticInformation]:
+    """The complex grid preprocessed with busbar outages, and a batch of random topologies splitting up to 2 stations."""
+    static_information = convert_to_jax(network_data_preprocessed, preprocess_bb_outages=True)
+    topo_indices: ActionIndexComputations = random_topology(
+        jax.random.PRNGKey(42),
+        branch_action_set=static_information.dynamic_information.action_set,
+        limit_n_subs=2,
+        batch_size=static_information.solver_config.batch_size_bsdf,
+        topo_vect_format=False,
+    )
+    return topo_indices, static_information
 
 
 @pytest.fixture(scope="session")
@@ -804,9 +873,11 @@ def jax_inputs_test_grid(
 
 
 @pytest.fixture(scope="session")
-def jax_inputs_oberrhein(network_data_preprocessed: NetworkData) -> tuple[ActionIndexComputations, StaticInformation]:
+def jax_inputs_oberrhein(
+    oberrhein_network_data_preprocessed: NetworkData,
+) -> tuple[ActionIndexComputations, StaticInformation]:
     static_information = convert_to_jax(
-        network_data_preprocessed,
+        oberrhein_network_data_preprocessed,
         preprocess_bb_outages=True,
     )
     topo_indices: ActionIndexComputations = random_topology(

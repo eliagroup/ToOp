@@ -7,6 +7,7 @@
 
 from pathlib import Path
 
+import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pypowsybl
@@ -15,22 +16,27 @@ import pypowsybl.loadflow.impl.loadflow
 import pytest
 import structlog
 from fsspec.implementations.dirfs import DirFileSystem
+from jax_dataclasses import replace
 from tests.network_data_pickle import load_network_data
 from toop_engine_contingency_analysis.compute_metrics import compute_metrics
 from toop_engine_contingency_analysis.pypowsybl import run_contingency_analysis_powsybl
 from toop_engine_dc_solver.example_grids import case30_with_psts_powsybl
 from toop_engine_dc_solver.jax.aggregate_results import choose_max_mw_flow, get_overload_energy_n_1_matrix
+from toop_engine_dc_solver.jax.compute_batch import compute_symmetric_batch
 from toop_engine_dc_solver.jax.injections import get_all_injection_outage_deltap
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_dc_solver.jax.lodf import calc_lodf
 from toop_engine_dc_solver.jax.topology_computations import (
+    convert_topo_sel_sorted,
+    convert_topo_to_action_set_index,
     default_topology,
 )
 from toop_engine_dc_solver.jax.topology_looper import run_solver_symmetric
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
     PowsyblRunner,
 )
-from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
+from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax, load_grid
+from toop_engine_dc_solver.preprocess.helpers.find_bridges import find_n_minus_2_safe_branches
 from toop_engine_dc_solver.preprocess.helpers.psdf import compute_psdf
 from toop_engine_dc_solver.preprocess.helpers.ptdf import compute_ptdf
 from toop_engine_dc_solver.preprocess.network_data import (
@@ -927,3 +933,79 @@ def test_get_phase_shift_susceptance_taps_handles_zero_current_step_factor() -> 
 
     assert len(susceptance_taps) == 1
     assert np.allclose(susceptance_taps[0], np.full(3, 1.0 / 12.0))
+
+
+def test_n_0_results_with_disconnection_match_powsybl(data_folder: Path) -> None:
+    # Backend that monitors every branch. This makes sure N-2 safe branches are not made only N-1 safe by removing
+    # the fallback branches from the monitored branches
+    class MonitorAllBranchesBackend(PowsyblBackend):
+        def get_branch_loading_constraints(self) -> list[LoadingConstraint]:
+            return [LoadingConstraint.RELIEVE] * len(super().get_branch_loading_constraints())
+
+    backend = MonitorAllBranchesBackend(DirFileSystem(str(data_folder)))
+    network_data = preprocess(backend)
+    static_information = convert_to_jax(network_data)
+    static_information = replace(
+        static_information,
+        solver_config=replace(static_information.solver_config, batch_size_bsdf=1, batch_size_injection=1),
+    )
+    dynamic_information = static_information.dynamic_information
+    solver_config = static_information.solver_config
+
+    n_branch = np.sum(solver_config.branches_per_sub.val).item()
+    branch_topologies = jnp.zeros((solver_config.batch_size_bsdf, n_branch), dtype=bool)
+    branch_topology_batch = convert_topo_sel_sorted(branch_topologies, solver_config.branches_per_sub)
+    action_index_topo, _ = convert_topo_to_action_set_index(
+        topologies=branch_topology_batch,
+        branch_actions=dynamic_information.action_set,
+        extend_action_set=False,
+    )
+
+    n_2_safe_mask = find_n_minus_2_safe_branches(
+        from_node=np.array(dynamic_information.from_node),
+        to_node=np.array(dynamic_information.to_node),
+        number_of_branches=dynamic_information.ptdf.shape[0],
+        number_of_nodes=dynamic_information.ptdf.shape[1],
+    )
+    assert np.any(n_2_safe_mask)
+
+    # Disconnect the first disconnectable line
+    disconnectable_branches = np.asarray(dynamic_information.disconnectable_branches)
+    disconnection_index = next(
+        index for index, branch in enumerate(disconnectable_branches) if network_data.branch_types[branch] == "LINE"
+    )
+    disconnected_branch_id = network_data.branch_ids[disconnectable_branches[disconnection_index]]
+    disconnection_batch = jnp.full((solver_config.batch_size_bsdf, 1), disconnection_index, dtype=int)
+    inj_topology_batch = jnp.zeros(
+        (
+            solver_config.batch_size_bsdf,
+            action_index_topo.action.shape[1],
+            dynamic_information.generators_per_sub.max().item(),
+        ),
+        dtype=bool,
+    )
+
+    lf_res, success = compute_symmetric_batch(
+        action_index_topo,
+        disconnection_batch,
+        inj_topology_batch,
+        nodal_inj_start_options=None,
+        dynamic_information=dynamic_information,
+        solver_config=solver_config,
+    )
+    assert jnp.all(success)
+    solver_loadflow = np.asarray(lf_res.n_0_matrix)[0, 0]
+
+    # The disconnection must change the flows for the comparison to test it
+    assert abs(backend.net.get_branches()["p1"].loc[disconnected_branch_id]) > 1.0
+    backend.net.update_lines(id=disconnected_branch_id, connected1=False, connected2=False)
+    dc_results = pypowsybl.loadflow.run_dc(backend.net, backend.lf_params)
+    assert dc_results[0].status == pypowsybl.loadflow.ComponentStatus.CONVERGED
+    monitored_branch_ids = [network_data.branch_ids[branch] for branch in np.asarray(dynamic_information.branches_monitored)]
+    assert disconnected_branch_id in monitored_branch_ids
+    # A disconnected branch has no flow in pypowsybl, and zero flow in the solver
+    powsybl_loadflow = backend.net.get_branches()["p1"].loc[monitored_branch_ids].fillna(0.0).values
+
+    assert solver_loadflow.shape == powsybl_loadflow.shape
+    # different sign convention in pypowsybl loadflow results
+    assert np.allclose(solver_loadflow, -powsybl_loadflow)

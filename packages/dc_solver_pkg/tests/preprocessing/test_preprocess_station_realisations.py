@@ -88,7 +88,7 @@ def test_enumerate_station_realisations_limit_physical_reassignments(network_dat
     )
 
 
-def test_enumerate_station_realisations_oberrhein(network_data_preprocessed: NetworkData):
+def test_enumerate_station_realisations_matches_branch_actions(network_data_preprocessed: NetworkData):
     # network_data = enumerate_station_realisations(network_data_preprocessed)
     network_data = network_data_preprocessed
     assert len(network_data.realised_stations) == len(network_data.branch_action_set), (

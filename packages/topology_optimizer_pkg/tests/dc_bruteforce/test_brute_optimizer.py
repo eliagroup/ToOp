@@ -50,7 +50,7 @@ def test_initialize_and_run_epoch(grid_folder: str) -> None:
             ga_config=_ga_config(runtime_seconds=5),
             loadflow_solver_config=LoadflowSolverParameters(max_num_splits=1, max_num_disconnections=0),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")],
         optimization_id="test",
     )
 
@@ -105,7 +105,7 @@ def test_initialize_rejects_pst_optimization(grid_folder: str) -> None:
             params=params,
             optimization_id="test",
             static_information_files=(
-                GridFile(framework=Framework.PANDAPOWER, grid_folder="case14").static_information_file,
+                GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14").static_information_file,
             ),
             processed_gridfile_fs=processed_gridfile_fs,
         )
@@ -117,7 +117,7 @@ def test_initialize_rejects_pst_optimization(grid_folder: str) -> None:
 
 def test_initialize_rejects_multiple_static_information_files(grid_folder: str) -> None:
     processed_gridfile_fs = DirFileSystem(str(grid_folder))
-    static_information_file = GridFile(framework=Framework.PANDAPOWER, grid_folder="case14").static_information_file
+    static_information_file = GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14").static_information_file
 
     try:
         initialize_optimization(
@@ -143,7 +143,7 @@ def test_chunk_scoring_matches_genotype_scoring(grid_folder: str) -> None:
             ga_config=_ga_config(runtime_seconds=5),
             loadflow_solver_config=LoadflowSolverParameters(max_num_splits=1, max_num_disconnections=0),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")],
         optimization_id="test",
     )
 

@@ -18,7 +18,7 @@ import pandas as pd
 from beartype.typing import Literal, Optional, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
-from toop_engine_interfaces.asset_topology.applied_topology import AppliedStation, RealizedTopology
+from toop_engine_interfaces.asset_topology.applied_topology import AppliedStation
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.assets import AssetBay, Busbar, BusbarCoupler, CouplerBay, SwitchableAsset
 from toop_engine_interfaces.asset_topology.runtime_topology import (
@@ -1461,49 +1461,6 @@ def bus_group_diff(
 
     return AppliedStation(
         bus_group=target_bus_group,
-        coupler_diff=coupler_diff,
-        branch_reassignment_diff=branch_reassignment_diff,
-        injection_reassignment_diff=injection_reassignment_diff,
-        branch_disconnection_diff=branch_disconnection_diff,
-        injection_disconnection_diff=injection_disconnection_diff,
-    )
-
-
-def topology_diff(
-    start_bus_groups: list[RuntimeBusGroup],
-    target_bus_groups: list[RuntimeBusGroup],
-    master_data: MasterAssetTopology | None = None,
-) -> RealizedTopology:
-    """Compute the difference between two station lists.
-
-    Parameters
-    ----------
-    start_bus_groups : list[RuntimeBusGroup]
-        Starting runtime bus groups.
-    target_bus_groups : list[RuntimeBusGroup]
-        Target runtime bus groups.
-    master_data : MasterAssetTopology | None, optional
-        Canonical master data associated with the target runtime stations.
-
-    Returns
-    -------
-    RealizedTopology
-        Realized topology containing the target runtime stations and all diffs from the start stations.
-    """
-    realized_stations = [
-        bus_group_diff(start_station, target_station)
-        for (start_station, target_station) in zip(start_bus_groups, target_bus_groups, strict=True)
-    ]
-    (
-        coupler_diff,
-        branch_reassignment_diff,
-        injection_reassignment_diff,
-        branch_disconnection_diff,
-        injection_disconnection_diff,
-    ) = accumulate_diffs(realized_stations)
-    return RealizedTopology(
-        master_data=master_data,
-        bus_groups=target_bus_groups,
         coupler_diff=coupler_diff,
         branch_reassignment_diff=branch_reassignment_diff,
         injection_reassignment_diff=injection_reassignment_diff,

@@ -10,17 +10,17 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
-import pandas as pd
 import polars as pl
 import pytest
 from toop_engine_contingency_analysis.compute_metrics import get_worst_k_contingencies_ac
+from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
 from toop_engine_dc_solver.postprocess.postprocess_pandapower import PandapowerRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
+from toop_engine_dc_solver.preprocess.network_data import load_lf_params
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
-from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
 from toop_engine_interfaces.stored_action_set import load_action_set, random_actions
 from toop_engine_topology_optimizer.ac.scoring_functions import (
     ACScoringParameters,
@@ -29,7 +29,6 @@ from toop_engine_topology_optimizer.ac.scoring_functions import (
     compute_metrics_single_timestep,
     compute_remaining_loadflows,
     evaluate_acceptance,
-    extract_switching_distance,
     score_remaining_contingency_batch,
     score_strategy_full,
     score_strategy_worst_k,
@@ -308,7 +307,7 @@ def test_compute_loadflow(grid_folder: Path) -> None:
         actions=[],
         disconnections=[],
         loadflow=res,
-        additional_info=info,
+        switching_distance=info,
         critical_voltage_jump_percent=5.0,
         critical_va_diff_degree=20.0,
     )
@@ -339,48 +338,56 @@ def test_scoring_functions_split(grid_folder: Path) -> None:
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
 
-    ref_loadflow = runner.run_ac_loadflow(actions, [])
-    info = runner.get_last_action_info()
+    loadflow, switching_distance = compute_loadflow(actions=actions, disconnections=[], pst_setpoints=None, runner=runner)
 
-    assert info is not None
-    assert extract_switching_distance(info) > 0
+    # case14 is bus-branch, so no node-breaker update was applied to measure the switching distance on
+    assert switching_distance is None
 
     metrics = compute_metrics_single_timestep(
         limit_scope="permanent",
         actions=actions,
         disconnections=[],
-        loadflow=ref_loadflow,
-        additional_info=info,
+        loadflow=loadflow,
+        switching_distance=switching_distance,
         critical_voltage_jump_percent=5.0,
         critical_va_diff_degree=20.0,
     )
 
-    assert "switching_distance" in metrics.extra_scores
+    assert metrics.extra_scores["split_subs"] == 2
+    assert "switching_distance" not in metrics.extra_scores
 
 
-def test_extract_switching_distance_counts_switch_updates_of_node_breaker_update() -> None:
-    node_breaker_update = NodeBreakerUpdate(
-        switch_updates=pd.DataFrame(
-            {
-                "grid_model_id": ["switch-1", "breaker-2"],
-                "open": [True, True],
-                "role": ["busbar_disconnector", "breaker"],
-                "metadata_index": [0, 1],
-            }
-        ),
-        pst_updates=pd.DataFrame({"grid_model_id": ["pst-1"], "tap": [3], "metadata_index": [2]}),
-        metadata=pd.DataFrame(
-            {
-                "metadata_index": [0, 1, 2],
-                "origin": ["local_action", "disconnection", "pst_setpoint"],
-                "action_set_index": pd.array([0, 1, 0], dtype="Int64"),
-                "station_name": ["Station A", None, None],
-                "voltage_level": [380.0, None, None],
-            }
-        ),
+def test_compute_loadflow_switching_distance_equals_the_dc_switching_distance_when_the_grid_is_node_breaker(
+    grid_folder: Path,
+) -> None:
+    data_folder = grid_folder / "complex_grid"
+    action_set = load_action_set(
+        data_folder / PREPROCESSING_PATHS["action_set_file_path"],
+        data_folder / PREPROCESSING_PATHS["action_set_diff_path"],
+    )
+    static_information = load_static_information(data_folder / PREPROCESSING_PATHS["static_information_file_path"])
+    dc_distances = [int(distance) for distance in static_information.dynamic_information.action_set.reassignment_distance]
+    reassigning_action = next(index for index, distance in enumerate(dc_distances) if distance > 0)
+    # An action that only opens a coupler, which the DC does not count as switching
+    coupler_only_action = next(
+        index
+        for index, distance in enumerate(dc_distances)
+        if distance == 0 and np.any([coupler.open for coupler in action_set.local_actions[index].couplers])
+    )
+    runner = PowsyblRunner(lf_params=load_lf_params(data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
+    runner.load_base_grid(data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    runner.store_action_set(action_set)
+    runner.store_nminus1_definition(
+        load_nminus1_definition(data_folder / PREPROCESSING_PATHS["nminus1_definition_file_path"])
     )
 
-    assert extract_switching_distance(node_breaker_update) == 2
+    for action in [reassigning_action, coupler_only_action]:
+        _, switching_distance = compute_loadflow(actions=[action], disconnections=[], pst_setpoints=None, runner=runner)
+        applied_update = runner.get_last_action_info()
+
+        assert applied_update is not None
+        assert len(applied_update.switch_updates) > dc_distances[action]
+        assert switching_distance == dc_distances[action]
 
 
 def test_score_strategy_worst_k_handles_disconnections_sensibly(grid_folder: Path) -> None:
@@ -600,7 +607,7 @@ def test_compute_metrics_single_timestep_uses_configured_voltage_thresholds(monk
         actions=[],
         disconnections=[],
         loadflow=loadflow,
-        additional_info=None,
+        switching_distance=None,
         base_case_id="BASECASE",
         critical_voltage_jump_percent=7.5,
         critical_va_diff_degree=12.0,

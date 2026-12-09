@@ -385,7 +385,7 @@ def initialize_optimization(
             actions=unsplit_topology.actions,
             disconnections=unsplit_topology.disconnections,
             loadflow=initial_loadflow,
-            additional_info=None,
+            switching_distance=None,
             base_case_id=base_case_id,
             critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
             critical_va_diff_degree=params.ga_config.critical_va_diff_degree,

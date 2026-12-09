@@ -62,7 +62,6 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import balance_grid
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import to_simplified_bus_group
 from toop_engine_interfaces.folder_structure import (
     OUTPUT_FILE_NAMES,
@@ -328,14 +327,7 @@ def test_apply_topology_bus_branch_uses_simplified_bus_groups_directly(
     def fake_apply_topology_bus_branch_bus_groups(_net, input_bus_groups):
         """Capture bus-branch bus_groups passed through apply_topology."""
         observed_bus_groups.extend(input_bus_groups)
-        return RealizedTopology(
-            bus_groups=list(input_bus_groups),
-            coupler_diff=[],
-            branch_reassignment_diff=[],
-            injection_reassignment_diff=[],
-            branch_disconnection_diff=[],
-            injection_disconnection_diff=[],
-        )
+        return []
 
     monkeypatch.setattr(
         "toop_engine_dc_solver.postprocess.postprocess_powsybl.apply_topology_bus_branch_bus_groups",
@@ -345,7 +337,8 @@ def test_apply_topology_bus_branch_uses_simplified_bus_groups_directly(
     net = pypowsybl.network.load(grid_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     result = apply_topology(net=net, actions=[0], action_set=action_set)
 
-    assert isinstance(result, RealizedTopology)
+    # A bus-branch topology is not applied as switch changes, so there is no node-breaker update
+    assert result is None
     assert observed_bus_groups == [simplified_bus_groups[0]]
 
 
@@ -410,7 +403,8 @@ def test_apply_topology_matches_loadflows(
         assert np.all(success)
 
         res = runner.run_dc_loadflow(actions, [])
-        assert runner.get_last_action_info() is not None
+        # Only node-breaker topologies are applied as a node-breaker update
+        assert (runner.get_last_action_info() is not None) == (fixture_name == "node_breaker_grid_preprocessed_data_folder")
         n_0_runner, n_1_runner, success = extract_solver_matrices_polars(res, nminus1_def, 0)
         assert np.all(success)
         n_0_runner = np.abs(n_0_runner)

@@ -22,6 +22,7 @@ from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     find_injection,
     get_changing_switches_from_bus_groups,
 )
+from toop_engine_grid_helpers.asset_topology_helpers import accumulate_diffs
 from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology, RuntimeBusGroup
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
@@ -329,12 +330,20 @@ def test_apply_topology_bus_branch_do_nothing(case14_data_with_asset_topo) -> No
     net = pypowsybl.network.load(grid_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
 
     # Try do nothing
-    realized_topology = apply_topology_bus_branch_bus_groups(net=net, stations=topology_stations)
-    assert len(realized_topology.coupler_diff) == 0
-    assert len(realized_topology.branch_reassignment_diff) == 0
-    assert len(realized_topology.injection_reassignment_diff) == 0
-    assert len(realized_topology.branch_disconnection_diff) == 0
-    assert len(realized_topology.injection_disconnection_diff) == 0
+    applied_stations = apply_topology_bus_branch_bus_groups(net=net, stations=topology_stations)
+    (
+        coupler_diff,
+        branch_reassignment_diff,
+        injection_reassignment_diff,
+        branch_disconnection_diff,
+        injection_disconnection_diff,
+    ) = accumulate_diffs(applied_stations)
+    assert [applied.bus_group for applied in applied_stations] == topology_stations
+    assert len(coupler_diff) == 0
+    assert len(branch_reassignment_diff) == 0
+    assert len(injection_reassignment_diff) == 0
+    assert len(branch_disconnection_diff) == 0
+    assert len(injection_disconnection_diff) == 0
 
 
 def test_apply_topology_bus_branch_reassign(case14_data_with_asset_topo) -> None:
@@ -363,7 +372,14 @@ def test_apply_topology_bus_branch_reassign(case14_data_with_asset_topo) -> None
 
     topology = build_test_topology(stations)
 
-    realized_topology = apply_topology_bus_branch_bus_groups(net=net, stations=topology.bus_groups)
-    assert len(realized_topology.coupler_diff) == 0
-    assert len(realized_topology.branch_reassignment_diff) + len(realized_topology.injection_reassignment_diff) > 0
-    assert len(realized_topology.branch_disconnection_diff) + len(realized_topology.injection_disconnection_diff) > 0
+    applied_stations = apply_topology_bus_branch_bus_groups(net=net, stations=topology.bus_groups)
+    (
+        coupler_diff,
+        branch_reassignment_diff,
+        injection_reassignment_diff,
+        branch_disconnection_diff,
+        injection_disconnection_diff,
+    ) = accumulate_diffs(applied_stations)
+    assert len(coupler_diff) == 0
+    assert len(branch_reassignment_diff) + len(injection_reassignment_diff) > 0
+    assert len(branch_disconnection_diff) + len(injection_disconnection_diff) > 0

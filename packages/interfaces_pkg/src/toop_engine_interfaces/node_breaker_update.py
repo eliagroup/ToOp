@@ -241,3 +241,22 @@ def merge_node_breaker_updates(updates: list[NodeBreakerUpdate]) -> NodeBreakerU
         pst_updates=pd.concat(pst_updates, ignore_index=True).drop_duplicates("grid_model_id", keep="last"),
         metadata=pd.concat(metadata, ignore_index=True),
     )
+
+
+def get_switching_distance(update: NodeBreakerUpdate) -> int:
+    """Count the switch changes of an update that move an asset to another busbar.
+
+    This is the switching distance as the DC optimizer measures it: coupler openings, breakers and asset disconnectors
+    are not counted, they split a station or disconnect an asset and have their own metrics.
+
+    Parameters
+    ----------
+    update : NodeBreakerUpdate
+        The update to measure, e.g. the one that was applied to a grid.
+
+    Returns
+    -------
+    int
+        The number of busbar disconnectors that the update changes.
+    """
+    return int((update.switch_updates["role"] == SwitchRole.BUSBAR_DISCONNECTOR).sum())

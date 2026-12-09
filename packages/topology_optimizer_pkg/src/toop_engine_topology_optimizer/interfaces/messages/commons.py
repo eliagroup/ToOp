@@ -10,7 +10,6 @@
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from warnings import deprecated
 
 from beartype.typing import Literal, Optional, Union
 from pydantic import (
@@ -19,6 +18,7 @@ from pydantic import (
 )
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.types import MetricType
+from typing_extensions import deprecated
 
 
 @deprecated("We only support Powsybl and will remove this enum in the future.")

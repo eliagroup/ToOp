@@ -132,6 +132,7 @@ The full documentation lives at **[eliagroup.github.io/ToOp](https://eliagroup.g
 We believe topology optimization works best when it is developed jointly and applied to the grid as a whole, taking into account the operational constraints of different TSOs. So please try ToOp, ask questions, share your feedback and your constraints – and if you like it, contribute. We would also love to hear your ideas for combining ToOp with other open-source tools.
 
 * **Contributing:** have a look at our [contribution guide](./docs/contribution_guide.md).
+* **Bugs and enhancements:** open a [GitHub issue](https://github.com/eliagroup/ToOp/issues). Larger changes start as an [architecture decision record](./docs/architecture/README.md#design-decisions); the [contribution guide](./docs/contribution_guide.md#reporting-bugs-and-proposing-enhancements) explains both.
 * **Roadmap:** see the [open feature requests and planned work](docs/roadmap.md).
 * **Contact:** do not hesitate to reach out if you are interested in the project or need help with the setup. Your first point of contact is <a href="mailto:ToOp@eliagroup.eu">ToOp@eliagroup.eu</a>.
 

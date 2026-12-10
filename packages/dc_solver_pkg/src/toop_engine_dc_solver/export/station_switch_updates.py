@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
+from toop_engine_interfaces.asset_topology.assets import BusbarCoupler
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetConnection, RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
 from toop_engine_interfaces.node_breaker_update import SwitchRole, SwitchUpdateSchema
@@ -139,10 +140,48 @@ def _get_coupler_switch_diffs(
                 {
                     "grid_model_id": changed_coupler.grid_model_id,
                     "open": changed_coupler.open,
-                    "role": SwitchRole.COUPLER,
+                    "role": _get_coupler_role(changed_coupler),
                 }
             )
     return diff_switches
+
+
+_COUPLER_ROLE_BY_SWITCH_KIND = {
+    "BREAKER": SwitchRole.COUPLER_BREAKER,
+    "LOAD_BREAK_SWITCH": SwitchRole.COUPLER_BREAKER,
+    "DISCONNECTOR": SwitchRole.COUPLER_DISCONNECTOR,
+}
+
+
+def _get_coupler_role(coupler: BusbarCoupler) -> SwitchRole:
+    """Tell a coupler breaker from a coupler disconnector by the switch kind in its ``coupler_type``.
+
+    The importer stores the powsybl switch kind as the coupler type. A breaker and a load break switch can open the
+    coupler under load, a disconnector only without current.
+
+    Parameters
+    ----------
+    coupler : BusbarCoupler
+        The coupler whose switch changes.
+
+    Returns
+    -------
+    SwitchRole
+        ``SwitchRole.COUPLER_BREAKER`` or ``SwitchRole.COUPLER_DISCONNECTOR``.
+
+    Raises
+    ------
+    ValueError
+        If the coupler type is no switch kind, e.g. None, because a wrong role could make a consumer open a
+        disconnector under load.
+    """
+    coupler_type = (coupler.coupler_type or "").upper()
+    if coupler_type not in _COUPLER_ROLE_BY_SWITCH_KIND:
+        raise ValueError(
+            f"Coupler {coupler.grid_model_id} has the coupler type {coupler.coupler_type!r}, the switch role of a "
+            f"coupler needs one of the switch kinds {sorted(_COUPLER_ROLE_BY_SWITCH_KIND)}."
+        )
+    return _COUPLER_ROLE_BY_SWITCH_KIND[coupler_type]
 
 
 def _get_branch_switch_diffs(

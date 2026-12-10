@@ -279,7 +279,8 @@ also describe a topology that is not in the action set, e.g. one an operator edi
 changers.
 
 Every switch change also names the *role* of its switch in the station: a busbar disconnector (moves an asset to
-another busbar), a coupler, or the breaker or asset disconnector of an asset bay.
+another busbar), a coupler breaker (opens a busbar coupler under load), a coupler disconnector (opens a busbar coupler
+only without current), or the breaker or asset disconnector of an asset bay.
 
 Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
 reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index

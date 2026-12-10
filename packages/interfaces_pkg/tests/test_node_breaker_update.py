@@ -51,7 +51,7 @@ def test_node_breaker_update_keeps_where_each_change_comes_from() -> None:
         {
             "grid_model_id": ["coupler", "line-breaker", "hand-edited"],
             "open": [True, True, False],
-            "role": [SwitchRole.COUPLER, SwitchRole.BREAKER, SwitchRole.BUSBAR_DISCONNECTOR],
+            "role": [SwitchRole.COUPLER_BREAKER, SwitchRole.BREAKER, SwitchRole.BUSBAR_DISCONNECTOR],
             "metadata_index": [0, 1, 3],
         }
     )
@@ -142,9 +142,17 @@ def test_node_breaker_update_rejects_metadata_when_a_row_has_no_changes() -> Non
         NodeBreakerUpdate(switch_updates=_switch_updates(), pst_updates=_pst_updates(), metadata=metadata)
 
 
-def test_node_breaker_update_rejects_switch_updates_when_the_role_is_unknown() -> None:
+@pytest.mark.parametrize("role", ["selector", "coupler"])
+def test_node_breaker_update_rejects_switch_updates_when_the_role_is_unknown(role: str) -> None:
     with pytest.raises(ValidationError, match="isin"):
-        NodeBreakerUpdate(switch_updates=_switch_updates(role="selector"), pst_updates=_pst_updates(), metadata=_metadata())
+        NodeBreakerUpdate(switch_updates=_switch_updates(role=role), pst_updates=_pst_updates(), metadata=_metadata())
+
+
+@pytest.mark.parametrize("role", [SwitchRole.COUPLER_BREAKER, SwitchRole.COUPLER_DISCONNECTOR])
+def test_node_breaker_update_accepts_switch_updates_when_the_role_is_a_coupler_breaker_or_disconnector(role: str) -> None:
+    update = NodeBreakerUpdate(switch_updates=_switch_updates(role=role), pst_updates=_pst_updates(), metadata=_metadata())
+
+    assert update.switch_updates["role"].tolist() == [role]
 
 
 def test_node_breaker_update_rejects_switch_updates_when_the_role_column_is_missing() -> None:
@@ -170,7 +178,7 @@ def test_node_breaker_update_rejects_pst_updates_when_the_tap_is_not_an_integer(
         NodeBreakerUpdate(switch_updates=_switch_updates(), pst_updates=pst_updates, metadata=_metadata())
 
 
-_ROLE_BY_SWITCH = {"coupler": SwitchRole.COUPLER, "line-breaker": SwitchRole.BREAKER}
+_ROLE_BY_SWITCH = {"coupler": SwitchRole.COUPLER_BREAKER, "line-breaker": SwitchRole.BREAKER}
 
 
 def _single_row_update(
@@ -213,7 +221,7 @@ def test_merge_node_breaker_updates_keeps_every_change_with_its_metadata_when_th
         {"metadata_index": 2, "origin": "pst_setpoint", "action_set_index": 0},
     ]
     assert merged.switch_updates.to_dict(orient="records") == [
-        {"grid_model_id": "coupler", "open": True, "role": "coupler", "metadata_index": 0},
+        {"grid_model_id": "coupler", "open": True, "role": "coupler_breaker", "metadata_index": 0},
         {"grid_model_id": "line-breaker", "open": True, "role": "breaker", "metadata_index": 1},
     ]
     assert merged.pst_updates.to_dict(orient="records") == [{"grid_model_id": "pst-1", "tap": 12, "metadata_index": 2}]

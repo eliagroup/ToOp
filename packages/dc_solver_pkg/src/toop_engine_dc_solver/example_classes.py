@@ -39,7 +39,7 @@ def get_basic_node_breaker_topology() -> list[RuntimeBusGroup]:
             couplers=[
                 RuntimeBusbarCoupler(
                     grid_model_id="VL4_BREAKER",
-                    coupler_type="busbar_coupler",
+                    coupler_type="BREAKER",
                     name="VL4_BREAKER",
                     busbar_from_id=1,
                     busbar_to_id=0,

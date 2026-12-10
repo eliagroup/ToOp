@@ -13,7 +13,7 @@ open state and the PSTs that are set to a tap. It can be applied to a node-break
 can also describe a topology that is not in the action set, e.g. one that an operator edited by hand. Exports to other
 tools, e.g. .dgs for PowerFactory or .json for OpenRAO, are built from it.
 
-Every switch change names the role of its switch in the station, e.g. a busbar disconnector or a coupler, so a
+Every switch change names the role of its switch in the station, e.g. a busbar disconnector or a coupler breaker, so a
 consumer can tell an asset moving to another busbar from a split or a disconnection without the action set.
 
 Every change points to a row of the metadata table. The row says where the change comes from: a local action, a
@@ -53,20 +53,30 @@ class SwitchRole(StrEnum):
 
     Each role matches where the asset topology keeps the switch: the busbar disconnectors, the breaker and the asset
     disconnector are the fields ``busbar_disconnector_grid_model_id``, ``breaker_grid_model_id`` and
-    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. Every switch of a busbar coupler is a coupler: the
-    ``BusbarCoupler`` itself and all switches of its ``CouplerBay``, also the busbar disconnectors on its sides
-    (``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``), because they connect busbars and move no
-    asset.
+    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. Every switch of a busbar coupler is a coupler breaker or
+    a coupler disconnector: the ``BusbarCoupler`` itself by its ``coupler_type`` and the switches of its
+    ``CouplerBay`` by the field that holds them. The busbar disconnectors on the sides of a coupler bay
+    (``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``) are coupler disconnectors, because they
+    connect busbars and move no asset.
+
+    A coupler breaker can open a coupler under load, a coupler disconnector only when no current flows, e.g. after a
+    coupler breaker in the same path opened. A consumer that switches the grid needs this to order the switching.
 
     The members are strings, so they can be written to and compared with the role column directly.
     """
 
     BUSBAR_DISCONNECTOR = "busbar_disconnector"
     """Connects an asset bay to a busbar. Changing it moves an asset to another busbar. A busbar disconnector of a
-    coupler bay is a coupler."""
+    coupler bay is a coupler disconnector."""
 
-    COUPLER = "coupler"
-    """Connects two busbars: the coupler or any switch of its coupler bay. Opening it splits the busbars."""
+    COUPLER_BREAKER = "coupler_breaker"
+    """A switch between two busbars that can open under load: a ``BusbarCoupler`` of type breaker or load break
+    switch, or one of the ``coupler_breaker_ids`` of a coupler bay. Opening it splits the busbars."""
+
+    COUPLER_DISCONNECTOR = "coupler_disconnector"
+    """A switch between two busbars that opens only without current: a ``BusbarCoupler`` of type disconnector, one of
+    the ``coupler_disconnector_ids`` of a coupler bay or a busbar disconnector on its sides. Opening it splits the
+    busbars."""
 
     BREAKER = "breaker"
     """The breaker of an asset bay. Opening it disconnects the asset."""

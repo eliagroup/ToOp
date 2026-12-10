@@ -212,7 +212,7 @@ def test_node_breaker_updates_to_orao_dict_formats_switch_updates(
     expected_actions = [
         {
             "type": "SWITCH",
-            "id": f"{'Open' if switch_update['open'] else 'Close'} {switch_update['grid_model_id']}",
+            "id": f"{'open' if switch_update['open'] else 'close'}_{switch_update['grid_model_id']}",
             "switchId": switch_update["grid_model_id"],
             "open": bool(switch_update["open"]),
         }
@@ -318,7 +318,7 @@ def test_export_topology_writes_pst_taps_of_topology_after_its_switch_changes(
     assert pst_actions == [
         {
             "type": "PHASE_TAP_CHANGER_TAP_POSITION",
-            "id": "Set phase tap of pst-1 to -3",
+            "id": "pst_tap_pst-1_-3",
             "transformerId": "pst-1",
             "tapPosition": -3,
             "relativeValue": False,

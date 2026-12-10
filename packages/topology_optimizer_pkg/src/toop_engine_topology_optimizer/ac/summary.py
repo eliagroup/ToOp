@@ -17,8 +17,8 @@ from fsspec import AbstractFileSystem
 from sqlmodel import Session, select
 from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
 from toop_engine_interfaces.folder_structure import POSTPROCESSING_PATHS
+from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
 from toop_engine_interfaces.stored_action_set import ActionSet
-from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
 from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
 

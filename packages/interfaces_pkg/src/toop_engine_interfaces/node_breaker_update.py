@@ -27,6 +27,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 from pydantic import BaseModel, model_validator
+from toop_engine_interfaces.types import MetricType
 
 
 class ChangeOrigin(StrEnum):
@@ -241,3 +242,25 @@ def merge_node_breaker_updates(updates: list[NodeBreakerUpdate]) -> NodeBreakerU
         pst_updates=pd.concat(pst_updates, ignore_index=True).drop_duplicates("grid_model_id", keep="last"),
         metadata=pd.concat(metadata, ignore_index=True),
     )
+
+
+def get_topology_size_metrics(update: NodeBreakerUpdate) -> dict[MetricType, int]:
+    """Measure the size of the topology that an update realizes, as the DC optimizer counts it.
+
+    The metrics are keyed by their metric name, so a consumer can add them to the other metrics of a topology.
+
+    - ``switching_distance``: the switch changes that move an asset to another busbar, i.e. with the role busbar
+      disconnector. Coupler openings, breakers and asset disconnectors are not counted, they split a station or
+      disconnect an asset and have their own metrics.
+
+    Parameters
+    ----------
+    update : NodeBreakerUpdate
+        The update to measure, e.g. the one that was applied to a grid.
+
+    Returns
+    -------
+    dict[MetricType, int]
+        The metrics by name.
+    """
+    return {"switching_distance": int((update.switch_updates["role"] == SwitchRole.BUSBAR_DISCONNECTOR).sum())}

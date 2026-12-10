@@ -255,8 +255,12 @@ A *bridging branch* is a branch whose outage islands the grid.
 
 The number of changes needed to reach a topology from the starting one. *Physical* distance counts switch operations;
 *electrical* distance counts assets assigned to an electrical busbar (electrical node). The optimizer uses the electrical switching distance.
+The metric `switching_distance` counts how often an asset is connected to or disconnected from a busbar, in a
+[node-breaker update](#node-breaker-update) the switch changes with the role busbar disconnector; coupler openings and
+disconnections do not count. The DC optimizer and the AC validator measure it the same way; the AC validator only on
+node-breaker grids, where it applies an update, and keeps the DC value on bus-branch grids.
 
-- **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`.
+- **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`; `node_breaker_update.get_topology_size_metrics`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
 
 <a id="topology-strategy"></a>

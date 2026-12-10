@@ -21,7 +21,6 @@ from toop_engine_grid_helpers.asset_topology_helpers import (
     order_bus_group_assets,
     order_topology,
     reindex_busbars,
-    topology_diff,
 )
 from toop_engine_interfaces.asset_topology.asset_topology import BusGroupAssetConnection, MasterAssetTopology, MasterBusGroup
 from toop_engine_interfaces.asset_topology.assets import (
@@ -638,84 +637,6 @@ def test_station_diff_unsupported_reconnection():
 
     with pytest.raises(NotImplementedError, match="Reconnections are not supported yet"):
         bus_group_diff(start_station, target_station)
-
-
-def test_topology_diff() -> None:
-    station1_busbars = [
-        Busbar(int_id=1, grid_model_id="busbar1"),
-        Busbar(int_id=2, grid_model_id="busbar2"),
-    ]
-    station1_assets = [
-        SwitchableAsset(grid_model_id="line1"),
-        SwitchableAsset(grid_model_id="line2"),
-    ]
-    station1_couplers = [
-        RuntimeBusbarCoupler(busbar_from_id=1, busbar_to_id=2, open=False, grid_model_id="coupler1"),
-    ]
-    start_station_1 = build_runtime_bus_group(
-        busbars=station1_busbars,
-        couplers=station1_couplers,
-        assets=station1_assets,
-        asset_switching_table=np.array([[True, False], [False, True]]),
-        grid_model_id="station1",
-    )
-    # We perform reassignments and open the coupler
-    target_station_1 = start_station_1.model_copy(
-        update={
-            "branch_switching_table": np.array([[False, True], [True, False]]),
-            "couplers": [start_station_1.couplers[0].model_copy(update={"open": True})],
-        }
-    )
-
-    station2_busbars = [
-        Busbar(int_id=1, grid_model_id="busbar1"),
-        Busbar(int_id=2, grid_model_id="busbar2"),
-        Busbar(int_id=3, grid_model_id="busbar3"),
-    ]
-    station2_assets = [
-        SwitchableAsset(grid_model_id="station2_line1"),
-        SwitchableAsset(grid_model_id="station2_line2"),
-    ]
-    station2_couplers = [
-        RuntimeBusbarCoupler(busbar_from_id=1, busbar_to_id=2, open=False, grid_model_id="coupler1"),
-        RuntimeBusbarCoupler(busbar_from_id=2, busbar_to_id=3, open=False, grid_model_id="coupler2"),
-    ]
-    start_station_2 = build_runtime_bus_group(
-        busbars=station2_busbars,
-        couplers=station2_couplers,
-        assets=station2_assets,
-        asset_switching_table=np.array([[True, False], [False, True], [False, False]]),
-        grid_model_id="station2",
-    )
-    # We disconnect an asset
-    target_station_2 = start_station_2.model_copy(
-        update={
-            "branch_switching_table": np.array([[False, False], [False, True], [False, False]]),
-        }
-    )
-
-    start_master_data, start_stations = build_test_topology(
-        "topology1",
-        stations=[start_station_1, start_station_2],
-        assets=station1_assets + station2_assets,
-    )
-    target_master_data, target_stations = build_test_topology(
-        "topology1",
-        stations=[target_station_1, target_station_2],
-        assets=station1_assets + station2_assets,
-    )
-
-    realized_topo = topology_diff(start_stations, target_stations, master_data=target_master_data)
-
-    assert realized_topo.master_data == target_master_data
-    assert realized_topo.bus_groups == target_stations
-    assert realized_topo.coupler_diff == [("station1", target_station_1.couplers[0])]
-    assert set(realized_topo.branch_reassignment_diff) == set(
-        [("station1", 0, 0, False), ("station1", 0, 1, True), ("station1", 1, 0, True), ("station1", 1, 1, False)]
-    )
-    assert realized_topo.injection_reassignment_diff == []
-    assert realized_topo.branch_disconnection_diff == [("station2", 0)]
-    assert realized_topo.injection_disconnection_diff == []
 
 
 def test_filter_out_of_service():

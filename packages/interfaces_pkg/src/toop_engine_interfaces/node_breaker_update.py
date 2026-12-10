@@ -83,8 +83,9 @@ class SwitchRole(StrEnum):
     """The breaker of an asset bay. Opening it disconnects the asset."""
 
     ASSET_DISCONNECTOR = "asset_disconnector"
-    """The disconnector of an asset bay on the side of the asset. ToOp leaves it as found, but a human change may set
-    it."""
+    """The disconnector between the breaker of an asset bay and its asset. Unlike the breaker, it cannot interrupt a
+    current: it only isolates the asset visibly once the breaker is open. ToOp leaves it as found, but a human change
+    may set it."""
 
 
 class SwitchUpdateSchema(pa.DataFrameModel):
@@ -100,12 +101,11 @@ class SwitchUpdateSchema(pa.DataFrameModel):
 class PSTUpdateSchema(pa.DataFrameModel):
     """Schema for PST update dataframes.
 
-    A row sets the tap of the phase tap changer of a PST, a two-winding phase-shifting transformer. ToOp sets no other
-    tap changers, e.g. no ratio tap changers and none of three-winding transformers.
+    A row sets the tap of the phase tap changer of a PST, a two-winding phase-shifting transformer.
     """
 
-    grid_model_id: pat.Series[str]
-    """The grid model id of the PST."""
+    grid_model_id: pat.Series[str] = pa.Field(unique=True)
+    """The grid model id of the PST, at most one row per PST."""
 
     tap: pat.Series[int]
     """The tap to set, as the absolute tap position of the grid model.
@@ -118,9 +118,8 @@ class NodeBreakerUpdateMetadataSchema(pa.DataFrameModel):
     """Schema for the metadata of the changes in a node-breaker update.
 
     A row describes a group of changes that belong together, e.g. all switch changes of one reassignment+split action.
-    Several changes may point to the same row, and every row is referenced by at least one change. We expect every switch
-    state to be the result of exactly one metadata group. If a disconnection and a reassignment toggle the same switch,
-    the switch change points to the disconnection, which decides the state of the switch.
+    Several changes may point to the same row, and every row is referenced by at least one change. A switch or PST has
+    at most one change, so it points to exactly one row.
     """
 
     metadata_index: pat.Series[int] = pa.Field(ge=0, unique=True)
@@ -147,12 +146,14 @@ class AnnotatedSwitchUpdateSchema(SwitchUpdateSchema):
     Every annotated switch update is also a valid SwitchUpdateSchema, so it can be applied and exported the same way.
     """
 
+    grid_model_id: pat.Series[str] = pa.Field(unique=True)
+    """The grid_model_id of the switch that is changed, at most one row per switch."""
+
     role: pat.Series[str] = pa.Field(isin=tuple(role.value for role in SwitchRole))
     """What the switch does in its station, a SwitchRole."""
 
     metadata_index: pat.Series[int] = pa.Field(ge=0)
-    """The metadata row of this switch change. If a local action and a disconnection change the same switch, the change
-    points to the disconnection, because the disconnection decides the state of the switch."""
+    """The metadata row of this switch change."""
 
 
 class AnnotatedPSTUpdateSchema(PSTUpdateSchema):
@@ -195,8 +196,6 @@ class NodeBreakerUpdate(BaseModel):
         metadata_indices = set(self.metadata["metadata_index"].tolist())
         referenced_indices: set[int] = set()
         for name, changes in (("switch_updates", self.switch_updates), ("pst_updates", self.pst_updates)):
-            if changes["grid_model_id"].duplicated().any():
-                raise ValueError(f"{name} must contain at most one change per grid_model_id")
             change_indices = set(changes["metadata_index"].tolist())
             missing = sorted(change_indices - metadata_indices)
             if missing:
@@ -212,8 +211,9 @@ def merge_node_breaker_updates(updates: list[NodeBreakerUpdate]) -> NodeBreakerU
     """Merge node-breaker updates into one, in which later updates take precedence.
 
     The metadata rows of all updates are kept and renumbered in the order of the updates. If several updates change the
-    same switch or PST, only the change of the last one is kept, e.g. a disconnection merged after a local action decides
-    the state of a switch that both change.
+    same switch or PST, only the change of the last one is kept. This is how a disconnection decides a switch that a
+    local action also changes: the export merges the disconnections after the local actions, so the switch change
+    points to the disconnection.
 
     Parameters
     ----------

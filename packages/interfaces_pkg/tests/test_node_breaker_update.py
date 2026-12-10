@@ -120,6 +120,15 @@ def test_node_breaker_update_rejects_metadata_when_a_metadata_index_repeats() ->
         NodeBreakerUpdate(switch_updates=_switch_updates(), pst_updates=_pst_updates(), metadata=metadata)
 
 
+@pytest.mark.parametrize("table", ["switch_updates", "pst_updates"])
+def test_node_breaker_update_rejects_changes_when_a_grid_model_id_repeats(table: str) -> None:
+    changes = {"switch_updates": _switch_updates(), "pst_updates": _pst_updates()}
+    changes[table] = pd.concat([changes[table], changes[table]], ignore_index=True)
+
+    with pytest.raises(ValidationError, match="grid_model_id' contains duplicate values"):
+        NodeBreakerUpdate(**changes, metadata=_metadata())
+
+
 @pytest.mark.parametrize(
     ("switch_metadata_index", "pst_metadata_index"), [(1, 0), (0, 1)], ids=["switch-update", "pst-update"]
 )

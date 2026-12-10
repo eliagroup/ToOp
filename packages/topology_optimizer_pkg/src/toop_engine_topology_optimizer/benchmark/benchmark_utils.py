@@ -32,7 +32,7 @@ from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from omegaconf import DictConfig
 from structlog import DropEvent
-from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
+from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_dc_solver.jax.types import StaticInformation
 from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
 from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
@@ -75,7 +75,7 @@ from toop_engine_interfaces.status_update import empty_status_update_fn
 from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_interfaces.stored_action_set import load_action_set as load_stored_action_set
 from toop_engine_topology_optimizer.ac.scoring_functions import compute_metrics_single_timestep, evaluate_acceptance
-from toop_engine_topology_optimizer.ac.summary import changing_switches_to_orao_dict
+from toop_engine_topology_optimizer.ac.summary import node_breaker_updates_to_orao_dict
 from toop_engine_topology_optimizer.dc.main import CLIArgs
 from toop_engine_topology_optimizer.dc.main import main as opt_main
 from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
@@ -697,12 +697,12 @@ def save_orao_summary(
     if disconnections is None:
         disconnections = []
 
-    switch_updates = get_changing_switches_from_action_set(
+    node_breaker_updates = get_node_breaker_updates_from_action_set(
         action_set=action_set,
         actions=actions,
         disconnections=disconnections,
     )
-    orao_summary = changing_switches_to_orao_dict(switch_updates)
+    orao_summary = node_breaker_updates_to_orao_dict(node_breaker_updates)
 
     with (output_dir / "orao_summary.json").open("w", encoding="utf-8") as file_handle:
         json.dump(orao_summary, file_handle)

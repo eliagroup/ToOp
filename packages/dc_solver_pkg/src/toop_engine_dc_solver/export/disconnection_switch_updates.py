@@ -10,15 +10,11 @@
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
-import structlog
 from toop_engine_interfaces.asset_topology.assets import AssetBay
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
-from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.nminus1_definition import GridElement
-from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
-
-logger = structlog.get_logger(__name__)
+from toop_engine_interfaces.node_breaker_update import SwitchRole, SwitchUpdateSchema
 
 
 def get_disconnected_asset_ids(
@@ -28,9 +24,7 @@ def get_disconnected_asset_ids(
     """Collect representable disconnection asset ids from the provided topology.
 
     Disconnections are represented via switch updates only when at least one switchable reference bus group
-    contains the disconnected asset. Assets that are not present in the
-    topology are skipped and logged as warnings instead of raising, because non-switchable terminal
-    bus groups are not represented there.
+    contains the disconnected asset in an asset bay. A disconnection without such a bay maps to an empty list.
 
     Parameters
     ----------
@@ -65,6 +59,10 @@ def get_changing_switches_from_disconnections(
 ) -> pat.DataFrame[SwitchUpdateSchema]:
     """Get switch updates that represent explicit disconnections from reference bus groups.
 
+    A disconnection opens the breaker of every asset bay of the branch, so it can only be exported if at least one end of
+    the branch has a breaker in an asset bay of a bus group. Bus groups of bus-breaker grids, e.g. UCTE, have no asset
+    bays, so disconnections cannot be exported there.
+
     Parameters
     ----------
     starting_bus_groups : list[RuntimeBusGroup] | list[SimplifiedBusGroup]
@@ -75,7 +73,12 @@ def get_changing_switches_from_disconnections(
     Returns
     -------
     pat.DataFrame[SwitchUpdateSchema]
-        Switch update rows representing the requested disconnections where possible.
+        Switch update rows representing the requested disconnections, with the role ``breaker`` in a ``role`` column.
+
+    Raises
+    ------
+    ValueError
+        If neither end of a disconnected branch has a breaker in an asset bay of the bus groups.
     """
     disconnection_asset_map: dict[str, list[AssetBay]] = get_disconnected_asset_ids(
         bus_groups=starting_bus_groups,
@@ -86,28 +89,19 @@ def get_changing_switches_from_disconnections(
     switch_updates = []
     for disconnection_id, assets in disconnection_asset_map.items():
         if not assets:
-            disconnection_map: dict[str, GridElement] = {disconnection.id: disconnection for disconnection in disconnections}
-            disconnection = disconnection_map[disconnection_id]
-
-            logger.warning(
-                "Disconnected asset cannot be represented as switch update due to missing corresponding switchable asset "
-                "in the topology.",
-                disconnection_id=disconnection.id,
-                disconnection_name=disconnection.name,
-                disconnection_type=disconnection.type,
-                available_bus_group_ids=[bus_group.bus_group_id for bus_group in starting_bus_groups],
+            raise ValueError(
+                f"Disconnection of {disconnection_id} cannot be exported: neither end of the branch has a breaker in an "
+                "asset bay of the bus groups."
             )
         for asset in assets:
             switch_updates.append(
                 {
                     "grid_model_id": asset.breaker_grid_model_id,
                     "open": True,
+                    "role": SwitchRole.BREAKER,
                 }
             )
 
-    if not switch_updates:
-        return get_empty_dataframe_from_model(SwitchUpdateSchema)
-
-    return pd.DataFrame.from_records(switch_updates, columns=["grid_model_id", "open"]).astype(
-        {"grid_model_id": str, "open": bool}
+    return pd.DataFrame.from_records(switch_updates, columns=["grid_model_id", "open", "role"]).astype(
+        {"grid_model_id": str, "open": bool, "role": str}
     )

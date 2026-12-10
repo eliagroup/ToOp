@@ -59,8 +59,7 @@ Larger changes, such as a new kind of remedial action, a change to the interface
 dropping a dependency, are decided in an architecture decision record (ADR). ADRs live in
 [`docs/architecture/decision-drafts/`](https://github.com/eliagroup/ToOp/tree/main/docs/architecture/decision-drafts),
 one folder per decision (see [Design decisions](./architecture/README.md#design-decisions)). Check them first, as many
-roadmap items already have one. To propose a new decision or change an existing one, open a pull request that adds or
-edits the ADR and link it from the issue; we discuss it on that pull request before implementation starts.
+roadmap items already have one. To propose a new decision or change an existing one, open an issue referring to the ADR and start the conversation. Larger changes like this get the additional `adr` label.
 
 ## Contributing via Pull Requests
 

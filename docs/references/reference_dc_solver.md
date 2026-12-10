@@ -60,5 +60,6 @@
 ::: toop_engine_dc_solver.jax.types
 
 ## DC Solver Export
+::: toop_engine_dc_solver.export.export
 ::: toop_engine_dc_solver.export.asset_topology_to_dgs
 ::: toop_engine_dc_solver.export.dgs_v7_definitions

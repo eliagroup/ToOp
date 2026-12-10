@@ -35,7 +35,7 @@ change are not directly comparable without accounting for the different threshol
 
 These metrics measure operational aspects of the topology rather than electrical flows:
 
-- **switching_distance**: Total number of reassignments required to reach the topology from the initial state, computed using `reassignment_distance` information. Measures the number of switching operations needed. Note that currently, the AC solver counts this slightly differently than the DC solver. This is a bug, not a feature.
+- **switching_distance**: Total number of reassignments required to reach the topology from the initial state, computed using `reassignment_distance` information. Measures the number of switching operations needed. Note that currently, the AC solver counts this slightly differently than the DC solver: on node-breaker grids, it counts the switches it changes, including the breakers it opens for disconnections. This is a bug, not a feature.
 
 - **split_subs**: Number of substations that have been split into multiple busbars. Higher values indicate more complex substation configurations.
 

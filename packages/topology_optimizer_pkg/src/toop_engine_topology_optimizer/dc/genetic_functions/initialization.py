@@ -415,7 +415,7 @@ def algo_setup(
 
     pst_metrics_without_optimization = {
         metric
-        for metric, _ in ga_args.target_metrics
+        for metric, _ in ga_args.target_metric_tuples()
         if metric in {"pst_switching_distance", "pst_switching_distance_squared", "pst_activated"}
     }
     if not ga_args.enable_nodal_inj_optim and pst_metrics_without_optimization:
@@ -463,7 +463,7 @@ def algo_setup(
         max_num_splits=min(n_rel_subs, lf_args.max_num_splits),
         max_num_disconnections=min(n_disconnectable_branches, lf_args.max_num_disconnections),
         static_informations=static_informations,
-        target_metrics=ga_args.target_metrics,
+        target_metrics=ga_args.target_metric_tuples(),
         action_set=static_informations[0].dynamic_information.action_set,
         mutation_config=mutation_config,
         proportion_crossover=ga_args.proportion_crossover,

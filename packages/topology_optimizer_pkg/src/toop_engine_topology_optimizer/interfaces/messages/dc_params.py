@@ -12,9 +12,12 @@ the names of the kafka streams) and are included in the command line start param
 """
 
 import math
+import warnings
+from collections.abc import Sequence
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
@@ -24,6 +27,37 @@ from pydantic import (
 from pydantic.functional_validators import model_validator
 from toop_engine_interfaces.types import MetricType
 from toop_engine_topology_optimizer.interfaces.messages.commons import DescriptorDef
+
+
+class TargetMetric(BaseModel):
+    """A metric to optimize for together with its weight in the fitness."""
+
+    model_config = ConfigDict(frozen=True)
+
+    metric: MetricType
+    """The metric to optimize. The fitness is the sum of the negative weighted target metrics."""
+
+    weight: float
+    """The weight of the metric in the fitness. A negative weight rewards a higher metric value."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_pair(cls, data: object) -> object:
+        """Accept the former `(metric, weight)` pair, as stored in older configurations and messages.
+
+        Deprecated: keep until all stored config jsons have expired and were regenerated.
+        """
+        if isinstance(data, Sequence) and not isinstance(data, (str, bytes)):
+            warnings.warn(
+                "Passing a target metric as a (metric, weight) pair is deprecated, "
+                "use {'metric': ..., 'weight': ...} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            if len(data) != 2:
+                raise ValueError(f"A target metric must be a (metric, weight) pair, got {len(data)} items.")
+            return {"metric": data[0], "weight": data[1]}
+        return data
 
 
 class BatchedMEParameters(BaseModel):
@@ -138,8 +172,8 @@ class BatchedMEParameters(BaseModel):
     """The ratio of crossovers to mutations"""
 
     ### SCORING CONFIGURATION ###
-    target_metrics: tuple[tuple[MetricType, float], ...] = (("overload_energy_artificial_limit_n_1", 1.0),)
-    """The list of metrics to optimize for with their weights."""
+    target_metrics: tuple[TargetMetric, ...] = (TargetMetric(metric="overload_energy_artificial_limit_n_1", weight=1.0),)
+    """The list of metrics to optimize for with their weights. Also accepts `(metric, weight)` pairs."""
 
     observed_metrics: tuple[MetricType, ...] = (
         "max_flow_artificial_limit_n_0",
@@ -165,12 +199,16 @@ class BatchedMEParameters(BaseModel):
     """When applicable, each cell contains cell_depth unique topologies. Use 1 to retain the
     original map-elites behaviour"""
 
+    def target_metric_tuples(self) -> tuple[tuple[MetricType, float], ...]:
+        """Get the target metrics as hashable `(metric, weight)` pairs, the form the jitted scoring code takes."""
+        return tuple((target.metric, target.weight) for target in self.target_metrics)
+
     @model_validator(mode="after")
     def infer_missing_observed_metrics(self) -> "BatchedMEParameters":
         """Add potentially missing target and descriptor metrics to the observed metrics."""
-        for metric, _ in self.target_metrics:
-            if metric not in self.observed_metrics:
-                self.observed_metrics += (metric,)
+        for target in self.target_metrics:
+            if target.metric not in self.observed_metrics:
+                self.observed_metrics += (target.metric,)
         for descriptor in self.me_descriptors:
             if descriptor.metric not in self.observed_metrics:
                 self.observed_metrics += (descriptor.metric,)

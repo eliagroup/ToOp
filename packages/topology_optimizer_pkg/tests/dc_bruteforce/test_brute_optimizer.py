@@ -171,7 +171,7 @@ def test_chunk_scoring_matches_genotype_scoring(grid_folder: str) -> None:
         evaluated_count=1,
         dynamic_information=optimizer_data.runtime_state.dynamic_information,
         solver_config=optimizer_data.runtime_state.solver_config,
-        target_metrics=start_opt_command.dc_params.ga_config.target_metrics,
+        target_metrics=start_opt_command.dc_params.ga_config.target_metric_tuples(),
         observed_metrics=start_opt_command.dc_params.ga_config.observed_metrics,
         n_worst_contingencies=start_opt_command.dc_params.ga_config.n_worst_contingencies,
     )
@@ -186,7 +186,7 @@ def test_chunk_scoring_matches_genotype_scoring(grid_folder: str) -> None:
         bruteforce_optimizer.jax.random.PRNGKey(0),
         dynamic_informations=(optimizer_data.runtime_state.dynamic_information,),
         solver_configs=(optimizer_data.runtime_state.solver_config,),
-        target_metrics=start_opt_command.dc_params.ga_config.target_metrics,
+        target_metrics=start_opt_command.dc_params.ga_config.target_metric_tuples(),
         observed_metrics=start_opt_command.dc_params.ga_config.observed_metrics,
         descriptor_metrics=tuple(desc.metric for desc in start_opt_command.dc_params.ga_config.me_descriptors),
         n_worst_contingencies=start_opt_command.dc_params.ga_config.n_worst_contingencies,

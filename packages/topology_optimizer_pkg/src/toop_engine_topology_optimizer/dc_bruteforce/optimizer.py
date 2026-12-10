@@ -244,7 +244,7 @@ def run_epoch(optimizer_data: OptimizerData) -> OptimizerData:
         evaluated_count=evaluated_count,
         dynamic_information=runtime_state.dynamic_information,
         solver_config=runtime_state.solver_config,
-        target_metrics=optimizer_data.start_params.ga_config.target_metrics,
+        target_metrics=optimizer_data.start_params.ga_config.target_metric_tuples(),
         observed_metrics=optimizer_data.start_params.ga_config.observed_metrics,
         n_worst_contingencies=optimizer_data.start_params.ga_config.n_worst_contingencies,
     )
@@ -482,7 +482,7 @@ def _initialize_runtime_state(
         evaluated_count=1,
         dynamic_information=dynamic_information,
         solver_config=solver_config,
-        target_metrics=params.ga_config.target_metrics,
+        target_metrics=params.ga_config.target_metric_tuples(),
         observed_metrics=params.ga_config.observed_metrics,
         n_worst_contingencies=params.ga_config.n_worst_contingencies,
     )

@@ -29,6 +29,9 @@ def node_breaker_updates_to_orao_dict(
 ) -> dict[str, dict[str, dict[str, str | list[dict[str, str | bool | int]]]]]:
     """Write the switch changes and PST taps of a topology into an orao compatible dictionary format
 
+    Each action id is built from its change, ``open_<switch id>`` or ``close_<switch id>`` for a switch and
+    ``pst_tap_<pst id>_<tap>`` for a PST, so it is unique within the topology.
+
     The format looks like this:
     ```
     "forced-actions": {
@@ -37,13 +40,13 @@ def node_breaker_updates_to_orao_dict(
             "actions": [
             {
                 "type": "SWITCH",
-                "id": "Open BBE1AA1_BREAKER",
+                "id": "open_BBE1AA1_BREAKER",
                 "switchId": "BBE1AA1_BREAKER",
                 "open": true
             },
             {
                 "type": "PHASE_TAP_CHANGER_TAP_POSITION",
-                "id": "Set phase tap of BBE2AA1  BBE3AA1  1 to -16",
+                "id": "pst_tap_BBE2AA1  BBE3AA1  1_-16",
                 "transformerId": "BBE2AA1  BBE3AA1  1",
                 "tapPosition": -16,
                 "relativeValue": false
@@ -66,7 +69,7 @@ def node_breaker_updates_to_orao_dict(
     switch_actions = [
         {
             "type": "SWITCH",
-            "id": f"{'Open' if switch_update['open'] else 'Close'} {switch_update['grid_model_id']}",
+            "id": f"{'open' if switch_update['open'] else 'close'}_{switch_update['grid_model_id']}",
             "switchId": switch_update["grid_model_id"],
             "open": bool(switch_update["open"]),
         }
@@ -75,7 +78,7 @@ def node_breaker_updates_to_orao_dict(
     pst_actions = [
         {
             "type": "PHASE_TAP_CHANGER_TAP_POSITION",
-            "id": f"Set phase tap of {pst_update['grid_model_id']} to {pst_update['tap']}",
+            "id": f"pst_tap_{pst_update['grid_model_id']}_{pst_update['tap']}",
             "transformerId": pst_update["grid_model_id"],
             "tapPosition": int(pst_update["tap"]),
             "relativeValue": False,

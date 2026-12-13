@@ -10,10 +10,9 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
-from beartype.typing import Optional
+from beartype.typing import Any, Optional
 from jax_dataclasses import replace
 from jaxtyping import Array, Bool, Float, Int, PRNGKeyArray
-from qdax.core.emitters.standard_emitters import EmitterState, ExtraScores
 from toop_engine_dc_solver.jax.aggregate_results import (
     aggregate_to_metric_batched,
     choose_max_mw_flow,
@@ -30,15 +29,14 @@ from toop_engine_dc_solver.jax.types import (
     SolverLoadflowResults,
     int_max,
 )
-from toop_engine_interfaces.types import MetricType
+from toop_engine_interfaces.types import MetricType, is_metric_type
+from toop_engine_topology_optimizer.dc.ga_helpers import MixingEmitterState
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import (
     Genotype,
     deduplicate_genotypes,
     fix_dtypes,
 )
-from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import (
-    DiscreteMapElitesRepertoire,
-)
+from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire, ExtraScores
 from toop_engine_topology_optimizer.interfaces.messages.results import Metrics, Topology
 
 # The list of metrics available and the function used to combine the results of two timesteps.
@@ -196,7 +194,7 @@ def scoring_function(
 ) -> tuple[
     Float[Array, " batch_size"],
     Int[Array, " batch_size n_dims"],
-    dict,
+    dict[str, Array],
     ExtraScores,
     PRNGKeyArray,
     Genotype,
@@ -229,7 +227,7 @@ def scoring_function(
         The fitness of the topologies, calculated as the weighted sum of the target metrics
     Int[Array, " batch_size n_dims"]
         The descriptors of the topologies
-    dict
+    dict[str, Array]
         The metrics of the topologies, including the target metrics and any other observed metrics
     ExtraScores
         Emitter Information
@@ -263,7 +261,7 @@ def scoring_function(
             combine_fn = METRICS[key]
             metrics[key] = combine_fn(metrics[key], metrics_local[key])
 
-    fitness = sum(-metrics[metric_name] * weight for metric_name, weight in target_metrics)
+    fitness = sum((-metrics[metric_name] * weight for metric_name, weight in target_metrics), start=jnp.zeros(n_topologies))
 
     emitter_info = {
         "n_branch_combis": jnp.array(n_topologies, dtype=int),
@@ -406,9 +404,14 @@ def convert_to_topologies(
 
         case_indices = iter_repertoire.extra_scores.pop("case_indices", [])
         case_ids = np.array(contingency_ids)[case_indices].tolist()
+        extra_scores: dict[MetricType, float] = {}
+        for key, value in iter_repertoire.extra_scores.items():
+            if not is_metric_type(key):
+                raise ValueError(f"Unknown metric {key} in the repertoire")
+            extra_scores[key] = value.item()
         metrics = Metrics(
             fitness=float(iter_repertoire.fitnesses),
-            extra_scores={key: value.item() for key, value in iter_repertoire.extra_scores.items()},
+            extra_scores=extra_scores,
             worst_k_contingency_cases=case_ids,
         )
 
@@ -462,23 +465,23 @@ def summarize_repo(
 
 def summarize(
     repertoire: DiscreteMapElitesRepertoire,
-    emitter_state: EmitterState,
+    emitter_state: MixingEmitterState,
     initial_fitness: float,
-    initial_metrics: dict,
+    initial_metrics: dict[MetricType, float],
     contingency_ids: list[str],
     grid_model_low_tap: Int[Array, " n_controllable_psts"] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Summarize the repertoire and emitter state into a serializable dictionary.
 
     Parameters
     ----------
     repertoire : DiscreteMapElitesRepertoire
         The repertoire to summarize
-    emitter_state : EmitterState
+    emitter_state : MixingEmitterState
         The emitter state to summarize
     initial_fitness : float
         The initial fitness of the grid
-    initial_metrics : dict
+    initial_metrics : dict[MetricType, float]
         The initial metrics of the grid
     contingency_ids : list[str]
         A list of contingency ids. Here we assume that the list of contingency ids is common for all the topologies
@@ -487,7 +490,7 @@ def summarize(
 
     Returns
     -------
-    dict
+    dict[str, Any]
         The summarized dictionary, json serializable
     """
     topologies = summarize_repo(

@@ -18,6 +18,7 @@ from jaxtyping import Array, ArrayLike, Bool, Float, Int, PRNGKeyArray
 from toop_engine_dc_solver.jax.topology_computations import extract_sub_ids
 from toop_engine_dc_solver.jax.types import ActionSet, int_max
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
+from toop_engine_topology_optimizer.dc.genetic_functions.random_keys import split_key
 
 
 def sample_unique_from_array(
@@ -80,7 +81,7 @@ def sample_unique_from_array(
 
         return (indices_sampled, choice_mask)
 
-    indices_sampled, _choice_mask = jax.lax.fori_loop(
+    indices_sampled: Int[Array, " n_samples"] = jax.lax.fori_loop(
         lower=0,
         upper=n_samples,
         body_fun=_body_fn,
@@ -89,7 +90,7 @@ def sample_unique_from_array(
             jnp.ones(sample_pool.shape, dtype=bool),
         ),
         unroll=True,
-    )
+    )[0]
 
     return indices_sampled
 
@@ -134,7 +135,7 @@ def crossover_unbatched(
 
     max_num_splits = topologies_a.action_index.shape[0]
     max_num_disconnections = topologies_a.disconnections.shape[0]
-    sample_bus_key, sample_disc_key, random_key = jax.random.split(random_key, 3)
+    sample_bus_key, sample_disc_key, random_key = split_key(random_key, 3)
 
     # The probability to take the value from a is prob_take_a
     # The probability to take the value from b is 1 - prob_take_a

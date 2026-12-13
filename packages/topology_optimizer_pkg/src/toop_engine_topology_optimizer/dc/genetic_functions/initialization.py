@@ -19,8 +19,6 @@ from beartype.typing import Optional, Sequence
 from fsspec import AbstractFileSystem
 from jax_dataclasses import replace
 from jaxtyping import ArrayLike, Int, PRNGKeyArray, Shaped
-from qdax.core.emitters.standard_emitters import EmitterState
-from qdax.utils.metrics import default_ga_metrics
 from toop_engine_dc_solver.jax.inputs import load_static_information_fs
 from toop_engine_dc_solver.jax.static_information_utils import (
     update_static_information,
@@ -37,7 +35,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import (
     DynamicInformationStats,
     extract_dynamic_information_stats,
 )
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
+from toop_engine_topology_optimizer.dc.ga_helpers import MixingEmitterState, TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -52,7 +50,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.mutation.mutate import 
 from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions import (
     scoring_function,
 )
-from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites
+from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites, max_fitness_metrics
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
 )
@@ -74,7 +72,7 @@ class JaxOptimizerData(eqx.Module):
     repertoire: DiscreteMapElitesRepertoire
     """The repertoire object"""
 
-    emitter_state: EmitterState
+    emitter_state: MixingEmitterState
     """The emitter state object"""
 
     dynamic_informations: tuple[DynamicInformation, ...]
@@ -201,7 +199,7 @@ def initialize_genetic_algorithm(
     algo = DiscreteMapElites(
         scoring_function=scoring_function_partial,
         emitter=emitter,
-        metrics_function=default_ga_metrics,  # TODO: Why do we set this to default and not observed?
+        metrics_function=max_fitness_metrics,  # TODO: Why do we set this to default and not observed?
         distributed=distributed,
         n_cells_per_dim=tuple([desc.num_cells for desc in me_descriptors]),
         cell_depth=cell_depth,
@@ -214,6 +212,7 @@ def initialize_genetic_algorithm(
     # If we are running on multiple devices, we need to replicate the data so it lives on every
     # device. The only exception is the random key, where we want a different one on every device
     if distributed:
+        devices = devices if devices is not None else jax.devices()
         initial_topologies = jax.tree_util.tree_map(
             lambda x: jnp.reshape(
                 x,
@@ -288,9 +287,9 @@ def get_repertoire_metrics(
     metrics = {key: metrics[key] for key in observed_metrics}
     fitnesses = fitnesses[best_idx]
 
-    best_individual_fitness = fitnesses[0].item()
+    best_individual_fitness: float = fitnesses[0].item()
     # best_individual_metrics corresponds to the first element of each observed metric
-    best_individual_metrics = {key: value[0].item() for key, value in metrics.items()}
+    best_individual_metrics: dict[MetricType, float] = {key: value[0].item() for key, value in metrics.items()}
 
     return best_individual_fitness, best_individual_metrics  # , descriptors[0]
 
@@ -336,7 +335,7 @@ def algo_setup(
     JaxOptimizerData,
     tuple[SolverConfig, ...],
     float,
-    dict,
+    dict[MetricType, float],
     list[DynamicInformationStats],
 ]:
     """Set up the genetic algorithm run.
@@ -368,7 +367,7 @@ def algo_setup(
         dataclass)
     float
         The initial fitness, for logging purposes
-    dict
+    dict[MetricType, float]
         The initial metrics, for logging purposes
     list[StaticInformationDescription]
         Some statistics on the static information dataclasses that were loaded

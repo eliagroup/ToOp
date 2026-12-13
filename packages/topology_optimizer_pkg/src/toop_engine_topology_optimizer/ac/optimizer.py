@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pypowsybl
 import structlog
-from beartype.typing import Callable, Optional
+from beartype.typing import Any, Callable, Optional
 from fsspec import AbstractFileSystem
 from pydantic import PositiveInt
 from sqlalchemy.exc import IntegrityError
@@ -112,6 +112,7 @@ def update_initial_metrics_with_worst_k_contingencies(
     limit_scope : MetricLimitScope, optional
         The limit scope the overloads are ranked against, like the fitness. Only used if the loadflow has branch limits.
     """
+    assert initial_loadflow.converged is not None, "Loadflow results without convergence results"
     # The overloads are ranked by current like the fitness, the violation table has no active power
     case_ids, top_k_overloads_artificial_limit_n_1 = get_worst_k_contingencies_ac(
         get_branch_results_for_metrics(initial_loadflow),
@@ -144,7 +145,7 @@ def make_runner(
     n_processes: int,
     batch_size: Optional[int],
     processed_gridfile_fs: AbstractFileSystem,
-    lf_params: pypowsybl.loadflow.Parameters | dict | None = None,
+    lf_params: pypowsybl.loadflow.Parameters | dict[str, Any] | None = None,
     result_filter: Optional[LoadflowResultFilter] = None,
     use_limit_violations: bool = False,
     contingency_propagation: bool = True,

@@ -14,14 +14,13 @@ from functools import partial
 
 import jax
 from average import EWMA
-from beartype.typing import Optional
+from beartype.typing import Callable, Optional
 from jax import numpy as jnp
 from jaxtyping import PRNGKeyArray
-from qdax.core.containers.repertoire import Repertoire
-from qdax.core.emitters.standard_emitters import EmitterState, ExtraScores, MixingEmitter
+from qdax.core.emitters.emitter import EmitterState
 from qdax.custom_types import Descriptor, Fitness
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
-from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire
+from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire, ExtraScores
 
 
 class MixingEmitterState(EmitterState):
@@ -36,8 +35,41 @@ class MixingEmitterState(EmitterState):
     total_num_splits: jnp.ndarray
 
 
-class TrackingMixingEmitter(MixingEmitter):
-    """A MixingEmitter that tracks the number of branch and injection combinations and splits."""
+class TrackingMixingEmitter:
+    """Emit genotypes by mutation and crossover and track the branch and injection combinations and splits.
+
+    The emit, init and state_update methods follow the calling convention of qdax 0.4.1, which DiscreteMapElites uses.
+    """
+
+    def __init__(
+        self,
+        mutation_fn: Callable[[Genotype, PRNGKeyArray], tuple[Genotype, PRNGKeyArray]],
+        variation_fn: Callable[[Genotype, Genotype, PRNGKeyArray], tuple[Genotype, PRNGKeyArray]],
+        variation_percentage: float,
+        batch_size: int,
+    ) -> None:
+        """Store the genetic operators and the batch size.
+
+        Parameters
+        ----------
+        mutation_fn : Callable[[Genotype, PRNGKeyArray], tuple[Genotype, PRNGKeyArray]]
+            Mutates a batch of genotypes.
+        variation_fn : Callable[[Genotype, Genotype, PRNGKeyArray], tuple[Genotype, PRNGKeyArray]]
+            Crosses two batches of genotypes over.
+        variation_percentage : float
+            The share of the batch that is created by crossover, the rest is created by mutation.
+        batch_size : int
+            The number of genotypes emitted per call.
+        """
+        self._mutation_fn = mutation_fn
+        self._variation_fn = variation_fn
+        self._variation_percentage = variation_percentage
+        self._batch_size = batch_size
+
+    @property
+    def batch_size(self) -> int:
+        """The number of genotypes emitted per call."""
+        return self._batch_size
 
     @partial(
         jax.jit,
@@ -45,8 +77,8 @@ class TrackingMixingEmitter(MixingEmitter):
     )
     def emit(
         self,
-        repertoire: Repertoire | DiscreteMapElitesRepertoire,
-        emitter_state: Optional[EmitterState],  # noqa: ARG002
+        repertoire: DiscreteMapElitesRepertoire,
+        emitter_state: Optional[MixingEmitterState],  # noqa: ARG002
         random_key: PRNGKeyArray,
     ) -> tuple[Genotype, ExtraScores, PRNGKeyArray]:
         """Emit a batch of genotypes and track the number of branch and injection combinations and splits.
@@ -75,35 +107,27 @@ class TrackingMixingEmitter(MixingEmitter):
         n_variation = int(self._batch_size * self._variation_percentage)
         n_mutation = self._batch_size - n_variation
 
+        batches: list[Genotype] = []
         if n_variation > 0:
             x1, random_key = repertoire.sample(random_key, n_variation)
             x2, random_key = repertoire.sample(random_key, n_variation)
-
             x_variation, random_key = self._variation_fn(x1, x2, random_key)
+            batches.append(x_variation)
 
         if n_mutation > 0:
             x1, random_key = repertoire.sample(random_key, n_mutation)
             x_mutation, random_key = self._mutation_fn(x1, random_key)
+            batches.append(x_mutation)
 
-        if n_variation == 0:
-            genotypes = x_mutation
-        elif n_mutation == 0:
-            genotypes = x_variation
-        else:
-            genotypes = jax.tree_util.tree_map(
-                lambda x_1, x_2: jnp.concatenate([x_1, x_2], axis=0),
-                x_variation,
-                x_mutation,
-            )
-
+        genotypes: Genotype = jax.tree_util.tree_map(lambda *xs: jnp.concatenate(xs, axis=0), *batches)
         return genotypes, {}, random_key
 
     def init(
         self,
         random_key: PRNGKeyArray,
         init_genotypes: Optional[Genotype],  # noqa: ARG002
-    ) -> tuple[EmitterState, PRNGKeyArray]:
-        """Overwrite the Emitter.init function to seed an EmitterState."""
+    ) -> tuple[MixingEmitterState, PRNGKeyArray]:
+        """Seed an empty MixingEmitterState."""
         return MixingEmitterState(
             total_branch_combis=jnp.array(0, dtype=int),
             total_inj_combis=jnp.array(0, dtype=int),
@@ -112,16 +136,14 @@ class TrackingMixingEmitter(MixingEmitter):
 
     def state_update(
         self,
-        emitter_state: Optional[EmitterState],
-        repertoire: Optional[Repertoire | DiscreteMapElitesRepertoire],  # noqa: ARG002
+        emitter_state: MixingEmitterState,
+        repertoire: Optional[DiscreteMapElitesRepertoire],  # noqa: ARG002
         genotypes: Optional[Genotype],  # noqa: ARG002
         fitnesses: Optional[Fitness],  # noqa: ARG002
         descriptors: Optional[Descriptor],  # noqa: ARG002
         extra_scores: ExtraScores,
-    ) -> EmitterState:
-        """Overwrite the state update to store information for the running means."""
-        assert emitter_state is not None
-        assert extra_scores is not None
+    ) -> MixingEmitterState:
+        """Add the combinations and splits of the scored batch to the running totals."""
         return MixingEmitterState(
             total_branch_combis=emitter_state.total_branch_combis
             + extra_scores.get("n_branch_combis", jnp.array(0, dtype=int)).astype(int),
@@ -144,7 +166,7 @@ class RunningMeans:
     br_per_sec: EWMA
     inj_per_sec: EWMA
     split_per_iter: EWMA
-    last_emitter_state: Optional[EmitterState]
+    last_emitter_state: Optional[MixingEmitterState]
     n_outages: int
     n_devices: int
 
@@ -180,14 +202,14 @@ def init_running_means(n_outages: int, n_devices: int) -> RunningMeans:
     )
 
 
-def update_running_means(running_means: RunningMeans, emitter_state: EmitterState) -> RunningMeans:
+def update_running_means(running_means: RunningMeans, emitter_state: MixingEmitterState) -> RunningMeans:
     """Aggregate the emitter state statistics into the running means.
 
     Parameters
     ----------
     running_means : RunningMeans
         The running means to be updated
-    emitter_state : EmitterState
+    emitter_state : MixingEmitterState
         The emitter state of the current iteration
 
     Returns

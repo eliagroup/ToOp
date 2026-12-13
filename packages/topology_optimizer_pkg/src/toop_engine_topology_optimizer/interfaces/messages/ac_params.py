@@ -12,7 +12,7 @@ batched, and the parameters are slightly different.
 """
 
 from beartype.typing import Optional
-from pydantic import BaseModel, Field, PositiveInt, confloat, model_validator
+from pydantic import BaseModel, Field, NonNegativeFloat, PositiveInt, model_validator
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.messages.lf_service.loadflow_results import StoredLoadflowReference
 from toop_engine_interfaces.types import MetricLimitScope
@@ -60,7 +60,7 @@ class ACGAParameters(BaseModel):
     If None, every contingency is calculated in one Powsybl security-analysis run.
     """
 
-    remaining_loadflow_wait_seconds: confloat(ge=0.0) = 30.0
+    remaining_loadflow_wait_seconds: NonNegativeFloat = 30.0
     """Maximum time to keep collecting non-rejected strategies before starting the remaining
     contingency evaluation, even if the survivor threshold has not been reached."""
 

@@ -19,10 +19,14 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from beartype.typing import Optional, Tuple, Union
+from beartype.typing import Optional, Tuple, TypeAlias, Union
 from jaxtyping import Array, Float, Int, PRNGKeyArray
-from qdax.custom_types import Descriptor, ExtraScores, Fitness
+from qdax.custom_types import Descriptor, Fitness
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
+from toop_engine_topology_optimizer.dc.genetic_functions.random_keys import split_key
+
+# The metrics and contingency indices stored per genotype, keyed by their name
+ExtraScores: TypeAlias = dict[str, Array]
 
 
 @partial(jax.jit, static_argnames=("n_cells_per_dim",))
@@ -41,7 +45,8 @@ def get_cells_indices(
     -------
         The index of the cell in which each descriptor belongs.
     """
-    return jax.vmap(partial(get_cell_index, n_cells_per_dim=n_cells_per_dim))(descriptors)
+    cell_indices: Int[Array, " batch_size"] = jax.vmap(partial(get_cell_index, n_cells_per_dim=n_cells_per_dim))(descriptors)
+    return cell_indices
 
 
 @partial(jax.jit, static_argnames=("n_cells_per_dim",))
@@ -66,7 +71,7 @@ def get_cell_index(
     assert all(c > 0 for c in n_cells_per_dim)
 
     return jnp.ravel_multi_index(
-        multi_index=descriptor,
+        multi_index=tuple(descriptor),
         dims=n_cells_per_dim,
         mode="clip",
     )  # jittable thanks to clip mode
@@ -119,33 +124,13 @@ class DiscreteMapElitesRepertoire(eqx.Module):
         repertoire_empty = self.fitnesses == -jnp.inf
         p = (1.0 - repertoire_empty) / jnp.sum(1.0 - repertoire_empty)
 
-        random_key, subkey = jax.random.split(random_key)
-        samples = jax.tree_util.tree_map(
+        random_key, subkey = split_key(random_key)
+        samples: Genotype = jax.tree_util.tree_map(
             lambda x: jax.random.choice(subkey, x, shape=(num_samples,), p=p),
             self.genotypes,
         )
 
         return samples, random_key
-
-    @partial(jax.jit, static_argnames=("num_samples", "selector"))
-    def select(
-        self: "DiscreteMapElitesRepertoire",
-        random_key: PRNGKeyArray,
-        num_samples: int,
-        selector: object | None = None,
-    ) -> "DiscreteMapElitesRepertoire":
-        """Select a subset of the repertoire.
-
-        Provides the selection interface expected by newer QDAX emitters.
-        """
-        if selector is not None:
-            return selector.select(self, random_key, num_samples)
-
-        repertoire_empty = self.fitnesses == -jnp.inf
-        p = (1.0 - repertoire_empty) / jnp.sum(1.0 - repertoire_empty)
-        indices = jnp.arange(self.fitnesses.shape[0])
-        selected_indices = jax.random.choice(random_key, indices, shape=(num_samples,), p=p)
-        return self[selected_indices]
 
     def __getitem__(self, index: Union[int, slice, jnp.ndarray]) -> "DiscreteMapElitesRepertoire":
         """Get a slice of the repertoire.
@@ -197,21 +182,15 @@ def add_to_repertoire(
     -------
         The updated MAP-Elites repertoire.
     """
-    if repertoire.cell_depth > 1:
-        return add_to_repertoire_with_cell_depth(
-            repertoire,
-            batch_of_genotypes,
-            batch_of_descriptors,
-            batch_of_fitnesses,
-            batch_of_extra_scores,
-        )
-    return add_to_repertoire_without_cell_depth(
+    add_fn = add_to_repertoire_with_cell_depth if repertoire.cell_depth > 1 else add_to_repertoire_without_cell_depth
+    new_repertoire: DiscreteMapElitesRepertoire = add_fn(
         repertoire,
         batch_of_genotypes,
         batch_of_descriptors,
         batch_of_fitnesses,
         batch_of_extra_scores,
     )
+    return new_repertoire
 
 
 @jax.jit
@@ -512,7 +491,7 @@ def init_repertoire(
     # add initial population to the repertoire
     new_repertoire = add_to_repertoire(repertoire, genotypes, descriptors, fitnesses, extra_scores)
 
-    return new_repertoire  # type: ignore
+    return new_repertoire
 
 
 def _init_default(

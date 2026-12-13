@@ -17,11 +17,11 @@ from beartype.typing import Any, Callable
 from fsspec import AbstractFileSystem
 from jax import lax
 from jax_dataclasses import replace
-from jaxtyping import Array, Int
-from qdax.core.emitters.standard_emitters import EmitterState
+from jaxtyping import Array, Int, PRNGKeyArray
 from toop_engine_dc_solver.jax.types import SolverConfig
 from toop_engine_dc_solver.preprocess.convert_to_jax import DynamicInformationStats
 from toop_engine_interfaces.types import MetricType
+from toop_engine_topology_optimizer.dc.ga_helpers import MixingEmitterState
 from toop_engine_topology_optimizer.dc.genetic_functions.initialization import (
     JaxOptimizerData,
     algo_setup,
@@ -190,14 +190,7 @@ def convert_metrics(fitness: float, metrics_dict: dict[MetricType, float]) -> Me
     Metrics
         The metrics dataclass
     """
-    case_indices = metrics_dict.pop("case_indices", None)
-    metrics = Metrics(
-        fitness=fitness,
-        extra_scores=metrics_dict,
-        worst_k_contingency_cases=case_indices,
-    )
-
-    return metrics
+    return Metrics(fitness=fitness, extra_scores=metrics_dict)
 
 
 @partial(
@@ -209,8 +202,8 @@ def run_single_iteration(
     _i: Int[Array, ""],
     jax_data: JaxOptimizerData,
     update_fn: Callable[
-        [DiscreteMapElitesRepertoire, EmitterState, jax.random.PRNGKey, Any],
-        tuple[DiscreteMapElitesRepertoire, EmitterState, Any, jax.random.PRNGKey],
+        [DiscreteMapElitesRepertoire, MixingEmitterState, PRNGKeyArray, Any],
+        tuple[DiscreteMapElitesRepertoire, MixingEmitterState, Any, PRNGKeyArray],
     ],
 ) -> JaxOptimizerData:
     """Run a single iteration of the optimization.
@@ -225,8 +218,8 @@ def run_single_iteration(
     jax_data : JaxOptimizerData
         The data stored for the optimization run from the last epoch or from initialize_optimization
     update_fn : Callable[(
-                        [GARepertoire, EmitterState, jax.random.PRNGKey, Any],
-                        tuple[GARepertoire, EmitterState, Any, jax.random.PRNGKey]
+                        [DiscreteMapElitesRepertoire, MixingEmitterState, PRNGKeyArray, Any],
+                        tuple[DiscreteMapElitesRepertoire, MixingEmitterState, Any, PRNGKeyArray]
                     )]
         The update function of the genetic algorithm
 
@@ -262,8 +255,8 @@ def run_single_device_epoch(
     jax_data: JaxOptimizerData,
     iterations_per_epoch: int,
     update_fn: Callable[
-        [DiscreteMapElitesRepertoire, EmitterState, jax.random.PRNGKey, Any],
-        tuple[DiscreteMapElitesRepertoire, EmitterState, Any, jax.random.PRNGKey],
+        [DiscreteMapElitesRepertoire, MixingEmitterState, PRNGKeyArray, Any],
+        tuple[DiscreteMapElitesRepertoire, MixingEmitterState, Any, PRNGKeyArray],
     ],
 ) -> JaxOptimizerData:
     """Run one epoch of the optimization on a single device.
@@ -278,8 +271,8 @@ def run_single_device_epoch(
     iterations_per_epoch : int
         The number of iterations to run in this epoch
     update_fn : Callable[(
-                        [GARepertoire, EmitterState, jax.random.PRNGKey, Any],
-                        tuple[GARepertoire, EmitterState, Any, jax.random.PRNGKey]
+                        [DiscreteMapElitesRepertoire, MixingEmitterState, PRNGKeyArray, Any],
+                        tuple[DiscreteMapElitesRepertoire, MixingEmitterState, Any, PRNGKeyArray]
                     )]
         The update function of the genetic algorithm
 
@@ -288,12 +281,13 @@ def run_single_device_epoch(
     JaxOptimizerData
         The updated data for the optimization run
     """
-    return lax.fori_loop(
+    updated_jax_data: JaxOptimizerData = lax.fori_loop(
         0,
         iterations_per_epoch,
         partial(run_single_iteration, update_fn=update_fn),
         jax_data,
     )
+    return updated_jax_data
     # To debug the fori_loop, use the line "jax.disable_jit()"
 
 

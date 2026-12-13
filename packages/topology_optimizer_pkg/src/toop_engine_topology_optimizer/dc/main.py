@@ -38,13 +38,14 @@ import jax
 import numpy as np
 import structlog
 import tyro
+from beartype.typing import Any
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from pydantic import BaseModel, Field
 from tensorboardX import SummaryWriter
 from toop_engine_interfaces.types import MetricType
 from toop_engine_topology_optimizer.dc.ga_helpers import (
-    EmitterState,
+    MixingEmitterState,
     init_running_means,
     update_running_means,
 )
@@ -119,13 +120,13 @@ def log_tensorboard(
 def write_summary(
     optimizer_data: OptimizerData,
     repertoire: DiscreteMapElitesRepertoire,
-    emitter_state: EmitterState,
+    emitter_state: MixingEmitterState,
     iteration: int,
     folder: str,
     cli_args: CLIArgs,
     processed_gridfile_fs: AbstractFileSystem,
     final_results: bool = False,
-) -> dict:
+) -> dict[str, Any]:
     """Write a summary to a json file.
 
     Watch out : here, the optimizer data is out of sync with the jax_data
@@ -138,7 +139,7 @@ def write_summary(
         jax_data separately
     repertoire : DiscreteMapElitesRepertoire
         The current repertoire for this iteration, will be used instead of the one in the optimizer_data
-    emitter_state : EmitterState
+    emitter_state : MixingEmitterState
         The emitter state for this iteration, will be used instead of the one in the optimizer_data
     iteration : int
         The iteration number
@@ -159,7 +160,7 @@ def write_summary(
 
     Returns
     -------
-    dict
+    dict[str, Any]
         The summary that was written
     """
     processed_gridfile_fs.makedirs(folder, exist_ok=True)
@@ -205,7 +206,7 @@ def write_summary(
 def main(
     args: CLIArgs,
     processed_gridfile_fs: AbstractFileSystem,
-) -> dict:
+) -> dict[str, Any]:
     """Run main optimization function for CLI execution.
 
     Parameters
@@ -222,7 +223,7 @@ def main(
 
     Returns
     -------
-    dict
+    dict[str, Any]
         The final results of the optimization
     """
     jax.config.update("jax_enable_x64", True)

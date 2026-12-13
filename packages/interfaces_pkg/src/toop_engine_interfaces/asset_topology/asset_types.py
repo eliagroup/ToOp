@@ -7,7 +7,8 @@
 
 """Shared type aliases for asset topology models."""
 
-from beartype.typing import Literal, TypeAlias
+from beartype.typing import Literal, TypeAlias, get_args
+from typing_extensions import TypeIs
 
 BranchEnd: TypeAlias = Literal["from", "to", "hv", "mv", "lv"]
 AssetBranchTypePandapower: TypeAlias = Literal[
@@ -52,3 +53,16 @@ AssetInjectionTypePowsybl: TypeAlias = Literal[
 ]
 AssetInjectionType: TypeAlias = Literal[AssetInjectionTypePandapower, AssetInjectionTypePowsybl]
 AssetType: TypeAlias = Literal[AssetBranchType, AssetInjectionType]
+
+_ASSET_BRANCH_TYPES: frozenset[str] = frozenset(get_args(AssetBranchType))
+_ASSET_INJECTION_TYPES: frozenset[str] = frozenset(get_args(AssetInjectionType))
+
+
+def is_asset_branch_type(asset_type: object) -> TypeIs[AssetBranchType]:
+    """Return whether ``asset_type`` is a valid branch asset type, narrowing it for type checkers."""
+    return asset_type in _ASSET_BRANCH_TYPES
+
+
+def is_asset_injection_type(asset_type: object) -> TypeIs[AssetInjectionType]:
+    """Return whether ``asset_type`` is a valid injection asset type, narrowing it for type checkers."""
+    return asset_type in _ASSET_INJECTION_TYPES

@@ -17,7 +17,7 @@ from string import ascii_lowercase
 import numpy as np
 import pandas as pd
 import structlog
-from beartype.typing import Any, Optional, TypeVar, Union, get_args
+from beartype.typing import Any, Iterable, Optional, TypeVar, Union
 from jaxtyping import Bool
 from pypowsybl.network.impl.network import Network
 from toop_engine_grid_helpers.asset_topology_helpers import (  # noqa: F401 - re-exported
@@ -27,7 +27,7 @@ from toop_engine_grid_helpers.asset_topology_helpers import (  # noqa: F401 - re
 )
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import get_voltage_level_with_region
 from toop_engine_interfaces.asset_topology.asset_topology import BusGroupAssetConnection, MasterAssetTopology, MasterBusGroup
-from toop_engine_interfaces.asset_topology.asset_types import AssetBranchType, AssetInjectionType
+from toop_engine_interfaces.asset_topology.asset_types import BranchEnd, is_asset_branch_type, is_asset_injection_type
 from toop_engine_interfaces.asset_topology.assets import (
     AssetBay,
     BranchAsset,
@@ -72,16 +72,13 @@ def _get_optional_asset_name(asset_payload: dict[str, Any]) -> str | None:
 def _build_canonical_asset(asset_payload: dict[str, Any]) -> BranchAsset | InjectionAsset:
     """Build a canonical branch or injection asset from one prepared payload."""
     asset_type = _get_asset_type(asset_payload)
-    asset_kwargs = {
-        "grid_model_id": str(asset_payload["grid_model_id"]),
-        "asset_type": asset_type,
-        "name": _get_optional_asset_name(asset_payload),
-    }
-    if asset_type in get_args(AssetBranchType):
-        return BranchAsset(**asset_kwargs)
-    if asset_type in get_args(AssetInjectionType):
-        return InjectionAsset(**asset_kwargs)
-    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {asset_kwargs['grid_model_id']}")
+    grid_model_id = str(asset_payload["grid_model_id"])
+    name = _get_optional_asset_name(asset_payload)
+    if is_asset_branch_type(asset_type):
+        return BranchAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    if is_asset_injection_type(asset_type):
+        return InjectionAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {grid_model_id}")
 
 
 def _structural_station_suffix(group_index: int) -> str:
@@ -125,9 +122,7 @@ def _get_bus_breaker_structural_bus_groups(
         return []
 
     adjacency: dict[str, set[str]] = {bus_id: set() for bus_id in bus_ids}
-    for switch in station_topology_switches.itertuples():
-        bus1_id = switch.bus1_id
-        bus2_id = switch.bus2_id
+    for bus1_id, bus2_id in zip(station_topology_switches["bus1_id"], station_topology_switches["bus2_id"], strict=True):
         if bus1_id not in adjacency or bus2_id not in adjacency:
             continue
         adjacency[bus1_id].add(bus2_id)
@@ -173,7 +168,7 @@ def _get_bus_breaker_station_bus_info_from_group(
     sorted_busbar_ids = sorted(selected_busbar_ids)
     if not sorted_busbar_ids:
         return pd.DataFrame(
-            columns=["grid_model_id", "name", "int_id", "in_service", "bus_breaker_bus_id", "bus_branch_bus_id"]
+            columns=pd.Index(["grid_model_id", "name", "int_id", "in_service", "bus_breaker_bus_id", "bus_branch_bus_id"])
         )
 
     bus_names: list[str | None] = []
@@ -222,7 +217,7 @@ def get_all_element_names(network: Network, line_trafo_name_col: str = "elementN
     load_names = network.get_loads(attributes=["name"]).name
     dangling_line_names = network.get_boundary_lines(attributes=["name"]).name
     tie_line_names = network.get_tie_lines(attributes=["name"]).name
-    all_names = pd.concat(
+    all_names: pd.Series = pd.concat(
         [
             line_names,
             trafo_names,
@@ -261,7 +256,7 @@ def _get_station_asset_inputs_from_topology(
     station_buses: pd.DataFrame,
     dangling_lines: pd.DataFrame,
     element_names: pd.Series,
-) -> tuple[pd.DataFrame, list[BranchAsset | InjectionAsset], list[str | None], np.ndarray, np.ndarray]:
+) -> tuple[pd.DataFrame, list[BranchAsset | InjectionAsset], list[BranchEnd | None], np.ndarray, np.ndarray]:
     """Build the shared station asset inputs used by the split extraction helpers.
 
     Parameters
@@ -281,7 +276,7 @@ def _get_station_asset_inputs_from_topology(
         Normalized station asset rows used for asset materialization.
     normalized_assets : list[BranchAsset | InjectionAsset]
         Canonical station assets aligned with `station_elements`.
-    asset_branch_ends : list[str | None]
+    asset_branch_ends : list[BranchEnd | None]
         Branch-end labels aligned with `station_elements`.
     switching_matrix : np.ndarray
         Station-local switching matrix aligned with `station_elements`.
@@ -295,21 +290,23 @@ def _get_station_asset_inputs_from_topology(
         element_names,
     )
     normalized_assets: list[BranchAsset | InjectionAsset] = []
-    asset_branch_ends: list[str | None] = []
+    asset_branch_ends: list[BranchEnd | None] = []
     include_branch_end = "branch_end" in station_elements.columns
-    for station_element in station_elements.itertuples(index=False):
+    station_element_rows: Iterable[Any] = station_elements.itertuples(index=False)
+    for station_element in station_element_rows:
         asset_type = station_element.asset_type
-        asset_kwargs = {
-            "grid_model_id": str(station_element.grid_model_id),
-            "asset_type": asset_type,
-            "name": station_element.name,
-        }
-        if asset_type in get_args(AssetBranchType):
-            normalized_assets.append(BranchAsset.model_construct(**asset_kwargs))
-        elif asset_type in get_args(AssetInjectionType):
-            normalized_assets.append(InjectionAsset.model_construct(**asset_kwargs))
+        grid_model_id = str(station_element.grid_model_id)
+        name = station_element.name
+        if is_asset_branch_type(asset_type):
+            normalized_assets.append(
+                BranchAsset.model_construct(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+            )
+        elif is_asset_injection_type(asset_type):
+            normalized_assets.append(
+                InjectionAsset.model_construct(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+            )
         else:
-            raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {asset_kwargs['grid_model_id']}")
+            raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {grid_model_id}")
         asset_branch_ends.append(station_element.branch_end if include_branch_end else None)
 
     asset_connectivity = np.ones(switching_matrix.shape, dtype=bool)
@@ -318,17 +315,17 @@ def _get_station_asset_inputs_from_topology(
 
 def _get_branch_station_assets_from_df(
     normalized_assets: list[BranchAsset | InjectionAsset] | pd.DataFrame,
-    asset_branch_ends: list[str | None],
+    asset_branch_ends: list[BranchEnd | None],
     switching_matrix: np.ndarray,
     asset_connectivity: np.ndarray,
-) -> tuple[list[BranchAsset], list[str | None], np.ndarray, np.ndarray]:
+) -> tuple[list[BranchAsset], list[BranchEnd | None], np.ndarray, np.ndarray]:
     """Return branch station assets and aligned arrays from prepared station inputs.
 
     Parameters
     ----------
     normalized_assets : list[BranchAsset | InjectionAsset]
         Canonical station assets aligned with the switching arrays.
-    asset_branch_ends : list[str | None]
+    asset_branch_ends : list[BranchEnd | None]
         Branch-end labels aligned with `station_elements`.
     switching_matrix : np.ndarray
         Station-local switching matrix aligned with `station_elements`.
@@ -339,7 +336,7 @@ def _get_branch_station_assets_from_df(
     -------
     branch_assets : list[BranchAsset]
         Materialized branch assets for the station.
-    branch_ends : list[str | None]
+    branch_ends : list[BranchEnd | None]
         Branch-end labels aligned with `branch_assets`.
     branch_switching_table : np.ndarray
         Branch-only switching table.
@@ -352,7 +349,7 @@ def _get_branch_station_assets_from_df(
         ]
 
     branch_mask = np.asarray([isinstance(asset, BranchAsset) for asset in normalized_assets], dtype=bool)
-    branch_assets = [asset for asset, is_branch in zip(normalized_assets, branch_mask, strict=True) if is_branch]
+    branch_assets = [asset for asset in normalized_assets if isinstance(asset, BranchAsset)]
     branch_ends = [branch_end for branch_end, is_branch in zip(asset_branch_ends, branch_mask, strict=True) if is_branch]
     branch_switching_table = switching_matrix[:, branch_mask]
     branch_connectivity = asset_connectivity[:, branch_mask]
@@ -362,17 +359,17 @@ def _get_branch_station_assets_from_df(
 
 def _get_injection_station_assets_from_df(
     normalized_assets: list[BranchAsset | InjectionAsset] | pd.DataFrame,
-    asset_branch_ends: list[str | None],
+    asset_branch_ends: list[BranchEnd | None],
     switching_matrix: np.ndarray,
     asset_connectivity: np.ndarray,
-) -> tuple[list[InjectionAsset], list[str | None], np.ndarray, np.ndarray]:
+) -> tuple[list[InjectionAsset], list[BranchEnd | None], np.ndarray, np.ndarray]:
     """Return injection station assets and aligned arrays from prepared station inputs.
 
     Parameters
     ----------
     normalized_assets : list[BranchAsset | InjectionAsset]
         Canonical station assets aligned with the switching arrays.
-    asset_branch_ends : list[str | None]
+    asset_branch_ends : list[BranchEnd | None]
         Branch-end labels aligned with `station_elements`.
     switching_matrix : np.ndarray
         Station-local switching matrix aligned with `station_elements`.
@@ -383,7 +380,7 @@ def _get_injection_station_assets_from_df(
     -------
     injection_assets : list[InjectionAsset]
         Materialized injection assets for the station.
-    injection_branch_ends : list[str | None]
+    injection_branch_ends : list[BranchEnd | None]
         Branch-end labels aligned with `injection_assets`.
     injection_switching_table : np.ndarray
         Injection-only switching table.
@@ -396,7 +393,7 @@ def _get_injection_station_assets_from_df(
         ]
 
     injection_mask = np.asarray([isinstance(asset, InjectionAsset) for asset in normalized_assets], dtype=bool)
-    injection_assets = [asset for asset, is_injection in zip(normalized_assets, injection_mask, strict=True) if is_injection]
+    injection_assets = [asset for asset in normalized_assets if isinstance(asset, InjectionAsset)]
     injection_branch_ends = [
         branch_end for branch_end, is_injection in zip(asset_branch_ends, injection_mask, strict=True) if is_injection
     ]
@@ -459,11 +456,10 @@ def get_bus_info_from_topology(station_buses: pd.DataFrame, bus_id: str) -> pd.D
     station_buses = (
         station_buses.sort_index().reset_index().reset_index().rename(columns={"index": "int_id", "id": "grid_model_id"})
     )
-    station_buses = station_buses[
+    bus_info: pd.DataFrame = station_buses[
         ["grid_model_id", "name", "int_id", "in_service", "bus_breaker_bus_id", "bus_branch_bus_id"]
     ]
-
-    return station_buses
+    return bus_info
 
 
 def get_coupler_info_from_topology(
@@ -494,9 +490,11 @@ def get_coupler_info_from_topology(
         switch_names = switch_names["name"]
 
     coupler_rows: list[dict[str, Any]] = []
-    for station_switch in station_switches.itertuples():
-        if hasattr(station_switch, "retained") and not bool(station_switch.retained):
+    station_switch_rows: Iterable[Any] = station_switches.itertuples()
+    for station_switch in station_switch_rows:
+        if not bool(getattr(station_switch, "retained", True)):
             continue
+        switch_id = station_switch.Index
         busbar_from_grid_model_id = str(station_switch.bus1_id)
         busbar_to_grid_model_id = str(station_switch.bus2_id)
         busbar_from_id = busbar_int_id_by_grid_model_id.get(station_switch.bus1_id)
@@ -505,15 +503,15 @@ def get_coupler_info_from_topology(
             continue
         coupler_rows.append(
             {
-                "grid_model_id": station_switch.Index,
-                "name": switch_names.get(station_switch.Index),
+                "grid_model_id": switch_id,
+                "name": switch_names.get(switch_id),
                 "coupler_type": station_switch.kind,
                 "in_service": True,
                 "open": bool(station_switch.open),
                 "busbar_from_id": busbar_from_id,
                 "busbar_to_id": busbar_to_id,
                 "coupler_bay": {
-                    "coupler_breaker_ids": [station_switch.Index],
+                    "coupler_breaker_ids": [switch_id],
                     "coupler_disconnector_ids": [],
                     "from_busbar_ids": [busbar_from_grid_model_id],
                     "to_busbar_ids": [busbar_to_grid_model_id],
@@ -525,16 +523,18 @@ def get_coupler_info_from_topology(
 
     return pd.DataFrame(
         coupler_rows,
-        columns=[
-            "grid_model_id",
-            "busbar_from_id",
-            "busbar_to_id",
-            "open",
-            "coupler_type",
-            "name",
-            "in_service",
-            "coupler_bay",
-        ],
+        columns=pd.Index(
+            [
+                "grid_model_id",
+                "busbar_from_id",
+                "busbar_to_id",
+                "open",
+                "coupler_type",
+                "name",
+                "in_service",
+                "coupler_bay",
+            ]
+        ),
     )
 
 
@@ -593,7 +593,8 @@ def get_asset_info_from_topology(
     normalized_rows_boundary_lines: list[dict[str, Any]] = []
     bus_indices: list[int] = []
     bus_indices_boundary_lines: list[int] = []
-    for station_element in station_elements.itertuples():
+    station_element_rows: Iterable[Any] = station_elements.itertuples()
+    for station_element in station_element_rows:
         grid_model_id = getattr(station_element, "grid_model_id", station_element.Index)
         asset_type = station_element.type
         is_boundary_line = asset_type == "BOUNDARY_LINE"
@@ -636,7 +637,7 @@ def get_asset_info_from_topology(
     station_element_columns = ["grid_model_id", "asset_type", "name", "in_service"]
     if include_branch_end:
         station_element_columns.append("branch_end")
-    return pd.DataFrame(normalized_rows, columns=station_element_columns), switching_matrix
+    return pd.DataFrame(normalized_rows, columns=pd.Index(station_element_columns)), switching_matrix
 
 
 def _infer_branch_end_from_branch_table(
@@ -644,7 +645,7 @@ def _infer_branch_end_from_branch_table(
     station_voltage_level_id: str,
     local_bus_ids: set[str],
     branches: pd.DataFrame,
-) -> str | None:
+) -> BranchEnd | None:
     """Infer canonical branch-end metadata for one bus-breaker station-local branch occurrence.
 
     Parameters
@@ -708,7 +709,9 @@ def get_relevant_network_data(
     """
     relevant_buses = network.get_buses(attributes=["voltage_level_id"]).loc[relevant_stations]
     voltage_level_df = get_voltage_level_with_region(network, attributes=["substation_id", "nominal_v", "topology_kind"])
-    buses_with_substation_and_voltage = relevant_buses.merge(voltage_level_df, left_on="voltage_level_id", right_index=True)
+    buses_with_substation_and_voltage: pd.DataFrame = relevant_buses.merge(
+        voltage_level_df, left_on="voltage_level_id", right_index=True
+    )
     topology_kind = _get_single_topology_kind(buses_with_substation_and_voltage)
     if topology_kind == "BUS_BREAKER":
         if "elementName" in network.get_lines(all_attributes=True).columns:
@@ -726,8 +729,8 @@ def get_relevant_network_data(
     buses_with_substation_and_voltage.drop(columns=["topology_kind"], inplace=True)
 
     element_names = get_all_element_names(network, line_trafo_name_col=element_name_col)
-    switches = network.get_switches(attributes=["name"])
-    dangling_lines = network.get_boundary_lines(attributes=["tie_line_id"])
+    switches: pd.DataFrame = network.get_switches(attributes=["name"])
+    dangling_lines: pd.DataFrame = network.get_boundary_lines(attributes=["tie_line_id"])
     return buses_with_substation_and_voltage, switches, dangling_lines, element_names
 
 
@@ -764,7 +767,9 @@ def get_bus_breaker_master_asset_topology(
     topology_injection_assets: list[InjectionAsset] = []
     branches = network.get_branches(attributes=["voltage_level1_id", "voltage_level2_id", "bus1_id", "bus2_id"])
     for voltage_level_id, voltage_level_rows in buses_with_substation_and_voltage.groupby("voltage_level_id", sort=False):
-        station_topology = network.get_bus_breaker_topology(voltage_level_id)
+        # groupby keys are typed broadly (Hashable); the grouping column holds string ids.
+        voltage_level_id_name = str(voltage_level_id)
+        station_topology = network.get_bus_breaker_topology(voltage_level_id_name)
         structural_groups = _get_bus_breaker_structural_bus_groups(
             station_topology_buses=station_topology.buses,
             station_topology_switches=station_topology.switches,
@@ -806,7 +811,7 @@ def get_bus_breaker_master_asset_topology(
                 if branch_terminal is not None
                 else _infer_branch_end_from_branch_table(
                     asset_grid_model_id=asset.grid_model_id,
-                    station_voltage_level_id=voltage_level_id,
+                    station_voltage_level_id=voltage_level_id_name,
                     local_bus_ids=local_bus_ids,
                     branches=branches,
                 )
@@ -831,10 +836,10 @@ def get_bus_breaker_master_asset_topology(
             topology_injection_assets.extend(station_injection_assets)
             master_stations.append(
                 MasterBusGroup(
-                    bus_group_id=_build_structural_station_id(voltage_level_id, group_index),
-                    voltage_level_id=voltage_level_id,
+                    bus_group_id=_build_structural_station_id(voltage_level_id_name, group_index),
+                    voltage_level_id=voltage_level_id_name,
                     name=representative_row.substation_id,
-                    region=str(voltage_level_id)[0:2],
+                    region=str(voltage_level_id_name)[0:2],
                     voltage_level=representative_row.nominal_v,
                     busbars=station_busbars,
                     couplers=station_couplers,
@@ -893,7 +898,8 @@ def _get_busbar_sections_with_in_service(network: Network, attributes: Optional[
     ).set_index(busbar_sections.index)
     busbar_sections.loc[(busbar_sections["connected_component"] != 0) | ~busbar_sections["connected"], "in_service"] = False
 
-    return busbar_sections[attributes]
+    busbar_sections_with_in_service: pd.DataFrame = busbar_sections[attributes]
+    return busbar_sections_with_in_service
 
 
 def _connected_bus_id(bus_id: object, is_connected: object) -> str | None:
@@ -905,7 +911,7 @@ def _connected_bus_id(bus_id: object, is_connected: object) -> str | None:
 
 def _get_station_switch_ids(
     station: MasterBusGroup,
-    asset_bay_map: dict[str | None, object],
+    asset_bay_map: dict[str, AssetBay],
 ) -> set[str]:
     """Collect all switch ids that influence one bus-group runtime overlay."""
     station_switch_ids: set[str] = set()
@@ -1040,7 +1046,7 @@ def _build_runtime_switching_state(
     busbar_in_service_by_id: dict[str, object],
     branches: pd.DataFrame,
     injections: pd.DataFrame,
-    asset_bay_map: dict[str | None, AssetBay],
+    asset_bay_map: dict[str, AssetBay],
 ) -> RuntimeSwitchingState:
     """Build the compact runtime overlay inputs for one station.
 
@@ -1058,7 +1064,7 @@ def _build_runtime_switching_state(
         Runtime branch table containing bus assignment columns.
     injections : pd.DataFrame
         Runtime injection table containing bus assignment columns.
-    asset_bay_map : dict[str | None, AssetBay]
+    asset_bay_map : dict[str, AssetBay]
         Canonical asset bays keyed by asset-bay id.
 
     Returns
@@ -1242,7 +1248,7 @@ def get_stations_and_assets_bus_breaker(
             ]
 
             branch_assets = from_branch_assets + to_branch_assets
-            branch_terminals = ["from"] * len(from_branch_assets) + ["to"] * len(to_branch_assets)
+            branch_terminals: list[BranchEnd] = ["from"] * len(from_branch_assets) + ["to"] * len(to_branch_assets)
             branch_bus_index = [busbar_mapper[branch.bus_breaker_bus1_id] for branch in from_branches.itertuples()] + [
                 busbar_mapper[branch.bus_breaker_bus2_id] for branch in to_branches.itertuples()
             ]

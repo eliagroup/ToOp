@@ -12,8 +12,9 @@ import hashlib
 import networkx as nx
 import numpy as np
 import pandapower as pp
+import pandapower.toolbox
 import pandas as pd
-from beartype.typing import Callable, Iterable, List, Optional, Tuple
+from beartype.typing import Any, Callable, Iterable, List, Optional, Tuple
 
 OUTAGE_GROUP_SEPARATOR = "&&"
 
@@ -89,8 +90,9 @@ def preprocess_bus_bus_switches(net: pp.pandapowerNet) -> pd.DataFrame:
 
     with normalized columns: bus(int), element(int), type(str upper), closed(bool).
     """
+    switch_df: pd.DataFrame = pd.DataFrame(columns=pd.Index(["bus", "element", "type", "closed"]))
     if not hasattr(net, "switch") or net.switch is None or net.switch.empty:
-        return pd.DataFrame(columns=["bus", "element", "type", "closed"])
+        return switch_df
 
     sw = net.switch.copy()
 
@@ -99,14 +101,15 @@ def preprocess_bus_bus_switches(net: pp.pandapowerNet) -> pd.DataFrame:
         sw = sw.loc[sw["et"] == "b"]
 
     if sw.empty:
-        return pd.DataFrame(columns=["bus", "element", "type", "closed"])
+        return switch_df
 
     sw["bus"] = sw["bus"].astype(int)
     sw["element"] = sw["element"].astype(int)
     sw["type"] = sw["type"].astype(str)
     sw["closed"] = sw["closed"].astype(bool)
 
-    return sw[["bus", "element", "type", "closed"]]
+    normalized_switches: pd.DataFrame = sw[["bus", "element", "type", "closed"]]
+    return normalized_switches
 
 
 def aggregate_switch_pairs(sw: pd.DataFrame) -> pd.DataFrame:
@@ -116,7 +119,7 @@ def aggregate_switch_pairs(sw: pd.DataFrame) -> pd.DataFrame:
     Produces columns: u, v, closed_non_cb, closed_cb, total_switches.
     """
     if sw is None or sw.empty:
-        return pd.DataFrame(columns=["u", "v", "closed_non_cb"])
+        return pd.DataFrame(columns=pd.Index(["u", "v", "closed_non_cb"]))
 
     u_arr = np.minimum(sw["bus"].to_numpy(), sw["element"].to_numpy()).astype(int)
     v_arr = np.maximum(sw["bus"].to_numpy(), sw["element"].to_numpy()).astype(int)
@@ -143,14 +146,15 @@ def aggregate_switch_pairs(sw: pd.DataFrame) -> pd.DataFrame:
         .reset_index()
     )
 
-    return agg
+    aggregated_switch_pairs: pd.DataFrame = agg
+    return aggregated_switch_pairs
 
 
 def get_traversable_bus_bus_pairs(agg: pd.DataFrame) -> List[Tuple[int, int]]:
     """Pairs that are traversable for connectivity: closed non-CB."""
     if agg is None or agg.empty:
         return []
-    return [tuple(map(int, uv)) for uv in agg.loc[agg["closed_non_cb"], ["u", "v"]].to_numpy()]
+    return [(int(uv[0]), int(uv[1])) for uv in agg.loc[agg["closed_non_cb"], ["u", "v"]].to_numpy()]
 
 
 def element_tables_to_scan_default() -> List[Tuple[str, str]]:
@@ -188,82 +192,30 @@ def _add_element_bus_edge(graph: nx.Graph, elem_nid: str, bus: int) -> None:
     graph.add_edge(elem_nid, bus_nid)
 
 
-def _add_line_edges(graph: nx.Graph, tbl: pd.DataFrame) -> None:
-    """Add element nodes and element→bus edges for tables with two ``bus`` columns."""
-    for row in tbl.itertuples(index=True):
-        idx = int(row.Index)
+# Bus columns of the multi-terminal element tables. All other tables connect through a single ``bus`` column.
+_BUS_COLUMNS_BY_ELEMENT_TYPE: dict[str, tuple[str, ...]] = {
+    "line": ("from_bus", "to_bus"),
+    "impedance": ("from_bus", "to_bus"),
+    "trafo": ("hv_bus", "lv_bus"),
+    "trafo3w": ("hv_bus", "mv_bus", "lv_bus"),
+}
+
+
+def _add_element_bus_edges(graph: nx.Graph, tbl: pd.DataFrame, etype: str, bus_columns: tuple[str, ...]) -> None:
+    """Add an element node per table row and an element→bus edge for each of its ``bus_columns``."""
+    missing_columns = [column for column in bus_columns if column not in tbl.columns]
+    if missing_columns:
+        raise RuntimeError(f"Malformed {etype} table: missing bus columns {missing_columns}")
+
+    for idx, *buses in zip(tbl.index, *(tbl[column] for column in bus_columns), strict=True):
         try:
-            fb = int(row.from_bus)
-            tb = int(row.to_bus)
-        except Exception as e:
-            raise RuntimeError(f"Malformed line row idx={idx}") from e
-
-        eid = _add_element_node(graph, "line", idx)
-        _add_element_bus_edge(graph, eid, fb)
-        _add_element_bus_edge(graph, eid, tb)
-
-
-def _add_impedance_edges(graph: nx.Graph, tbl: pd.DataFrame) -> None:
-    """Add element nodes and element→bus edges for tables with two ``bus`` columns."""
-    for row in tbl.itertuples(index=True):
-        idx = int(row.Index)
-        try:
-            fb = int(row.from_bus)
-            tb = int(row.to_bus)
-        except Exception as e:
-            raise RuntimeError(f"Malformed line row idx={idx}") from e
-
-        eid = _add_element_node(graph, "impedance", idx)
-        _add_element_bus_edge(graph, eid, fb)
-        _add_element_bus_edge(graph, eid, tb)
-
-
-def _add_trafo_edges(graph: nx.Graph, tbl: pd.DataFrame) -> None:
-    """Add element nodes and element→bus edges for tables with two ``bus`` columns."""
-    for row in tbl.itertuples(index=True):
-        idx = int(row.Index)
-        try:
-            hv = int(row.hv_bus)
-            lv = int(row.lv_bus)
-        except Exception as e:
-            raise RuntimeError(f"Malformed trafo row idx={idx}") from e
-
-        eid = _add_element_node(graph, "trafo", idx)
-        _add_element_bus_edge(graph, eid, hv)
-        _add_element_bus_edge(graph, eid, lv)
-
-
-def _add_trafo3w_edges(graph: nx.Graph, tbl: pd.DataFrame) -> None:
-    """Add element nodes and element→bus edges for tables with three ``bus`` columns."""
-    for row in tbl.itertuples(index=True):
-        idx = int(row.Index)
-        try:
-            hv = int(row.hv_bus)
-            mv = int(row.mv_bus)
-            lv = int(row.lv_bus)
-        except Exception as e:
-            raise RuntimeError(f"Malformed trafo3w row idx={idx}") from e
-
-        eid = _add_element_node(graph, "trafo3w", idx)
-        for b in (hv, mv, lv):
-            _add_element_bus_edge(graph, eid, b)
-
-
-def _add_single_bus_element_edges(graph: nx.Graph, tbl: pd.DataFrame, etype: str) -> None:
-    """Add element nodes and element→bus edges for tables with a single ``bus`` column."""
-    # common assumption in your original code
-    if "bus" not in tbl.columns:
-        return
-
-    for row in tbl.itertuples(index=True):
-        idx = int(row.Index)
-        try:
-            b = int(row.bus)
+            bus_ids = [int(bus) for bus in buses]
         except Exception as e:
             raise RuntimeError(f"Malformed {etype} row idx={idx}") from e
 
-        eid = _add_element_node(graph, etype, idx)
-        _add_element_bus_edge(graph, eid, b)
+        eid = _add_element_node(graph, etype, int(idx))
+        for bus_id in bus_ids:
+            _add_element_bus_edge(graph, eid, bus_id)
 
 
 def add_elements_bipartite(net: pp.pandapowerNet, graph: nx.Graph, tables: List[Tuple[str, str]]) -> None:
@@ -275,16 +227,10 @@ def add_elements_bipartite(net: pp.pandapowerNet, graph: nx.Graph, tables: List[
         if tbl is None or tbl.empty:
             continue
 
-        if etype == "line":
-            _add_line_edges(graph, tbl)
-        if etype == "impedance":
-            _add_impedance_edges(graph, tbl)
-        elif etype == "trafo":
-            _add_trafo_edges(graph, tbl)
-        elif etype == "trafo3w":
-            _add_trafo3w_edges(graph, tbl)
-        else:
-            _add_single_bus_element_edges(graph, tbl, etype)
+        if etype in _BUS_COLUMNS_BY_ELEMENT_TYPE:
+            _add_element_bus_edges(graph, tbl, etype, _BUS_COLUMNS_BY_ELEMENT_TYPE[etype])
+        elif "bus" in tbl.columns:
+            _add_element_bus_edges(graph, tbl, etype, ("bus",))
 
 
 def add_traversable_bus_bus_edges(graph: nx.Graph, pairs: Iterable[Tuple[int, int]]) -> None:
@@ -318,7 +264,7 @@ def build_connectivity_graph_for_contingency(
     return graph
 
 
-def _int64_bytes(values: Iterable) -> bytes:
+def _int64_bytes(values: Iterable[int] | np.ndarray) -> bytes:
     """Return *values* as int64 bytes, so equal ids hash equally whatever their dtype."""
     return np.asarray(values, dtype=np.int64).tobytes()
 
@@ -342,8 +288,8 @@ class ConnectivityGraphCache:
     def __init__(self) -> None:
         self._fingerprint: Optional[bytes] = None
         self._graph: Optional[nx.Graph] = None
-        self._components: Optional[list] = None
-        self._derived: dict = {}
+        self._components: Optional[list[set[Any]]] = None
+        self._derived: dict[str, Any] = {}
 
     @staticmethod
     def _fingerprint_of(net: pp.pandapowerNet) -> bytes:
@@ -381,7 +327,7 @@ class ConnectivityGraphCache:
                     digest.update(_int64_bytes(frame[column]))
         return digest.digest()
 
-    def get(self, net: pp.pandapowerNet) -> tuple[nx.Graph, list]:
+    def get(self, net: pp.pandapowerNet) -> tuple[nx.Graph, list[set[Any]]]:
         """Return ``(graph, connected_components)`` for *net*, rebuilding only when needed."""
         fingerprint = self._fingerprint_of(net)
         if self._graph is None or fingerprint != self._fingerprint:
@@ -389,6 +335,7 @@ class ConnectivityGraphCache:
             self._components = list(nx.connected_components(self._graph))
             self._fingerprint = fingerprint
             self._derived.clear()
+        assert self._components is not None
         return self._graph, self._components
 
     def derive(self, net: pp.pandapowerNet, key: str, factory: "Callable[[], object]") -> object:
@@ -404,7 +351,7 @@ class ConnectivityGraphCache:
         return self._derived[key]
 
 
-def build_connected_components_for_contingency_analysis(net: pp.pandapowerNet) -> list:
+def build_connected_components_for_contingency_analysis(net: pp.pandapowerNet) -> list[set[Any]]:
     """
     Build connected components for contingency analysis.
 

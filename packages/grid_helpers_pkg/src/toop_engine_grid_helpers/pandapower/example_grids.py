@@ -10,7 +10,9 @@ from copy import deepcopy
 
 import numpy as np
 import pandapower as pp
-from beartype.typing import Union
+import pandapower.networks
+import pandapower.toolbox
+from beartype.typing import Sequence, Union
 
 
 def add_phaseshift_transformer_to_line_pandapower(
@@ -20,7 +22,7 @@ def add_phaseshift_transformer_to_line_pandapower(
     tap_min: int = -30,
     tap_max: int = 30,
     tap_step_degree: float = 2.0,
-) -> tuple[np.integer, np.integer]:
+) -> tuple[int | np.integer, int | np.integer]:
     """
     Inserts a phase-shifting transformer into the pandapower network on the given line.
 
@@ -108,7 +110,7 @@ def pandapower_case30_with_psts() -> pp.pandapowerNet:
     pp.pandapowerNet
         The pandapower IEEE 30 bus network with phase-shifting transformers.
     """
-    net = pp.networks.case30()
+    net: pp.pandapowerNet = pp.networks.case30()
     # Add two phase shifters in the middle of the grid and one on the edge to almost separate
     # the grid into two parts, only connected by line 34 if you removed all psts
     add_phaseshift_transformer_to_line_pandapower(net, 13, at_from_bus=False, tap_min=-20, tap_max=20, tap_step_degree=1.0)
@@ -147,7 +149,7 @@ def pandapower_case30_with_psts_and_weak_branches() -> pp.pandapowerNet:
     return net
 
 
-def replace_bus_index(net: pp.pandapowerNet, new_index: list[Union[int, np.integer]]) -> None:
+def replace_bus_index(net: pp.pandapowerNet, new_index: Sequence[Union[int, np.integer]]) -> None:
     """Replaces the bus index in a pandapower network
 
     Parameters
@@ -172,7 +174,7 @@ def pandapower_extended_oberrhein() -> pp.pandapowerNet:
     pp.pandapowerNet
         A pandapower grid with additional elements.
     """
-    net = pp.networks.mv_oberrhein()
+    net: pp.pandapowerNet = pp.networks.mv_oberrhein()
 
     # Add branches to create splittable substations
     std_type = "NA2XS2Y 1x95 RM/25 12/20 kV"
@@ -254,7 +256,7 @@ def pandapower_extended_oberrhein() -> pp.pandapowerNet:
         tap_neutral=0,
         tap_max=30,
         tap_min=-30,
-        tap_changer_type=True,
+        tap_changer_type=True,  # ty: ignore[invalid-argument-type] # pandapower accepts the legacy bool form at runtime
     )
 
     # Add out of service injecions
@@ -382,7 +384,7 @@ def pandapower_non_converging_case57() -> pp.pandapowerNet:
         A pandapower grid that does not converge in AC load flow.
     """
 
-    net = pp.networks.case57()
+    net: pp.pandapowerNet = pp.networks.case57()
     # Change the 115kv to a 50kV bus to prevent convergence in AC but keep it converging in DC
     net.bus.loc[net.bus.vn_kv == 115, "vn_kv"] = 50
     net.trafo.loc[net.trafo.vn_lv_kv == 115, "vn_lv_kv"] = 50
@@ -396,7 +398,7 @@ def pandapower_extended_case57() -> pp.pandapowerNet:
     -------
     pp.pandapowerNet
         A pandapower grid with additional elements"""
-    net = pp.networks.case57()
+    net: pp.pandapowerNet = pp.networks.case57()
     net.line["name"] = net.line.index.astype(str)
     net.trafo["name"] = net.trafo.index.astype(str)
     net.bus["name"] = net.bus.index.astype(str)
@@ -550,7 +552,7 @@ def example_multivoltage_cross_coupler() -> pp.pandapowerNet:
             BC 1/2                                                         BC 3/4
 
     """
-    net = pp.networks.example_multivoltage()
+    net: pp.pandapowerNet = pp.networks.example_multivoltage()
 
     # convert the Single Busbar Coupler to Double Busbar Coupler
     net.bus.loc[16, "name"] = "Double Busbar Coupler 1"

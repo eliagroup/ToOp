@@ -14,16 +14,19 @@ import networkx as nx
 import pandas as pd
 import pandera.typing as pat
 import structlog
-from beartype.typing import Any, get_args
+from beartype.typing import Any, TypeVar, get_args
 from pydantic import ValidationError
 from pypowsybl.network.impl.network import Network
 from toop_engine_grid_helpers.network_graph.data_classes import (
     SWITCH_TYPES,
+    BusbarConnectionInfo,
+    EdgeConnectionInfo,
     HelperBranchSchema,
     NetworkGraphData,
     NodeAssetSchema,
     NodeSchema,
     SubstationInformation,
+    SwitchableAssetSchema,
     SwitchSchema,
 )
 from toop_engine_grid_helpers.network_graph.default_filter_strategy import run_default_filter_strategy
@@ -51,7 +54,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
 )
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import get_voltage_level_with_region
 from toop_engine_interfaces.asset_topology.asset_topology import BusGroupAssetConnection, MasterAssetTopology, MasterBusGroup
-from toop_engine_interfaces.asset_topology.asset_types import AssetBranchType, AssetInjectionType
+from toop_engine_interfaces.asset_topology.asset_types import BranchEnd, is_asset_branch_type, is_asset_injection_type
 from toop_engine_interfaces.asset_topology.assets import (
     AssetBay,
     BranchAsset,
@@ -85,16 +88,13 @@ def _get_optional_asset_name(asset_payload: dict[str, Any]) -> str | None:
 def _build_canonical_asset(asset_payload: dict[str, Any]) -> BranchAsset | InjectionAsset:
     """Build a canonical branch or injection asset from one prepared payload."""
     asset_type = _get_asset_type(asset_payload)
-    asset_kwargs = {
-        "grid_model_id": str(asset_payload["grid_model_id"]),
-        "asset_type": asset_type,
-        "name": _get_optional_asset_name(asset_payload),
-    }
-    if asset_type in get_args(AssetBranchType):
-        return BranchAsset(**asset_kwargs)
-    if asset_type in get_args(AssetInjectionType):
-        return InjectionAsset(**asset_kwargs)
-    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {asset_kwargs['grid_model_id']}")
+    grid_model_id = str(asset_payload["grid_model_id"])
+    name = _get_optional_asset_name(asset_payload)
+    if is_asset_branch_type(asset_type):
+        return BranchAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    if is_asset_injection_type(asset_type):
+        return InjectionAsset(grid_model_id=grid_model_id, asset_type=asset_type, name=name)
+    raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {grid_model_id}")
 
 
 @dataclass
@@ -105,8 +105,8 @@ class _StructuralStationContext:
     graph_data: NetworkGraphData
     graph: nx.Graph
     busbar_df: pd.DataFrame
-    full_busbar_connection_info: dict[str, object]
-    edge_connection_info: dict[str, object]
+    full_busbar_connection_info: dict[str, BusbarConnectionInfo]
+    edge_connection_info: dict[str, EdgeConnectionInfo]
 
 
 @dataclass
@@ -129,10 +129,13 @@ class _StructuralStationView:
     station_context: _StructuralStationContext
 
 
+_PayloadT = TypeVar("_PayloadT")
+
+
 def _register_unique_payload(
-    payloads_by_id: dict[str, object],
+    payloads_by_id: dict[str, _PayloadT],
     payload_id: str,
-    payload: object,
+    payload: _PayloadT,
     payload_kind: str,
 ) -> None:
     """Register one topology-owned payload and reject conflicting duplicates.
@@ -195,8 +198,8 @@ def _get_station_topology_frames(
 ) -> tuple[
     pd.DataFrame,
     pd.DataFrame,
-    object,
-    pd.DataFrame,
+    dict[str, BusbarConnectionInfo],
+    pat.DataFrame[SwitchableAssetSchema],
     dict[str, AssetBay],
     list[str],
 ]:
@@ -248,9 +251,9 @@ def _get_station_topology_frames(
         switches_df=graph_data.switches, busbar_df=busbar_df, substation_id=substation_id, graph=graph
     )
     if {"busbar_from_id", "busbar_to_id"}.issubset(coupler_df.columns):
-        coupler_df = coupler_df.dropna(subset=["busbar_from_id", "busbar_to_id"]).copy()
+        coupler_df: pd.DataFrame = coupler_df.dropna(subset=["busbar_from_id", "busbar_to_id"]).copy()
     else:
-        coupler_df = coupler_df.iloc[0:0].copy()
+        coupler_df: pd.DataFrame = coupler_df.iloc[0:0].copy()
     if not coupler_df.empty:
         coupler_df[["busbar_from_id", "busbar_to_id"]] = coupler_df[["busbar_from_id", "busbar_to_id"]].astype(int)
 
@@ -260,8 +263,8 @@ def _get_station_topology_frames(
         for connection_info in busbar_connection_info.values()
         for asset_grid_model_id in connection_info.connectable_assets
     }
-    switchable_assets_df = switchable_assets_df[switchable_assets_df["grid_model_id"].isin(connected_asset_ids)].reset_index(
-        drop=True
+    switchable_assets_df = SwitchableAssetSchema.validate(
+        switchable_assets_df[switchable_assets_df["grid_model_id"].isin(connected_asset_ids)].reset_index(drop=True)
     )
 
     asset_bays_by_asset_id, station_logs = _get_station_asset_bays(
@@ -276,9 +279,9 @@ def _get_station_topology_frames(
 
 
 def _build_station_connectivity_by_asset_type(
-    busbar_connection_info: object,
+    busbar_connection_info: dict[str, BusbarConnectionInfo],
     busbar_df: pd.DataFrame,
-    switchable_assets_df: pd.DataFrame,
+    switchable_assets_df: pat.DataFrame[SwitchableAssetSchema],
     branch_mask: list[bool],
 ) -> tuple[object, object]:
     """Build branch and injection connectivity tables for one station view.
@@ -309,7 +312,7 @@ def _build_station_connectivity_by_asset_type(
 
 
 def _expand_busbars_connected_via_switches(
-    seed_busbar_ids: set[str], full_busbar_connection_info: dict[str, object], allowed_busbar_ids: set[str]
+    seed_busbar_ids: set[str], full_busbar_connection_info: dict[str, BusbarConnectionInfo], allowed_busbar_ids: set[str]
 ) -> set[str]:
     """Expand a bus view with busbars reachable through switchable couplers.
 
@@ -317,7 +320,7 @@ def _expand_busbars_connected_via_switches(
     ----------
     seed_busbar_ids : set[str]
         Initial busbar ids that seed the search.
-    full_busbar_connection_info : dict[str, object]
+    full_busbar_connection_info : dict[str, BusbarConnectionInfo]
         Mapping of busbar ids to connection metadata exposing ``connectable_busbars``.
     allowed_busbar_ids : set[str]
         Busbar ids that may be included in the expanded view.
@@ -468,7 +471,7 @@ def _get_station_busbar_view(
     graph_data: NetworkGraphData,
     bus_id: str,
     substation_id: str,
-) -> tuple[pd.DataFrame, set[str], dict[str, object]]:
+) -> tuple[pd.DataFrame, set[str], dict[str, BusbarConnectionInfo]]:
     """Build the station-local busbar view and matching connection metadata.
 
     Parameters
@@ -484,7 +487,7 @@ def _get_station_busbar_view(
 
     Returns
     -------
-    tuple[pd.DataFrame, set[str], dict[str, object]]
+    tuple[pd.DataFrame, set[str], dict[str, BusbarConnectionInfo]]
         The filtered busbar DataFrame with reassigned local integer ids, the selected
         busbar ids, and the busbar connection info restricted to that station view.
     """
@@ -496,12 +499,12 @@ def _get_station_busbar_view(
         full_busbar_connection_info=full_busbar_connection_info,
         allowed_busbar_ids=set(busbar_df["grid_model_id"]),
     )
-    busbar_df = busbar_df[busbar_df["grid_model_id"].isin(selected_busbar_ids)].copy().reset_index(drop=True)
+    busbar_df: pd.DataFrame = busbar_df[busbar_df["grid_model_id"].isin(selected_busbar_ids)].copy().reset_index(drop=True)
     busbar_df["int_id"] = busbar_df.index
     if busbar_df.empty:
         raise ValueError(f"No busbars found for bus_id {bus_id} in substation {substation_id}")
 
-    selected_busbar_ids = set(busbar_df["grid_model_id"])
+    selected_busbar_ids: set[str] = set(busbar_df["grid_model_id"])
     busbar_connection_info = {
         busbar_grid_model_id: connection_info
         for busbar_grid_model_id, connection_info in full_busbar_connection_info.items()
@@ -513,9 +516,9 @@ def _get_station_busbar_view(
 def _get_station_busbar_view_from_group(
     full_busbar_df: pd.DataFrame,
     selected_busbar_ids: set[str],
-    full_busbar_connection_info: dict[str, object],
+    full_busbar_connection_info: dict[str, BusbarConnectionInfo],
     substation_id: str,
-) -> tuple[pd.DataFrame, set[str], dict[str, object]]:
+) -> tuple[pd.DataFrame, set[str], dict[str, BusbarConnectionInfo]]:
     """Build the station-local busbar view directly from a structural busbar group.
 
     Parameters
@@ -524,22 +527,24 @@ def _get_station_busbar_view_from_group(
         Cached busbar DataFrame for the voltage level.
     selected_busbar_ids : set[str]
         Structural busbar ids belonging to the current station group.
-    full_busbar_connection_info : dict[str, object]
+    full_busbar_connection_info : dict[str, BusbarConnectionInfo]
         Cached busbar-connection metadata for the voltage level.
     substation_id : str
         Human-readable substation identifier used for error messages.
 
     Returns
     -------
-    tuple[pd.DataFrame, set[str], dict[str, object]]
+    tuple[pd.DataFrame, set[str], dict[str, BusbarConnectionInfo]]
         Filtered busbar DataFrame, retained busbar ids, and restricted connection info.
     """
-    busbar_df = full_busbar_df[full_busbar_df["grid_model_id"].isin(selected_busbar_ids)].copy().reset_index(drop=True)
+    busbar_df: pd.DataFrame = (
+        full_busbar_df[full_busbar_df["grid_model_id"].isin(selected_busbar_ids)].copy().reset_index(drop=True)
+    )
     busbar_df["int_id"] = busbar_df.index
     if busbar_df.empty:
         raise ValueError(f"No busbars found for selected group in substation {substation_id}")
 
-    selected_busbar_ids = set(busbar_df["grid_model_id"])
+    selected_busbar_ids: set[str] = set(busbar_df["grid_model_id"])
     busbar_connection_info = {
         busbar_grid_model_id: connection_info
         for busbar_grid_model_id, connection_info in full_busbar_connection_info.items()
@@ -549,10 +554,10 @@ def _get_station_busbar_view_from_group(
 
 
 def _get_station_asset_bays(
-    switches_df: pd.DataFrame,
+    switches_df: pat.DataFrame[SwitchSchema],
     switchable_assets_df: pd.DataFrame,
     busbar_df: pd.DataFrame,
-    edge_connection_info: dict[str, object],
+    edge_connection_info: dict[str, EdgeConnectionInfo],
     station_grid_model_id: str,
     selected_busbar_ids: set[str],
 ) -> tuple[dict[str, AssetBay], list[str]]:
@@ -566,7 +571,7 @@ def _get_station_asset_bays(
         Asset rows aligned with the station-local switching table.
     busbar_df : pd.DataFrame
         Filtered station-local busbar view.
-    edge_connection_info : dict[str, object]
+    edge_connection_info : dict[str, EdgeConnectionInfo]
         Edge metadata used by ``get_asset_bay(...)`` to derive bay paths.
     station_grid_model_id : str
         Structural station identifier owning the station-local asset bays.
@@ -666,7 +671,7 @@ def _get_station_asset_connections(
     branch_connections: list[BusGroupAssetConnection] = []
     injection_connections: list[BusGroupAssetConnection] = []
     asset_bays: list[AssetBay] = []
-    for asset, asset_bay_lookup_id, is_branch in zip(assets, asset_bay_lookup_ids, branch_mask, strict=True):
+    for asset, asset_bay_lookup_id, _is_branch in zip(assets, asset_bay_lookup_ids, branch_mask, strict=True):
         branch_end = _infer_branch_end(
             asset_grid_model_id=asset.grid_model_id,
             asset_bay_lookup_id=asset_bay_lookup_id,
@@ -682,7 +687,7 @@ def _get_station_asset_connections(
             branch_end=branch_end,
             asset_bay_id=asset_bay.asset_bay_id if asset_bay is not None else None,
         )
-        if is_branch:
+        if isinstance(asset, BranchAsset):
             branch_assets.append(asset.model_copy(deep=True))
             branch_connections.append(connection)
         else:
@@ -698,7 +703,7 @@ def _infer_branch_end(
     station_info: SubstationInformation,
     local_bus_ids: set[str],
     branches: pd.DataFrame,
-) -> str | None:
+) -> BranchEnd | None:
     """Infer canonical branch_end metadata for one station-local branch occurrence.
 
     Parameters
@@ -716,7 +721,7 @@ def _infer_branch_end(
 
     Returns
     -------
-    str | None
+    BranchEnd | None
         Canonical branch end for the station-local occurrence, or ``None`` if no unambiguous
         orientation can be derived from the available source data.
     """
@@ -732,7 +737,7 @@ def _infer_branch_end(
     return _infer_same_voltage_level_branch_end(branch_entry, local_bus_ids)
 
 
-def _infer_branch_end_from_lookup_id(asset_bay_lookup_id: str) -> str | None:
+def _infer_branch_end_from_lookup_id(asset_bay_lookup_id: str) -> BranchEnd | None:
     """Infer a branch end from the duplicated station-local lookup suffix.
 
     Parameters
@@ -742,7 +747,7 @@ def _infer_branch_end_from_lookup_id(asset_bay_lookup_id: str) -> str | None:
 
     Returns
     -------
-    str | None
+    BranchEnd | None
         `from`, `to`, or ``None`` if no explicit suffix is present.
     """
     if asset_bay_lookup_id.endswith("_FROM"):
@@ -752,7 +757,7 @@ def _infer_branch_end_from_lookup_id(asset_bay_lookup_id: str) -> str | None:
     return None
 
 
-def _infer_inter_voltage_level_branch_end(branch_entry: pd.Series, station_info: SubstationInformation) -> str | None:
+def _infer_inter_voltage_level_branch_end(branch_entry: pd.Series, station_info: SubstationInformation) -> BranchEnd | None:
     """Infer branch end for branches spanning two voltage levels.
 
     Parameters
@@ -764,7 +769,7 @@ def _infer_inter_voltage_level_branch_end(branch_entry: pd.Series, station_info:
 
     Returns
     -------
-    str | None
+    BranchEnd | None
         Canonical branch end relative to the current station, if inferable.
     """
     if branch_entry["voltage_level1_id"] == station_info.voltage_level_id:
@@ -774,7 +779,7 @@ def _infer_inter_voltage_level_branch_end(branch_entry: pd.Series, station_info:
     return None
 
 
-def _infer_same_voltage_level_branch_end(branch_entry: pd.Series, local_bus_ids: set[str]) -> str | None:
+def _infer_same_voltage_level_branch_end(branch_entry: pd.Series, local_bus_ids: set[str]) -> BranchEnd | None:
     """Infer branch end for same-voltage-level branches from local bus visibility.
 
     Parameters
@@ -786,7 +791,7 @@ def _infer_same_voltage_level_branch_end(branch_entry: pd.Series, local_bus_ids:
 
     Returns
     -------
-    str | None
+    BranchEnd | None
         Canonical branch end relative to the current station, if inferable.
     """
     bus1_local = branch_entry["bus1_id"] in local_bus_ids
@@ -1040,7 +1045,7 @@ def get_switches(switches_df: pd.DataFrame) -> pat.DataFrame[SwitchSchema]:
     switches_df["to_node"] = switches_df["to_node"].astype(int)
     # TODO: might need to be changed once there is more information about the in_service state
     switches_df["in_service"] = True
-    return switches_df
+    return SwitchSchema.validate(switches_df)
 
 
 def get_nodes(
@@ -1105,7 +1110,7 @@ def get_nodes(
     nodes_df.loc[cond, "foreign_id"] = nodes_df.loc[cond, "grid_model_id"]
     nodes_df["helper_node"] = nodes_df["helper_node"].astype("boolean").fillna(False).astype(bool)
     nodes_df["in_service"] = nodes_df["in_service"].astype("boolean").fillna(True).astype(bool)
-    return nodes_df
+    return NodeSchema.validate(nodes_df)
 
 
 def get_helper_branches(internal_connections_df: pd.DataFrame) -> pat.DataFrame[HelperBranchSchema]:
@@ -1131,7 +1136,7 @@ def get_helper_branches(internal_connections_df: pd.DataFrame) -> pat.DataFrame[
     helper_branches["grid_model_id"] = ""
     # all helper branches are in service
     helper_branches["in_service"] = True
-    return helper_branches
+    return HelperBranchSchema.validate(helper_branches)
 
 
 def get_node_assets(
@@ -1181,7 +1186,7 @@ def get_node_assets(
     node_assets_df["in_service"] = normalize_nullable_bool(
         node_assets_df["grid_model_id"].map(asset_in_service), default=True
     )
-    return node_assets_df
+    return NodeAssetSchema.validate(node_assets_df)
 
 
 def _master_asset_topology_from_structural_station_views(
@@ -1317,7 +1322,7 @@ def get_relevant_voltage_levels(network: Network, network_masks: "NetworkMasks")
         [relevant_voltage_levels, relevant_busbar_buses["voltage_level_id"]]
     ).drop_duplicates()
     relevant_voltage_level_with_region = voltage_levels[voltage_levels.index.isin(relevant_voltage_levels)]
-    relevant_voltage_level_with_region_and_bus_id = relevant_voltage_level_with_region.merge(
+    relevant_voltage_level_with_region_and_bus_id: pd.DataFrame = relevant_voltage_level_with_region.merge(
         relevant_voltage_levels, left_index=True, right_on="voltage_level_id", how="left"
     )
     return relevant_voltage_level_with_region_and_bus_id

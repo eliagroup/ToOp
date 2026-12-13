@@ -174,7 +174,7 @@ class BranchResultSchema(pa.DataFrameModel):
     """
 
     @pa.dataframe_check
-    def check_side(cls, dataframe: pd.DataFrame) -> Series[bool]:
+    def check_side(cls, dataframe: pd.DataFrame) -> pd.Series:
         """Validate branch side values on the multi-index."""
         side_values = dataframe.index.get_level_values("side")
         return pd.Series(side_values.isin([side.value for side in BranchSide]), index=dataframe.index)
@@ -665,28 +665,28 @@ class LoadflowResults(BaseModel):
     job_id: str
     """The id of the computation job that created these loadflows"""
 
-    branch_results: DataFrame[BranchResultSchema] = None
+    branch_results: Optional[DataFrame[BranchResultSchema]] = None
     """The results for the branches. If no branches are monitored, this is the empty DataFrame.
     Non converging contingencys/timesteps are to be omitted"""
 
-    node_results: DataFrame[NodeResultSchema] = None
+    node_results: Optional[DataFrame[NodeResultSchema]] = None
     """The results for the nodes. If no nodes are monitored, this is the empty DataFrame."""
 
-    regulating_element_results: DataFrame[RegulatingElementResultSchema] = None
+    regulating_element_results: Optional[DataFrame[RegulatingElementResultSchema]] = None
     """The results for the regulating elements. If no regulating elements are monitored, this is the empty DataFrame."""
 
-    converged: DataFrame[ConvergedSchema] = None
+    converged: Optional[DataFrame[ConvergedSchema]] = None
     """The convergence information for each timestep and contingency.
     If there were non-converging loadflows for some timesteps/contingencys, these results should be omitted from the other
     tables.
     """
 
-    va_diff_results: DataFrame[VADiffResultSchema] = None
+    va_diff_results: Optional[DataFrame[VADiffResultSchema]] = None
     """The voltage angle difference results for each timestep and contingency.
     Considers the ends of the outaged branch, aswell as all open switches in monitored elements.
     """
 
-    switch_results: DataFrame[SwitchResultsSchema] = None
+    switch_results: Optional[DataFrame[SwitchResultsSchema]] = None
     """The results for the switches.
 
     Contains aggregated power flow and injection results per switch for each
@@ -700,7 +700,7 @@ class LoadflowResults(BaseModel):
     For non-converging contingencies/timesteps, result values are present but set to NaN.
     """
 
-    connectivity_result: DataFrame[ConnectivityResultSchema] = None
+    connectivity_result: Optional[DataFrame[ConnectivityResultSchema]] = None
     """Connectivity mapping between contingencies and affected grid elements.
         This DataFrame defines which elements become unavailable for each contingency,
         based on outage group logic. Each row represents a (contingency, element) pair,
@@ -708,7 +708,7 @@ class LoadflowResults(BaseModel):
         contingency.
     """
 
-    warnings: Optional[list[str]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     """Global warnings that occured during the computation (e.g. monitored elements/contingencies that were not found)"""
 
     result_filter: Optional[LoadflowResultFilter] = None
@@ -718,7 +718,7 @@ class LoadflowResults(BaseModel):
     one that was never computed. It is carried through save/load and through conversion to and from polars.
     """
 
-    spps_results: DataFrame[SppsResultsSchema] = None
+    spps_results: Optional[DataFrame[SppsResultsSchema]] = None
     """SpPS run summaries, concatenated in single-outage order. When SpPS did not run for a case, that chunk
     contributes no rows. If no job recorded SpPS, this is the empty DataFrame
     (default)."""
@@ -774,8 +774,10 @@ class LoadflowResults(BaseModel):
         if not isinstance(lf_result, LoadflowResults):
             return False
 
-        def required_frame_matches(left: pd.DataFrame, right: pd.DataFrame) -> bool:
+        def required_frame_matches(left: pd.DataFrame | None, right: pd.DataFrame | None) -> bool:
             """Compare required result frames while ignoring row and column order."""
+            if left is None or right is None:
+                return left is right
             if left.shape != right.shape:
                 return False
             if not all(left.index.isin(right.index)):
@@ -783,8 +785,8 @@ class LoadflowResults(BaseModel):
             if not all(left.columns.isin(right.columns)):
                 return False
 
-            ordered_left = left.loc[right.index.drop_duplicates(), right.columns].round(rounding_accuracy)
-            return ordered_left.equals(right.round(rounding_accuracy))
+            ordered_left: pd.DataFrame = left.loc[right.index.drop_duplicates(), right.columns]
+            return ordered_left.round(rounding_accuracy).equals(right.round(rounding_accuracy))
 
         def optional_frame_matches(left: pd.DataFrame | None, right: pd.DataFrame | None) -> bool:
             """Compare optional result frames while treating None and empty frames as equal."""

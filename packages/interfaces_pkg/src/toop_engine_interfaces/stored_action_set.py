@@ -39,11 +39,12 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-from beartype.typing import Union
+from beartype.typing import Any, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool
 from pydantic import BaseModel, ConfigDict, model_validator
+from toop_engine_interfaces.asset_topology.assets_runtime import RuntimeBusbarCoupler
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
 from toop_engine_interfaces.nminus1_definition import GridElement
@@ -283,8 +284,8 @@ def _validate_bus_group_diff_hypothesis(starting_busgroups: SimplifiedBusGroup, 
             f"Action station id {action.bus_group_id} does not match starting station {starting_busgroups.bus_group_id}."
         )
 
-    def normalize_station(station: SimplifiedBusGroup) -> dict[str, object]:
-        station_data = station.model_dump(mode="json")
+    def normalize_station(station: SimplifiedBusGroup) -> dict[str, Any]:
+        station_data: dict[str, Any] = station.model_dump(mode="json")
         station_data.pop("branch_switching_table", None)
         station_data.pop("injection_switching_table", None)
         for coupler in station_data.get("couplers", []):
@@ -300,7 +301,7 @@ def _validate_bus_group_diff_hypothesis(starting_busgroups: SimplifiedBusGroup, 
 
 def _construct_action_from_bus_group_diff(
     starting_busgroup: SimplifiedBusGroup,
-    couplers: list,
+    couplers: list[RuntimeBusbarCoupler],
     branch_switching_table: np.ndarray,
     injection_switching_table: np.ndarray,
 ) -> SimplifiedBusGroup:
@@ -444,7 +445,7 @@ def expand_single_bus_group_diff_to_actions(
         Action bus groups represented by the diff action dimension.
     """
     actions = []
-    coupler_state_cache: dict[tuple[bool, ...], list] = {}
+    coupler_state_cache: dict[tuple[bool, ...], list[RuntimeBusbarCoupler]] = {}
     for i in range(bus_group_diff.coupler_open.shape[0]):
         coupler_state_key = tuple(bool(coupler_open) for coupler_open in bus_group_diff.coupler_open[i])
         couplers = coupler_state_cache.get(coupler_state_key)
@@ -691,7 +692,7 @@ def random_actions(action_set: ActionSet, rng: np.random.Generator, n_split_subs
     sub_choice = rng.choice(substations, size=min(n_split_subs, len(substations)), replace=False).tolist()
 
     # Then sample an action for each substation
-    actions = []
+    actions: list[int] = []
     for grid_model_id in sub_choice:
         applicable_indices = [
             i for i, station in enumerate(action_set.local_actions) if station.bus_group_id == grid_model_id

@@ -4,6 +4,7 @@
 [src]
 include = [
     "packages/grid_helpers_pkg/src",
+    "packages/interfaces_pkg/src",
 ]
 
 [rules]

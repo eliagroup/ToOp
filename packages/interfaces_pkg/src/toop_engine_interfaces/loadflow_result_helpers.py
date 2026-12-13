@@ -9,7 +9,6 @@
 
 import json
 from itertools import product
-from numbers import Integral
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +16,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 import polars as pl
-from beartype.typing import Optional, Union
+from beartype.typing import Optional, Sequence, Union
 from fsspec import AbstractFileSystem
 from jaxtyping import Bool, Float
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
@@ -40,6 +39,9 @@ from toop_engine_interfaces.loadflow_results import (
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.lf_service.stored_loadflow_reference import StoredLoadflowReference
 from toop_engine_interfaces.nminus1_definition import GridElement, Nminus1Definition
+
+# The result tables every stored loadflow result has, in contrast to the optional tables stored only when present.
+_CORE_RESULT_FIELDS = ("branch_results", "node_results", "regulating_element_results", "converged", "va_diff_results")
 
 
 def save_loadflow_results(
@@ -77,16 +79,11 @@ def save_loadflow_results(
     with fs.open(file_path + "/metadata.json", "w") as f:
         json.dump(metadata, f)
 
-    with fs.open(file_path + "/branch_results.parquet", "wb") as f:
-        loadflows.branch_results.to_parquet(f)
-    with fs.open(file_path + "/node_results.parquet", "wb") as f:
-        loadflows.node_results.to_parquet(f)
-    with fs.open(file_path + "/regulating_element_results.parquet", "wb") as f:
-        loadflows.regulating_element_results.to_parquet(f)
-    with fs.open(file_path + "/converged.parquet", "wb") as f:
-        loadflows.converged.to_parquet(f)
-    with fs.open(file_path + "/va_diff_results.parquet", "wb") as f:
-        loadflows.va_diff_results.to_parquet(f)
+    for name in _CORE_RESULT_FIELDS:
+        frame = getattr(loadflows, name)
+        assert frame is not None, f"Cannot save loadflow results without {name}"
+        with fs.open(file_path + f"/{name}.parquet", "wb") as f:
+            frame.to_parquet(f)
     if loadflows.cascade_results is not None:
         with fs.open(file_path + "/cascade_results.parquet", "wb") as f:
             loadflows.cascade_results.to_parquet(f)
@@ -135,21 +132,21 @@ def load_loadflow_results(
     result_filter = LoadflowResultFilter.model_validate(stored_filter) if stored_filter is not None else None
 
     with fs.open(file_path + "/branch_results.parquet", "rb") as f:
-        branch_results = pd.read_parquet(f)
+        branch_results: pd.DataFrame = pd.read_parquet(f)
     with fs.open(file_path + "/node_results.parquet", "rb") as f:
-        node_results = pd.read_parquet(f)
+        node_results: pd.DataFrame = pd.read_parquet(f)
     with fs.open(file_path + "/regulating_element_results.parquet", "rb") as f:
-        regulating_element_results = pd.read_parquet(f)
+        regulating_element_results: pd.DataFrame = pd.read_parquet(f)
     with fs.open(file_path + "/converged.parquet", "rb") as f:
-        converged = pd.read_parquet(f)
+        converged: pd.DataFrame = pd.read_parquet(f)
     with fs.open(file_path + "/va_diff_results.parquet", "rb") as f:
-        va_diff_results = pd.read_parquet(f)
+        va_diff_results: pd.DataFrame = pd.read_parquet(f)
     if fs.exists(file_path + "/cascade_results.parquet"):
         with fs.open(file_path + "/cascade_results.parquet", "rb") as f:
             cascade_results = pd.read_parquet(f)
     else:
         cascade_results = get_empty_dataframe_from_model(CascadeResultSchema)
-    violations = {}
+    violations: dict[str, Optional[pd.DataFrame]] = {}
     for name in ("branch_limits", *LIMIT_VIOLATION_FIELDS):
         if fs.exists(file_path + f"/{name}.parquet"):
             with fs.open(file_path + f"/{name}.parquet", "rb") as f:
@@ -164,11 +161,9 @@ def load_loadflow_results(
         ConvergedSchema.validate(converged)
         VADiffResultSchema.validate(va_diff_results)
         CascadeResultSchema.validate(cascade_results)
-        if violations["branch_limits"] is not None:
-            BranchLimitSchema.validate(violations["branch_limits"])
-        for name in LIMIT_VIOLATION_FIELDS:
-            if violations[name] is not None:
-                LimitViolationSchema.validate(violations[name])
+        for name, frame in violations.items():
+            if frame is not None:
+                (BranchLimitSchema if name == "branch_limits" else LimitViolationSchema).validate(frame)
         return LoadflowResults(
             job_id=job_id,
             branch_results=branch_results,
@@ -189,7 +184,10 @@ def load_loadflow_results(
         converged=converged,
         va_diff_results=va_diff_results,
         cascade_results=cascade_results,
-        **violations,
+        branch_limits=violations["branch_limits"],
+        branch_violations=violations["branch_violations"],
+        node_violations=violations["node_violations"],
+        va_diff_violations=violations["va_diff_violations"],
         warnings=warnings,
         result_filter=result_filter,
     )
@@ -214,12 +212,20 @@ def concatenate_loadflow_results(
     assert all(loadflow_results_list[0].job_id == res.job_id for res in loadflow_results_list), (
         "All loadflow results must have the same job_id"
     )
-    branch_results = pd.concat([res.branch_results for res in loadflow_results_list], axis=0)
-    node_results = pd.concat([res.node_results for res in loadflow_results_list], axis=0)
-    regulating_element_results = pd.concat([res.regulating_element_results for res in loadflow_results_list], axis=0)
-    converged = pd.concat([res.converged for res in loadflow_results_list], axis=0)
-    va_diff_results = pd.concat([res.va_diff_results for res in loadflow_results_list], axis=0)
-    switch_results = pd.concat([res.switch_results for res in loadflow_results_list], axis=0)
+
+    def concat_present(name: str) -> pd.DataFrame:
+        """Concatenate one result table of all results, skipping the results that do not have it like pd.concat does."""
+        concatenated: pd.DataFrame = pd.concat(
+            [frame for res in loadflow_results_list if (frame := getattr(res, name)) is not None], axis=0
+        )
+        return concatenated
+
+    branch_results = concat_present("branch_results")
+    node_results = concat_present("node_results")
+    regulating_element_results = concat_present("regulating_element_results")
+    converged = concat_present("converged")
+    va_diff_results = concat_present("va_diff_results")
+    switch_results = concat_present("switch_results")
     cascade_results = pd.concat(
         [
             lf.cascade_results if lf.cascade_results is not None else get_empty_dataframe_from_model(CascadeResultSchema)
@@ -235,12 +241,13 @@ def concatenate_loadflow_results(
         ],
         axis=0,
     )
-    violations = {}
+    violations: dict[str, Optional[pd.DataFrame]] = {}
     for name in ("branch_limits", *LIMIT_VIOLATION_FIELDS):
         frames = [getattr(res, name) for res in loadflow_results_list if getattr(res, name) is not None]
         violations[name] = pd.concat(frames, axis=0) if frames else None
-    if violations["branch_limits"] is not None:
-        violations["branch_limits"] = violations["branch_limits"][~violations["branch_limits"].index.duplicated()]
+    branch_limits = violations["branch_limits"]
+    if branch_limits is not None:
+        violations["branch_limits"] = branch_limits[~branch_limits.index.duplicated()]
     return LoadflowResults(
         job_id=loadflow_results_list[0].job_id,
         branch_results=branch_results,
@@ -252,7 +259,10 @@ def concatenate_loadflow_results(
         warnings=warnings,
         spps_results=spps_results,
         cascade_results=cascade_results,
-        **violations,
+        branch_limits=violations["branch_limits"],
+        branch_violations=violations["branch_violations"],
+        node_violations=violations["node_violations"],
+        va_diff_violations=violations["va_diff_violations"],
     )
 
 
@@ -345,14 +355,14 @@ def get_failed_node_results(
     failed_node_results["vm_basecase_deviation"] = np.nan
     failed_node_results["element_name"] = ""
     failed_node_results["contingency_name"] = ""
-    return failed_node_results
+    return NodeResultSchema.validate(failed_node_results)
 
 
 def extract_branch_results(
     branch_results: pat.DataFrame[BranchResultSchema],
     timestep: int,
     contingencies: list[str],
-    monitored_branches: list[GridElement],
+    monitored_branches: Sequence[GridElement],
     basecase: str,
 ) -> tuple[Float[np.ndarray, " n_branches_monitored"], Float[np.ndarray, " n_contingencies n_branches_monitored"]]:
     """Extract the branch results for a specific timestep.
@@ -426,7 +436,7 @@ def extract_node_matrices(
     node_results: pat.DataFrame[NodeResultSchema],
     timestep: int,
     contingencies: list[str],
-    monitored_nodes: list[GridElement],
+    monitored_nodes: Sequence[GridElement],
     basecase: str = "BASECASE",
 ) -> tuple[
     Float[np.ndarray, " n_nodes_monitored"],
@@ -474,18 +484,17 @@ def extract_node_matrices(
         )
 
     # Get the node results for the given job_id and timestep
-    node_results = node_results.xs(timestep, level="timestep")
     # Reindex to ensure all contingencies and monitored nodes are present, fill missing with 0
     product_index = pd.MultiIndex.from_product(
         [[basecase, *contingencies], [elem.id for elem in monitored_nodes]],
         names=["contingency", "element"],
     )
-    node_results = node_results.reindex(product_index, fill_value=np.nan)
-    vm_n0 = node_results.loc[basecase, "vm"].values
-    va_n0 = node_results.loc[basecase, "va"].values
+    timestep_results = node_results.xs(timestep, level="timestep").reindex(product_index, fill_value=np.nan)
+    vm_n0 = timestep_results.loc[basecase, "vm"].values
+    va_n0 = timestep_results.loc[basecase, "va"].values
 
-    vm_n1 = node_results.loc[contingencies, :]["vm"].values
-    va_n1 = node_results.loc[contingencies, :]["va"].values
+    vm_n1 = timestep_results.loc[contingencies, :]["vm"].values
+    va_n1 = timestep_results.loc[contingencies, :]["va"].values
     # reshape the results to have the contingencies as first dimension
     vm_n1 = vm_n1.reshape(len(contingencies), len(monitored_nodes))
     va_n1 = va_n1.reshape(len(contingencies), len(monitored_nodes))
@@ -526,6 +535,8 @@ def extract_solver_matrices(
     assert basecase is not None, "No basecase contingency found in the N-1 definition."
     contingency_order = [cont.id for cont in nminus1_definition.contingencies if not cont.is_basecase()]
 
+    assert loadflow_results.converged is not None, "Loadflow results without convergence information"
+    assert loadflow_results.branch_results is not None, "Loadflow results without branch results"
     success = (
         (loadflow_results.converged["status"].loc[timestep].isin(ConvergenceStatus.converged_values()))
         .reindex(contingency_order, fill_value=False)
@@ -543,14 +554,14 @@ def extract_solver_matrices(
     return n_0_vector, n1_matrix, success
 
 
-def select_timestep(loadflow_results: LoadflowResults, timestep: Integral) -> LoadflowResults:
+def select_timestep(loadflow_results: LoadflowResults, timestep: int | np.integer) -> LoadflowResults:
     """Select a specific timestep from the loadflow results.
 
     Parameters
     ----------
     loadflow_results : LoadflowResults
         The loadflow results to select the timestep from.
-    timestep : Integral
+    timestep : int | np.integer
         The timestep to select.
 
     Returns
@@ -564,9 +575,11 @@ def select_timestep(loadflow_results: LoadflowResults, timestep: Integral) -> Lo
         if df is None:
             return None
         try:
-            return df.xs(timestep, level="timestep", drop_level=False)
+            selected: pd.DataFrame = df.xs(timestep, level="timestep", drop_level=False)
+            return selected
         except KeyError:
-            return df.iloc[0:0]
+            empty: pd.DataFrame = df.iloc[0:0]
+            return empty
 
     return LoadflowResults(
         job_id=loadflow_results.job_id,
@@ -577,7 +590,10 @@ def select_timestep(loadflow_results: LoadflowResults, timestep: Integral) -> Lo
         converged=safe_xs(loadflow_results.converged),
         va_diff_results=safe_xs(loadflow_results.va_diff_results),
         cascade_results=safe_xs(loadflow_results.cascade_results),
-        **{name: safe_xs(getattr(loadflow_results, name)) for name in ("branch_limits", *LIMIT_VIOLATION_FIELDS)},
+        branch_limits=safe_xs(loadflow_results.branch_limits),
+        branch_violations=safe_xs(loadflow_results.branch_violations),
+        node_violations=safe_xs(loadflow_results.node_violations),
+        va_diff_violations=safe_xs(loadflow_results.va_diff_violations),
     )
 
 
@@ -606,9 +622,7 @@ def convert_polars_loadflow_results_to_pandas(
         """
         if df is None:
             return None
-        if hasattr(df, "collect"):
-            df = df.collect()
-        pdf = df.to_pandas()
+        pdf = (df.collect() if isinstance(df, pl.LazyFrame) else df).to_pandas()
         present = [col for col in index_cols if col in pdf.columns]
         if present:
             pdf = pdf.set_index(present)
@@ -675,14 +689,11 @@ def pandas_to_polars(
     """
     if df is None:
         return None
-    if isinstance(df, pd.DataFrame):
-        df = pl.from_pandas(df, include_index=True, nan_to_null=nan_to_null)
-        for column in ["element_name", "contingency_name", "warnings"]:
-            if column in df.columns:
-                df = df.with_columns(pl.col(column).cast(pl.String))
-    if lazy:
-        df = df.lazy()  # Assume it's a pandas DataFrame
-    return df  # Assume it's already a polars DataFrame
+    polars_df = pl.from_pandas(df, include_index=True, nan_to_null=nan_to_null)
+    for column in ["element_name", "contingency_name", "warnings"]:
+        if column in polars_df.columns:
+            polars_df = polars_df.with_columns(pl.col(column).cast(pl.String))
+    return polars_df.lazy() if lazy else polars_df
 
 
 def cascade_pandas_to_polars(df: Optional[pd.DataFrame], lazy: bool) -> Optional[pl.DataFrame | pl.LazyFrame]:
@@ -702,11 +713,10 @@ def cascade_pandas_to_polars(df: Optional[pd.DataFrame], lazy: bool) -> Optional
     """
     if df is None:
         return None
-    if isinstance(df, pd.DataFrame):
-        df = df.copy()
-        for column in ["loading", "r_ohm", "x_ohm"]:
-            if column in df.columns:
-                df[column] = pd.to_numeric(df[column], errors="coerce")
+    df = df.copy()
+    for column in ["loading", "r_ohm", "x_ohm"]:
+        if column in df.columns:
+            df[column] = pd.to_numeric(df[column], errors="coerce")
     return pandas_to_polars(df, lazy=lazy, nan_to_null=True)
 
 
@@ -740,5 +750,4 @@ def convert_pandas_loadflow_results_to_polars(loadflow_results: LoadflowResults)
         },
         warnings=loadflow_results.warnings,
         result_filter=loadflow_results.result_filter,
-        lazy=True,
     )

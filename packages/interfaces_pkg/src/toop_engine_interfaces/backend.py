@@ -10,7 +10,7 @@
 from abc import ABC, abstractmethod
 
 import numpy as np
-from beartype.typing import Optional, Sequence, Union
+from beartype.typing import Any, Optional, Sequence, Union
 from jaxtyping import Bool, Float, Int
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology
@@ -658,7 +658,7 @@ class BackendInterface(ABC):
         """
 
     @abstractmethod
-    def get_metadata(self) -> dict:
+    def get_metadata(self) -> dict[str, Any]:
         """Can be used to return metadata or additional information about the grid.
 
         This is not used by the solver but rather to easy postprocessing and validation. You can

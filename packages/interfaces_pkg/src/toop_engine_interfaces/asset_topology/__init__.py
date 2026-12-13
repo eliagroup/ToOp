@@ -12,10 +12,10 @@ documentation can refer to a stable package-level namespace.
 """
 
 from toop_engine_interfaces.asset_topology.applied_topology import (
-    AppliedStation,
+    AppliedStation,  # ty: ignore[deprecated] # re-exported until downstream callers migrate
     RealizedBusGroup,
     RealizedStation,
-    RealizedTopology,
+    RealizedTopology,  # ty: ignore[deprecated] # re-exported until downstream callers migrate
 )
 from toop_engine_interfaces.asset_topology.asset_topology import (
     BusGroupAssetConnection,

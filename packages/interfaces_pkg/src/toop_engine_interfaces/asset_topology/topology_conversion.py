@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import structlog
-from beartype.typing import Optional
+from beartype.typing import AbstractSet, Mapping, Optional, TypeVar
 from toop_engine_interfaces.asset_topology.asset_topology import BusGroupAssetConnection, MasterAssetTopology, MasterBusGroup
 from toop_engine_interfaces.asset_topology.assets import (
     AssetBay,
@@ -32,6 +32,8 @@ from toop_engine_interfaces.asset_topology.runtime_topology import (
 
 logger = structlog.get_logger(__name__)
 
+_RuntimePayload = TypeVar("_RuntimePayload")
+
 
 @dataclass(frozen=True)
 class RuntimeSwitchingState:
@@ -47,31 +49,33 @@ class RuntimeSwitchingState:
     injection_current_bus_ids: Optional[list[str | None]] = None
     """Current runtime bus ids for injection connections, aligned with the bus group's
     canonical injection connections."""
-    busbar_out_of_service_ids: set[str] = frozenset()
+    busbar_out_of_service_ids: AbstractSet[str] = frozenset()
     """Canonical busbar ids that are currently out of service."""
-    open_coupler_ids: set[str] = frozenset()
+    open_coupler_ids: AbstractSet[str] = frozenset()
     """Canonical coupler ids that are currently open."""
-    out_of_service_coupler_ids: set[str] = frozenset()
+    out_of_service_coupler_ids: AbstractSet[str] = frozenset()
     """Canonical coupler ids that are currently out of service."""
-    open_switch_ids: set[str] = frozenset()
+    open_switch_ids: AbstractSet[str] = frozenset()
     """Asset-bay switch ids that are currently open."""
 
 
-def _copy_runtime_or_raise(runtime_map: dict[str, object], grid_model_id: str, runtime_kind: str) -> object:
+def _copy_runtime_or_raise(
+    runtime_map: Mapping[str, _RuntimePayload], grid_model_id: str | None, runtime_kind: str
+) -> _RuntimePayload:
     """Return a runtime payload by id or raise a targeted validation error.
 
     Parameters
     ----------
-    runtime_map : dict[str, object]
+    runtime_map : Mapping[str, _RuntimePayload]
         Mapping from grid-model ids to runtime payload objects.
-    grid_model_id : str
-        Requested runtime payload id.
+    grid_model_id : str | None
+        Requested runtime payload id. None is reported as missing.
     runtime_kind : str
         Human-readable payload kind used in the error message.
 
     Returns
     -------
-    object
+    _RuntimePayload
         Runtime payload stored under ``grid_model_id``.
 
     Raises
@@ -79,10 +83,9 @@ def _copy_runtime_or_raise(runtime_map: dict[str, object], grid_model_id: str, r
     ValueError
         If the requested runtime payload is missing.
     """
-    try:
-        return runtime_map[grid_model_id]
-    except KeyError as error:
-        raise ValueError(f"Missing runtime {runtime_kind} {grid_model_id} during topology realization") from error
+    if grid_model_id is None or grid_model_id not in runtime_map:
+        raise ValueError(f"Missing runtime {runtime_kind} {grid_model_id} during topology realization")
+    return runtime_map[grid_model_id]
 
 
 def validate_complete_master_asset_topology(master_data: MasterAssetTopology) -> None:
@@ -372,8 +375,9 @@ def _resolve_runtime_coupler_busbar_id(
     """
     if not selector_switch_ids:
         if len(direct_busbar_grid_model_ids) != 1:
+            bus_branch_bus_ids = runtime_switching_state.busbar_bus_branch_bus_ids or {}
             runtime_bus_ids_by_direct_busbar = {
-                busbar_grid_model_id: runtime_switching_state.busbar_bus_branch_bus_ids.get(busbar_grid_model_id)
+                busbar_grid_model_id: bus_branch_bus_ids.get(busbar_grid_model_id)
                 for busbar_grid_model_id in direct_busbar_grid_model_ids
             }
             connected_direct_busbars = [

@@ -152,7 +152,13 @@ def idle_loop(
             send_heartbeat_fn()
             continue
 
-        command = LoadflowServiceCommand.model_validate_json(deserialize_message(message.value()))
+        message_value = message.value()
+        if message_value is None:
+            logger.warning("Received command without payload, dropping message")
+            consumer.commit()
+            continue
+
+        command = LoadflowServiceCommand.model_validate_json(deserialize_message(message_value))
 
         if isinstance(command.command, StartCalculationCommand):
             return command.command
@@ -172,7 +178,7 @@ def solver_loop(
     producer: Producer,
     processed_grid_path: Path,
     loadflow_solver_path: Path,
-    heartbeat_fn: Callable,
+    heartbeat_fn: Callable[[str, float, str], None],
     instance_id: str,
     n_processes: int,
     results_topic: str,

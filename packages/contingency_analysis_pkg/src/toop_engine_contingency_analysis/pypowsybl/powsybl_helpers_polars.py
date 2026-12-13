@@ -11,7 +11,6 @@ This includes translating contingencies, monitored elements and collecting
 the necessary data from the network, so this only has to happen once.
 """
 
-import pandera.pandas as pa
 import pandera.polars as pal
 import pandera.typing.polars as patpl
 import polars as pl
@@ -31,14 +30,12 @@ from toop_engine_interfaces.loadflow_results_polars import (
     BranchLimitSchemaPolars,
     BranchResultSchemaPolars,
     ConnectivityResultSchemaPolars,
-    LoadflowResultTablePolars,
     NodeResultSchemaPolars,
     VADiffResultSchemaPolars,
 )
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 
 
-@pa.check_types
 def get_node_results_polars(
     bus_results: pl.LazyFrame,
     monitored_buses: list[str],
@@ -77,7 +74,7 @@ def get_node_results_polars(
         The node results for the given outages and timestep
     """
     if bus_results.limit(1).collect().is_empty():
-        return get_failed_node_results_polars(timestep, failed_outages, monitored_buses)
+        return NodeResultSchemaPolars.validate(get_failed_node_results_polars(timestep, failed_outages, monitored_buses))
     # Translate bus_ids that could be busbar sections or bus_breaker_buses to the monitored buses
     # Should work for both busbar and bus_breaker models
     node_results = bus_results.drop("operator_strategy_id")
@@ -182,10 +179,9 @@ def get_node_results_polars(
     )
     all_node_results = pl.concat([node_results, failed_node_results])
 
-    return all_node_results
+    return NodeResultSchemaPolars.validate(all_node_results)
 
 
-@pa.check_types
 def get_branch_limits_polars(branch_limits: pl.LazyFrame, timestep: int) -> patpl.LazyFrame[BranchLimitSchemaPolars]:
     """Convert the prepared branch limits into one row per branch side and limit name.
 
@@ -202,7 +198,7 @@ def get_branch_limits_polars(branch_limits: pl.LazyFrame, timestep: int) -> patp
         The limits that exist, one row per branch side and limit name.
     """
     existing_columns = branch_limits.collect_schema().names()
-    return (
+    return BranchLimitSchemaPolars.validate(
         branch_limits.with_columns(
             *[pl.lit(None, dtype=pl.Float64).alias(name) for name in BRANCH_LIMIT_NAMES if name not in existing_columns]
         )
@@ -243,7 +239,6 @@ def get_monitored_branch_limits_polars(
     return get_branch_limits_polars(pl.from_pandas(prepared_limits, include_index=True, nan_to_null=False).lazy(), timestep)
 
 
-@pa.check_types
 def get_branch_results_polars(
     branch_results: pl.LazyFrame,
     three_winding_results: pl.LazyFrame,
@@ -356,10 +351,9 @@ def get_branch_results_polars(
     )
     converted_branch_results = pl.concat([converted_branch_results, failed_branch_results])
 
-    return converted_branch_results
+    return BranchResultSchemaPolars.validate(converted_branch_results)
 
 
-@pa.check_types
 def get_va_diff_results_polars(
     bus_results: pl.LazyFrame, outages: list[str], va_diff_with_buses: pl.LazyFrame, bus_map: pl.LazyFrame, timestep: int
 ) -> patpl.LazyFrame[VADiffResultSchemaPolars]:
@@ -441,13 +435,13 @@ def get_va_diff_results_polars(
         ]
     )
 
-    return iteration_va_diff
+    return VADiffResultSchemaPolars.validate(iteration_va_diff)
 
 
 def update_basename_polars(
-    result_df: LoadflowResultTablePolars,
+    result_df: pl.LazyFrame,
     basecase_name: Optional[str] = None,
-) -> LoadflowResultTablePolars:
+) -> pl.LazyFrame:
     """Update the basecase name in the results dataframes.
 
     This function updates the contingency index level of the results dataframes to
@@ -490,10 +484,10 @@ def update_basename_polars(
 
 
 def add_name_column_polars(
-    result_df: LoadflowResultTablePolars,
+    result_df: pl.LazyFrame,
     name_map: dict[str, str],
     index_level: str = "element",
-) -> LoadflowResultTablePolars:
+) -> pl.LazyFrame:
     """Translate the element ids in the results dataframes to the original names.
 
     This function translates the element names in the results dataframes to the original names
@@ -526,7 +520,6 @@ def add_name_column_polars(
     return result_df
 
 
-@pa.check_types
 def get_failed_node_results_polars(
     timestep: int, failed_outages: list[str], monitored_nodes: list[str]
 ) -> patpl.LazyFrame[NodeResultSchemaPolars]:
@@ -551,10 +544,9 @@ def get_failed_node_results_polars(
     failed_node_results = get_failed_node_results(timestep, failed_outages, monitored_nodes)
     failed_node_results = pl.from_pandas(failed_node_results, include_index=True, nan_to_null=False).lazy()
     failed_node_results = failed_node_results.cast({"timestep": pl.Int64})
-    return failed_node_results
+    return NodeResultSchemaPolars.validate(failed_node_results)
 
 
-@pa.check_types
 def get_failed_branch_results_polars(
     timestep: int, failed_outages: list[str], monitored_branches: list[str], monitored_trafo3w: list[str]
 ) -> patpl.LazyFrame[BranchResultSchemaPolars]:
@@ -581,7 +573,7 @@ def get_failed_branch_results_polars(
     failed_branch_results = get_failed_branch_results(timestep, failed_outages, monitored_branches, monitored_trafo3w)
     failed_branch_results = pl.from_pandas(failed_branch_results, include_index=True, nan_to_null=False).lazy()
     failed_branch_results = failed_branch_results.cast({"timestep": pl.Int64, "side": pl.Int64})
-    return failed_branch_results
+    return BranchResultSchemaPolars.validate(failed_branch_results)
 
 
 class PostContingencyResultPolars(pal.DataFrameModel):
@@ -597,11 +589,10 @@ class PostContingencyResultPolars(pal.DataFrameModel):
     status: pl.String = pal.Field(isin=tuple(item.value for item in ConvergenceStatus))
     """The name of the computation status of the contingency, e.g. CONVERGED or NO_IMPACT."""
 
-    disconnected_elements: pl.List(pl.String) = pal.Field()
+    disconnected_elements: pl.List(pl.String) = pal.Field()  # ty: ignore[invalid-type-form] # pandera takes polars dtype instances
     """The ids of the elements powsybl disconnected for the contingency."""
 
 
-@pa.check_types
 def get_post_contingency_results(
     post_contingency_results: Sequence[Any],
 ) -> patpl.LazyFrame[PostContingencyResultPolars]:
@@ -617,19 +608,20 @@ def get_post_contingency_results(
     patpl.LazyFrame[PostContingencyResultPolars]
         One row per post contingency result.
     """
-    return pl.LazyFrame(
-        {
-            "contingency_id": [result.contingency_id for result in post_contingency_results],
-            "status": [result.status.name for result in post_contingency_results],
-            "disconnected_elements": [list(result.disconnected_elements) for result in post_contingency_results],
-        },
-        schema={"contingency_id": pl.String, "status": pl.String, "disconnected_elements": pl.List(pl.String)},
+    return PostContingencyResultPolars.validate(
+        pl.LazyFrame(
+            {
+                "contingency_id": [result.contingency_id for result in post_contingency_results],
+                "status": [result.status.name for result in post_contingency_results],
+                "disconnected_elements": [list(result.disconnected_elements) for result in post_contingency_results],
+            },
+            schema={"contingency_id": pl.String, "status": pl.String, "disconnected_elements": pl.List(pl.String)},
+        )
     )
 
 
-@pa.check_types
 def get_connectivity_results(
-    post_contingency_results: patpl.LazyFrame[PostContingencyResultPolars],
+    post_contingency_results: pl.LazyFrame,
 ) -> patpl.LazyFrame[ConnectivityResultSchemaPolars]:
     """Build the connectivity table from the elements powsybl disconnected for each contingency.
 
@@ -647,7 +639,7 @@ def get_connectivity_results(
     patpl.LazyFrame[ConnectivityResultSchemaPolars]
         One row per contingency and disconnected element.
     """
-    return (
+    return ConnectivityResultSchemaPolars.validate(
         post_contingency_results.select(
             pl.col("contingency_id").alias("contingency"),
             pl.col("disconnected_elements").list.sort().alias("element"),

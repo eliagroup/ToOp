@@ -307,7 +307,6 @@ def _run_contingency_analysis_polars(
         converged=convergence_df,
         connectivity_result=connectivity_result,
         warnings=[],
-        lazy=True,
     )
     return lf_results
 

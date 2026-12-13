@@ -94,7 +94,10 @@ class PowsyblLimitTableDefinition(BaseModel):
     @property
     def monitored_bus_voltage_level_ids(self) -> list[str]:
         """The voltage levels holding a monitored bus, whose voltage violations are kept."""
-        return self.bus_map.loc[self.monitored_elements["buses"], "voltage_level_id"].astype(str).unique().tolist()
+        voltage_level_ids: list[str] = (
+            self.bus_map.loc[self.monitored_elements["buses"], "voltage_level_id"].astype(str).unique().tolist()
+        )
+        return voltage_level_ids
 
 
 def translate_nminus1_for_limit_table(

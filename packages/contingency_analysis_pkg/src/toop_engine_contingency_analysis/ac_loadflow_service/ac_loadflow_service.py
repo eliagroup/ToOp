@@ -137,5 +137,6 @@ def get_security_analysis_results(
             result_filter=result_filter,
             batch_size=batch_size,
         )
-
+    if not isinstance(lf_results, LoadflowResultsPolars):
+        raise TypeError("Expected polars loadflow results")
     return lf_results

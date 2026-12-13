@@ -119,7 +119,8 @@ def add_missing_branch_model_columns(branches: pd.DataFrame) -> pat.DataFrame[Br
         column_name for column_name in branch_template.columns if column_name not in normalized_branches.columns
     ]
     normalized_branches = pd.concat([normalized_branches, branch_template[missing_columns]], axis=1)
-    return normalized_branches[branch_template.columns]
+    result: pat.DataFrame[BranchModel] = normalized_branches[branch_template.columns]
+    return result
 
 
 def get_cgmes_ids(merged_net: Network) -> list[str]:
@@ -147,9 +148,10 @@ def get_cgmes_ids(merged_net: Network) -> list[str]:
     if len(cgmes_nets) > 1:
         logger.warning(
             f"Multiple CGMES sub-networks found in the merged network. Returning IDs from the first one. "
-            f"Sub-network IDs: {[net.get_id() for net in cgmes_nets]}"
+            f"Sub-network IDs: {[net.id for net in cgmes_nets]}"
         )
-    return cgmes_nets[0].get_identifiables().index.tolist()
+    cgmes_ids: list[str] = cgmes_nets[0].get_identifiables().index.tolist()
+    return cgmes_ids
 
 
 def get_p_max(net: Network, fillna: float = 99999.0) -> pd.DataFrame:
@@ -198,8 +200,8 @@ def get_p_max(net: Network, fillna: float = 99999.0) -> pd.DataFrame:
         dc_limit = grouped_limits[grouped_limits["name"] == dc_limit_name.value]["p_limit"]
         ac_limit = grouped_limits[grouped_limits["name"] == ac_limit_name.value]["p_limit"]
         branches[column] = dc_limit.combine_first(ac_limit)
-    branches[["p_max_mw", "p_max_mw_n_1"]] = branches[["p_max_mw", "p_max_mw_n_1"]].fillna(fillna)
-    return branches[["p_max_mw", "p_max_mw_n_1"]]
+    p_max: pd.DataFrame = branches[["p_max_mw", "p_max_mw_n_1"]].fillna(fillna)
+    return p_max
 
 
 def get_network_as_pu(net: Network) -> Network:

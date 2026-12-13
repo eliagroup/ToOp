@@ -115,10 +115,11 @@ def _get_worst_flows(branches_df: pd.DataFrame, worst_case: pd.DataFrame, side: 
         The worst current per branch of the dataframe.
     """
     worst = worst_case[worst_case["side"] == side.value].set_index("element").reindex(branches_df.index)
-    n_0_flow = worst["n0"].fillna(branches_df[f"i{side.value}"].abs())
+    n_0_flow: pd.Series = worst["n0"].fillna(branches_df[f"i{side.value}"].abs())
     if case == "n_0":
         return n_0_flow
-    return worst["n1"].fillna(n_0_flow)
+    n_1_flow: pd.Series = worst["n1"].fillna(n_0_flow)
+    return n_1_flow
 
 
 def get_artificial_limits_for_case(
@@ -309,9 +310,11 @@ def create_artificial_limits(
         existing_limits,
         network.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]),
     )
-    loading_constraints = pd.Series({element.id: element.loading_constraint for element in monitored_branches}, dtype=object)
-    branches_df["loading_constraint"] = loading_constraints.reindex(
-        branches_df.index, fill_value=LoadingConstraint.UNCONSTRAINED
+    loading_constraints = {element.id: element.loading_constraint for element in monitored_branches}
+    branches_df["loading_constraint"] = pd.Series(
+        [loading_constraints.get(branch_id, LoadingConstraint.UNCONSTRAINED) for branch_id in branches_df.index],
+        index=branches_df.index,
+        dtype=object,
     )
     worst_case = pd.DataFrame(worst_case_currents.to_dict(as_series=False))
 
@@ -335,7 +338,8 @@ def create_artificial_limits(
         updated_limits_df.index.get_level_values("element_id").isin(existing_limits.index.get_level_values("element_id"))
     ]
     network.create_operational_limits(updated_limits_df.reset_index("acceptable_duration"))
-    return updated_limits_df
+    updated_limits: pd.DataFrame = updated_limits_df
+    return updated_limits
 
 
 def attach_artificial_limits_to_results(
@@ -490,6 +494,7 @@ def compute_dc_artificial_limit_metrics(
     dc_limit_names = {
         dc_limit.value: limit.value for dc_limit, limit in zip(ARTIFICIAL_DC_LIMITS, ARTIFICIAL_LIMITS, strict=True)
     }
+    assert dc_loadflow.branch_limits is not None, "The DC loadflow reports the branch limits"
     branch_limits = dc_loadflow.branch_limits.filter(
         ~pl.col("limit_name").is_in(list(dc_limit_names.values()))
     ).with_columns(pl.col("limit_name").replace(dc_limit_names))

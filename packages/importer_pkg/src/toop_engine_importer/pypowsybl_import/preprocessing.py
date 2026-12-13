@@ -24,6 +24,7 @@ import pypowsybl
 import structlog
 from beartype.typing import (
     Any,  # noqa: F401
+    Literal,
     Mapping,
     Optional,
     Union,
@@ -152,7 +153,7 @@ def _create_monitored_elements(
     relieve_mask: np.ndarray,
     hold_mask: np.ndarray,
     element_type: str,
-    kind: str,
+    kind: Literal["branch", "bus", "injection", "switch"],
     weights: Optional[np.ndarray] = None,
     drop_duplicates: bool = False,
 ) -> list[MonitoredElement]:
@@ -169,7 +170,7 @@ def _create_monitored_elements(
         gets the loading constraint RELIEVE_HOLD.
     element_type : str
         The type string of the created elements.
-    kind : str
+    kind : Literal["branch", "bus", "injection", "switch"]
         The kind of the created elements.
     weights : Optional[np.ndarray]
         The overload weight per element, aligned with the masks. Stored as weight, 1.0 if not given.
@@ -535,7 +536,7 @@ class ImportedGridModel:
 
 
 def import_grid_with_security_analysis(  # noqa: PLR0915
-    importer_parameters: BaseImporterParameters,
+    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
     status_update_fn: StatusUpdateFn = empty_status_update_fn,
     processed_gridfile_fs: Optional[AbstractFileSystem] = None,
     unprocessed_gridfile_fs: Optional[AbstractFileSystem] = None,
@@ -549,7 +550,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 
     Parameters
     ----------
-    importer_parameters: BaseImporterParameters
+    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters]
         Parameters that are required to import the data from a UCTE or CGMES file. This will utilize
         powsybl and the powsybl backend to the loadflow solver
     status_update_fn: StatusUpdateFn
@@ -847,7 +848,7 @@ def get_slack_ids(network: Network) -> list[str] | None:
         # in this case it will pick the most connected
         return None
     gens = network.get_generators(attributes=["bus_id"])
-    slack_ids = gens[gens != ""].bus_id.to_list()
+    slack_ids: list[str] = gens[gens != ""].bus_id.to_list()
     return slack_ids
 
 
@@ -896,10 +897,17 @@ def find_converging_loadflow_params(
     -------
     Tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]
         The loadflow parameters that converged and the result of the loadflow with those parameters.
+
+    Raises
+    ------
+    RuntimeError
+        If every loadflow attempt raised an error, or if no attempt converged and
+        importer_parameters.fail_on_non_convergence is set.
     """
     lf_params_list = [get_powsybl_loadflow_parameters(), get_cgmes_distributed_slack_parameters()]
     voltage_methods = [VoltageInitMode.PREVIOUS_VALUES, VoltageInitMode.DC_VALUES, VoltageInitMode.UNIFORM_VALUES]
 
+    main_result: pypowsybl.loadflow.ComponentResult | None = None
     for lf_params_base, voltage_method in product(lf_params_list, voltage_methods):
         lf_params = deepcopy(lf_params_base)
         lf_params.provider_parameters = deepcopy(lf_params_base.provider_parameters)
@@ -912,6 +920,11 @@ def find_converging_loadflow_params(
         if main_result.status == pypowsybl.loadflow.ComponentStatus.CONVERGED:
             break
     else:
+        if main_result is None:
+            raise RuntimeError(
+                "Loadflow failed with an error for all loadflow parameters and voltage initialization methods. "
+                "Please check the grid file and the loadflow parameters."
+            )
         if importer_parameters.fail_on_non_convergence:
             raise RuntimeError(
                 "Loadflow did not converge with any voltage initialization method. "

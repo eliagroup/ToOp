@@ -73,7 +73,7 @@ def get_changing_switches_from_disconnections(
     Returns
     -------
     pat.DataFrame[SwitchUpdateSchema]
-        Switch update rows representing the requested disconnections, with the role ``breaker`` in a ``role`` column.
+        Switch update rows representing the requested disconnections, with the role ``asset_breaker`` in a ``role`` column.
 
     Raises
     ------
@@ -98,7 +98,7 @@ def get_changing_switches_from_disconnections(
                 {
                     "grid_model_id": asset.breaker_grid_model_id,
                     "open": True,
-                    "role": SwitchRole.BREAKER,
+                    "role": SwitchRole.ASSET_BREAKER,
                 }
             )
 

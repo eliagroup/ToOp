@@ -11,7 +11,7 @@
 #
 # The output lands in <source_dir>/app, which Zensical copies verbatim into the
 # built site, so it is published alongside the API reference on GitHub Pages.
-# The publish-docs job of the release workflow calls this before deploying the
+# The release job of the release workflow calls this before deploying the
 # newest release.
 #
 # Deliberately not run on pull requests: it would mean pulling a 538 MiB image
@@ -33,7 +33,7 @@ LIKEC4_IMAGE="${LIKEC4_IMAGE:-likec4/likec4:1.59.2@sha256:d7ae4a95a488a7727af22f
 # Start clean so a deleted view does not linger in the published app.
 rm -rf "$OUTPUT_DIR"
 
-# The publish-docs job rebuilds released tags, and tags that predate the
+# The release job rebuilds the docs of released tags, and tags that predate the
 # architecture model have no sources. Skip rather than fail.
 if ! compgen -G "$SOURCE_DIR/**/*.c4" > /dev/null; then
     echo "No LikeC4 sources in '$SOURCE_DIR', nothing to build."

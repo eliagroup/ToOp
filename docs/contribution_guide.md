@@ -337,15 +337,17 @@ Releases are managed through GitHub Actions. They create a Git tag and, for stab
 
 ### Release Workflow
 
-The release process is automated through `.github/workflows/release.yaml`:
+The release process is automated through `.github/workflows/release.yaml`. It has two jobs, and only the second one needs approval:
 
 1. **Manual Trigger**: Releases are triggered manually via GitHub Actions
-2. **Version Calculation**: Commitizen analyzes commit history to determine the next version
-3. **Tag Creation**: A Git tag is created with the new version and pushed to the repository
-4. **GitHub Release** (stable releases only): A GitHub release is published for the tag, with release notes generated from the merged pull requests
-5. **Documentation** (stable releases only): After a reviewer approves the `docs` environment, the documentation is built for every published stable release and deployed to GitHub Pages. The new release becomes `latest`, and each release's changelog page is built from its GitHub release notes
+2. **Version Calculation** (`prepare` job): Commitizen analyzes commit history to determine the next version
+3. **Draft Release** (`prepare` job, stable releases only): A draft GitHub release is opened with release notes generated from the merged pull requests. The job summary links to it
+4. **Approval** (`release` job): A reviewer approves the `release` environment. This is the only approval of a release
+5. **Tag Creation** (`release` job): A Git tag is created with the new version and pushed to the repository
+6. **GitHub Release** (`release` job, stable releases only): The draft is published with the notes as they are at this point
+7. **Documentation** (`release` job, stable releases only): The documentation is built for every published stable release and deployed to GitHub Pages. The new release becomes `latest`, and each release's changelog page is built from its GitHub release notes
 
-The documentation is built in the same workflow run, after the GitHub release is published, so the new release is always part of it.
+Because the docs are built right after the release is published, in the same job, the new release and its curated notes are always part of them.
 
 **Note**: No packages are published to external registries.
 
@@ -355,10 +357,13 @@ The documentation is built in the same workflow run, after the GitHub release is
 2. Go to the GitHub Actions tab in the repository
 3. Select the "release" workflow
 4. Click "Run workflow" and select the appropriate branch
-5. The workflow will automatically determine the next version, create a tag and, on `main`, publish the GitHub release
-6. For a stable release, edit the generated release notes if you want to add an introduction or regroup the changes. Then approve the `publish-docs` job. The changelog in the docs shows the notes as they are when the job runs
+5. The workflow will automatically determine the next version. On `main`, it opens a draft GitHub release, linked from the summary of the run
+6. For a stable release, curate the draft's notes, for example add an introduction or regroup the changes. Don't publish the draft yourself
+7. Approve the `release` job. It pushes the tag, publishes the draft and deploys the docs
 
-To rebuild the documentation without a new release, for example after fixing the notes of a release, re-run the `publish-docs` job of the latest stable release run.
+If you reject the approval or cancel the run, delete the draft release by hand.
+
+To rebuild the documentation without a new release, for example after editing the notes of an earlier release, re-run only the `release` job of the latest stable release run. It skips the tag and the publishing, because both exist already, and builds the docs again. Don't re-run the whole workflow: `prepare` would work out the next version again.
 
 ## Getting Help
 

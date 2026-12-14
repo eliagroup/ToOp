@@ -22,6 +22,7 @@
 ::: toop_engine_importer.pypowsybl_import.contingency_from_file.nminus1_definition_input
 ::: toop_engine_importer.pypowsybl_import.contingency_from_file.nminus1_definition_conversion
 ::: toop_engine_importer.pypowsybl_import.network_reduction
+::: toop_engine_importer.pypowsybl_import.network_analysis
 
 ## Importer Network Graph Pandapower
 ::: toop_engine_importer.network_graph

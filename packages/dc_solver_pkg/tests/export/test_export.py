@@ -212,6 +212,23 @@ def test_get_node_breaker_updates_from_pst_setpoints_points_each_tap_to_its_pst_
     ]
 
 
+def test_get_node_breaker_updates_from_pst_setpoints_leaves_out_a_pst_that_keeps_its_starting_tap() -> None:
+    # pst-1 starts at tap 0 and stays there, pst-2 moves from tap 3 to tap 7
+    result = get_node_breaker_updates_from_pst_setpoints(action_set=_pst_action_set(), pst_setpoints=[0, 7])
+
+    assert result.pst_updates.to_dict(orient="records") == [{"grid_model_id": "pst-2", "tap": 7, "metadata_index": 0}]
+    assert result.metadata[["metadata_index", "origin", "action_set_index"]].to_dict(orient="records") == [
+        {"metadata_index": 0, "origin": "pst_setpoint", "action_set_index": 1},
+    ]
+
+
+def test_get_node_breaker_updates_from_pst_setpoints_returns_an_empty_update_when_every_pst_keeps_its_starting_tap() -> None:
+    result = get_node_breaker_updates_from_pst_setpoints(action_set=_pst_action_set(), pst_setpoints=[0, 3])
+
+    assert result.pst_updates.empty
+    assert result.metadata.empty
+
+
 @pytest.mark.parametrize("pst_setpoints", [None, []])
 def test_get_node_breaker_updates_from_pst_setpoints_returns_an_empty_update_when_no_setpoints_are_given(
     pst_setpoints: list[int] | None,

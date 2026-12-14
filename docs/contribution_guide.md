@@ -31,6 +31,36 @@ or the test of some package via
    uv run pytest packages/<package_name>_pkg/tests
 ```
 
+## Reporting bugs and proposing enhancements
+
+We track bugs and enhancements in [GitHub issues](https://github.com/eliagroup/ToOp/issues). Search open and closed
+issues first; if one already describes your case, add to it instead of opening a new one. A pull request that resolves
+an issue names it with `Fixes #<n>`.
+
+### Bugs
+
+Open an issue with the `bug` label and include:
+
+- the ToOp version or commit and how you run it (Python API or Kafka),
+- the smallest grid and steps that reproduce the problem (case14 or a synthetic network is ideal; do not attach
+  confidential grid data),
+- what you expected, what happened, and the full traceback or log,
+- your environment: OS, Python version, CPU or GPU.
+
+Do not report security vulnerabilities in a public issue; follow the
+[security policy](https://github.com/eliagroup/ToOp/blob/main/SECURITY.md) instead.
+
+### Enhancements
+
+Open an issue with the `enhancement` label. Describe the problem before the solution: what you want to do with ToOp,
+what stops you today, and which operational constraints apply.
+
+Larger changes, such as a new kind of remedial action, a change to the interfaces between packages, or adding or
+dropping a dependency, are decided in an architecture decision record (ADR). ADRs live in
+[`docs/architecture/decision-drafts/`](https://github.com/eliagroup/ToOp/tree/main/docs/architecture/decision-drafts),
+one folder per decision (see [Design decisions](./architecture/README.md#design-decisions)). Check them first, as many
+roadmap items already have one. To propose a new decision or change an existing one, open an issue referring to the ADR and start the conversation. Larger changes like this get the additional `adr` label.
+
 ## Contributing via Pull Requests
 
 We use [trunk-based development](https://trunkbaseddevelopment.com/), where **`main`** refers to the stable trunk branch containing all development and releases.
@@ -321,10 +351,6 @@ The release process is automated through `.github/workflows/release.yaml`:
 3. Select the "release" workflow
 4. Click "Run workflow" and select the appropriate branch
 5. The workflow will automatically determine the next version and create a tag
-
-## Discussing a feature / change
-
-The `docs/architecture` folder holds decision-drafts (and soon also decided) ADRs that describe major features or reworks. If you want to add a similar feature or discuss one, create a PR that edits or adds that major feature. We will then discuss the changes in the PR. For smaller changes or bugs, create an issue. 
 
 ## Getting Help
 

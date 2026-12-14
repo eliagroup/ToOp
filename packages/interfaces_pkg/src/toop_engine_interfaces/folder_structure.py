@@ -72,7 +72,6 @@ NETWORK_MASK_NAMES: Final[dict[str, str]] = {
     "trafo_dso_border": "trafo_dso_border.npy",
     "trafo_n0_n1_max_diff_factor": "trafo_n0_n1_max_diff_factor.npy",
     "trafo_blacklisted": "trafo_blacklisted.npy",
-    "trafo3w_n0_n1_max_diff_factor": "trafo3w_n0_n1_max_diff_factor.npy",
     "tie_line_for_relieve": "tie_line_for_relieve.npy",
     "tie_line_for_hold": "tie_line_for_hold.npy",
     "tie_line_for_nminus1": "tie_line_for_nminus1.npy",

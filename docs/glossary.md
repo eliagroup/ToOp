@@ -253,12 +253,49 @@ The number of changes needed to reach a topology from the starting one. *Physica
 - **Code:** metric `switching_distance`; `reassignment_distance`; `preprocess_switching.py`.
 - **See:** [Switching distance](dc_solver/switching_distance.md).
 
+<a id="topology-strategy"></a>
 ### Topology / strategy
 
 A *topology* is the set of actions for one timestep: action indices, disconnections and PST setpoints.
 A *strategy* is one topology per timestep. The *topo-vect* format is an alternative flat boolean encoding of branch assignments.
 
 - **Code:** `Topology`, `Strategy` (optimizer messages), `ACStrategy`; `ActionIndexComputations`, `TopoVectBranchComputations`, `convert_branch_topo_vect`.
+
+### Node-breaker update
+
+The raw grid changes that realize a [topology](#topology-strategy) on a node-breaker grid: the switches that change their
+open state and the PSTs whose phase tap changer is set to a tap. It can be applied without the action set, so it can
+also describe a topology that is not in the action set, e.g. one an operator edited by hand. ToOp sets no other tap
+changers.
+
+Every switch change also names the *role* of its switch in the station, by its bay and its place in that bay. In an
+asset bay: the asset busbar disconnector (moves the asset to another busbar), the asset breaker (disconnects the asset
+under load) and the asset disconnector (isolates the asset once its breaker is open). In a busbar coupler: the coupler
+busbar disconnector (moves the coupler to another busbar), the coupler breaker (opens the coupler under load) and the
+coupler disconnector (opens the coupler only without current).
+
+![Single line diagram of a station with two busbars of two sections, a coupler bay, a line bay and a load bay, every switch ringed in the color of its role](illustrations/switch_roles_sld.svg)
+
+*Example station with every switch marked with its role, as ToOp reads it from the asset topology: the sections of
+each busbar are joined by coupler disconnectors, the coupler bay between the busbars has a coupler breaker and a coupler
+busbar disconnector on each side, and the line bay has an asset disconnector between its breaker and the line.*
+
+Counting the changes with the role asset busbar disconnector gives the physical reassignment distance of an update:
+the number of busbar connections of assets that change. Moving an asset from one busbar to another counts two, one
+busbar disconnector opens and one closes. Coupler switches, asset breakers and asset disconnectors do not count.
+
+Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
+reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index
+there, or a human. It can also hold the name and voltage level of the station, for human changes as well. Every row
+has at least one change. When a local action and a disconnection change the same switch, the change points to the
+disconnection, which decides the state. Updates can be merged into one; a later update decides a switch or PST that
+several of them change.
+
+- **Code:** `NodeBreakerUpdate` with `AnnotatedSwitchUpdateSchema` (`role` as a `SwitchRole`),
+  `AnnotatedPSTUpdateSchema` (both with column `metadata_index`) and `NodeBreakerUpdateMetadataSchema` (`origin` as a
+  `ChangeOrigin`, `action_set_index`, `station_name`, `voltage_level`); merged with `merge_node_breaker_updates`.
+- **Variants in use:** *switch updates* (`SwitchUpdateSchema`) and *PST updates* (`PSTUpdateSchema`) for the changes
+  without metadata.
 
 ## Solver
 

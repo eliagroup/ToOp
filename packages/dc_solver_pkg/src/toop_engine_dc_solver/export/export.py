@@ -26,8 +26,8 @@ from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGro
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import SimplifiedBusGroup
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.nminus1_definition import GridElement
+from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
 from toop_engine_interfaces.stored_action_set import ActionSet
-from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 
 logger = structlog.get_logger(__name__)
 

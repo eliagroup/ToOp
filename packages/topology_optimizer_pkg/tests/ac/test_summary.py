@@ -21,8 +21,8 @@ from sqlmodel import Session
 from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_powsybl_from_fs
 from toop_engine_interfaces.folder_structure import POSTPROCESSING_PATHS
+from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
 from toop_engine_interfaces.stored_action_set import ActionSet, load_action_set_fs, random_actions
-from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology, create_session
 from toop_engine_topology_optimizer.ac.summary import (
     changing_switches_to_orao_dict,

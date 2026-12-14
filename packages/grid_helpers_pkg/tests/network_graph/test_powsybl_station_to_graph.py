@@ -658,7 +658,6 @@ def test_get_topo_integration(basic_node_breaker_network_powsybl_grid: Network):
         network=net,
         slack_id=lf_result.reference_bus_id,
         importer_parameters=importer_parameters,
-        blacklisted_ids=[],
     )
     relevant_voltage_level_with_region = get_relevant_voltage_levels(network=net, network_masks=network_masks)
     # net.get_buses().index
@@ -699,7 +698,6 @@ def test_runtime_bus_groups_from_master_asset_topology_are_stable(
         network=net,
         slack_id=lf_result.reference_bus_id,
         importer_parameters=importer_parameters,
-        blacklisted_ids=[],
     )
 
     master_data = get_node_breaker_master_asset_topology(
@@ -787,7 +785,6 @@ def test_create_complex_grid_battery_hvdc_svc_3w_trafo_asset_topo():
         network=net,
         slack_id=lf_result.reference_bus_id,
         importer_parameters=importer_parameters,
-        blacklisted_ids=[],
     )
     relevant_voltage_level_with_region = get_relevant_voltage_levels(network=net, network_masks=network_masks)
     # net.get_buses().index =

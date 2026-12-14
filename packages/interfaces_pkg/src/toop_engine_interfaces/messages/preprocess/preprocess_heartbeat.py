@@ -75,7 +75,6 @@ ImporterStage: TypeAlias = Literal[
     "reduce_network_to_view_area",
     "get_topology_model",
     "modify_branches_over_switches",
-    "apply_cb_list",
     "cross_border_current",
     "get_masks",
     "security_analysis",

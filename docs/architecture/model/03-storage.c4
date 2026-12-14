@@ -77,8 +77,8 @@ model {
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.folder_structure 'folder_structure'
       description '
         ~35 boolean and weight masks per asset class: which branches count for
-        N-1, which are disconnectable, overload weights, TSO/DSO borders,
-        blacklists. DC preprocessing reads them for relevance, switchability
+        N-1, which are disconnectable, overload weights and TSO/DSO borders.
+        DC preprocessing reads them for relevance, switchability
         and coupler limits; only the PandaPower backend still takes its outages
         and monitored branches from the masks.
       '

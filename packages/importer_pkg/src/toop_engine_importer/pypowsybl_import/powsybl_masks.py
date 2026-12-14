@@ -248,7 +248,6 @@ def update_line_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the line masks in NetworkMasks for the given network state and import parameters.
 
@@ -261,8 +260,6 @@ def update_line_masks(
     importer_parameters: ImporterParameters
         The import parameters of the current import, containing nminus1_area, control_area,
         cutoffvoltage and border_line_weight
-    blacklisted_ids: list[str]
-        The ids of the branches that are blacklisted.
 
     Returns
     -------
@@ -308,28 +305,6 @@ def update_line_masks(
     is_disconnectable = _is_disconnectable(network=network, grid_model_id=lines_df.index.tolist())
     disconnectable_mask = control_area_mask & hv_line_mask & is_disconnectable
 
-    blacklisted_lines = lines_df.index.isin(blacklisted_ids)
-    outage_mask_before_blacklist = outage_mask.copy()
-    optimization_mask_before_blacklist = relieve_mask.copy()
-    outage_mask = outage_mask & ~blacklisted_lines
-    relieve_mask = relieve_mask & ~blacklisted_lines
-    disconnectable_mask = disconnectable_mask & ~blacklisted_lines
-
-    log_branch_mask_exclusions(
-        lines_df.index,
-        outage_mask_before_blacklist,
-        outage_mask,
-        mask_name="line_for_nminus1",
-        reason="blacklisted",
-    )
-    log_branch_mask_exclusions(
-        lines_df.index,
-        optimization_mask_before_blacklist,
-        relieve_mask,
-        mask_name="line_for_relieve",
-        reason="blacklisted",
-    )
-
     # Identify border lines inside the observed area and outside of it
     external_border_mask, _ = get_border_line_mask(
         lines_df,
@@ -341,7 +316,7 @@ def update_line_masks(
     # Lines leaving the n-1 area must not get worse, but are not healed. With border_line_factors set, limits are
     # derived from the loadflow later, so lines without limits are included as well.
     border_limits_available = lines_with_limits | (importer_parameters.area_settings.border_line_factors is not None)
-    hold_mask = external_border_mask & border_limits_available & ~blacklisted_lines
+    hold_mask = external_border_mask & border_limits_available
     optimization_mask_before_border = relieve_mask.copy()
     relieve_mask = relieve_mask & ~hold_mask
     log_branch_mask_exclusions(
@@ -363,7 +338,6 @@ def update_line_masks(
         line_for_nminus1=outage_mask,
         line_for_relieve=relieve_mask,
         line_for_hold=hold_mask,
-        line_blacklisted=blacklisted_lines,
         line_disconnectable=disconnectable_mask,
         line_tso_border=external_border_mask,
         line_overload_weight=line_overload_weight,
@@ -416,7 +390,6 @@ def update_trafo_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the trafo masks in the NetworkMasks for the given network state and import parameters.
 
@@ -428,10 +401,6 @@ def update_trafo_masks(
         The network to get the masks for.
     importer_parameters: ImporterParameters,
         The import parameters including nminus1_area, cutoff_voltage and optionally dso_trafo_factors and dso_trafo_weight
-    blacklisted_ids: list[str]
-        The ids of the branches that are blacklisted.
-        DSO border trafos are excluded from blacklisting.. This can go wrong,
-        as the genetic algorithm might decide to push power down to solve the problem.
 
     Returns
     -------
@@ -493,34 +462,7 @@ def update_trafo_masks(
         network_masks.trafo_overload_weight * importer_parameters.area_settings.dso_trafo_weight,
         network_masks.trafo_overload_weight,
     )
-    # Create blacklisted mask based on blacklisted_ids.
-    blacklisted_trafos = trafos_df.index.isin(blacklisted_ids)
-
-    disconnectable_mask = disconnectable_mask & ~blacklisted_trafos
-    control_area_hv_trafo_mask = control_area_hv_trafo_mask & ~blacklisted_trafos
-
-    outage_mask_before_blacklist = outage_mask.copy()
-    optimization_mask_before_blacklist = relieve_mask.copy()
-    outage_mask = outage_mask & ~blacklisted_trafos
-    relieve_mask = relieve_mask & ~blacklisted_trafos
-
-    log_branch_mask_exclusions(
-        trafos_df.index,
-        outage_mask_before_blacklist,
-        outage_mask,
-        mask_name="trafo_for_nminus1",
-        reason="blacklisted",
-    )
-    log_branch_mask_exclusions(
-        trafos_df.index,
-        optimization_mask_before_blacklist,
-        relieve_mask,
-        mask_name="trafo_for_relieve",
-        reason="blacklisted",
-    )
-
     # DSO trafos (only one side at or above the cutoff voltage) must not get worse, but are not healed.
-    # They are exempt from the blacklist, as the genetic algorithm might otherwise push power down to the DSO.
     dso_limits_available = trafos_with_limits | (importer_parameters.area_settings.dso_trafo_factors is not None)
     hold_mask = trafo_dso_border & dso_limits_available
     optimization_mask_before_border = relieve_mask.copy()
@@ -538,7 +480,6 @@ def update_trafo_masks(
         trafo_for_nminus1=outage_mask,
         trafo_for_relieve=relieve_mask,
         trafo_for_hold=hold_mask,
-        trafo_blacklisted=blacklisted_trafos,
         trafo_dso_border=trafo_dso_border,
         trafo_overload_weight=trafo_overload_weight,
         trafo_disconnectable=disconnectable_mask,
@@ -550,7 +491,6 @@ def update_bus_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the bus masks for the network.
 
@@ -562,8 +502,6 @@ def update_bus_masks(
         The network to get the masks for.
     importer_parameters: ImporterParameters
         The import parameters including control_area and cutoff_voltage
-    blacklisted_ids: list[str]
-        Blacklisted ids that should be excluded from relevant_subs when they match station/voltage-level ids.
 
     Returns
     -------
@@ -581,9 +519,6 @@ def update_bus_masks(
             relevant_station_rules=importer_parameters.relevant_station_rules,
         )
     )
-    # Stations are blacklisted by voltage level id or by the bus name without its "_<n>" suffix
-    substation_ids = buses["voltage_level_id"].values
-    bus_name_stems = buses["name"].str[:-2].values
     busbar_area_mask = get_mask_for_area_codes(
         network, busbar_sections, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
@@ -601,11 +536,6 @@ def update_bus_masks(
             .to_numpy(dtype=bool)
         )
 
-    blacklisted_substations = np.isin(substation_ids, blacklisted_ids) | np.isin(bus_name_stems, blacklisted_ids)
-    relevant_subs = relevant_subs & ~blacklisted_substations
-    busbar_blacklisted = pd.Series(blacklisted_substations, index=buses.index).reindex(busbar_sections["bus_id"])
-    busbar_for_nminus1 = np.logical_and(busbar_for_nminus1, ~busbar_blacklisted.fillna(False).to_numpy(dtype=bool))
-
     return replace(
         network_masks,
         relevant_subs=relevant_subs,
@@ -617,7 +547,6 @@ def update_tie_and_dangling_line_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the dangling line and tie line masks in the NetworkMasks for the given network and import parameters.
 
@@ -632,8 +561,6 @@ def update_tie_and_dangling_line_masks(
         The network to get the masks for.
     importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage and border_line_weight
-    blacklisted_ids: list[str]
-        The ids that should be excluded from masks.
 
     Returns
     -------
@@ -679,31 +606,6 @@ def update_tie_and_dangling_line_masks(
         network_masks.tie_line_overload_weight,
     )
 
-    blacklisted_dangling = dangling_lines_df.index.isin(blacklisted_ids)
-    blacklisted_tie_lines = tie_line_df.index.isin(blacklisted_ids)
-
-    boundary_line_for_nminus1 = boundary_line_for_nminus1 & ~blacklisted_dangling
-    tie_line_for_nminus1_before_blacklist = tie_line_for_nminus1.copy()
-    tie_line_for_relieve_before_blacklist = tie_line_for_relieve.copy()
-    tie_line_for_nminus1 = tie_line_for_nminus1 & ~blacklisted_tie_lines
-    tie_line_for_relieve = tie_line_for_relieve & ~blacklisted_tie_lines
-    tie_line_tso_border = tie_line_tso_border & ~blacklisted_tie_lines
-
-    log_branch_mask_exclusions(
-        tie_line_df.index,
-        tie_line_for_nminus1_before_blacklist,
-        tie_line_for_nminus1,
-        mask_name="tie_line_for_nminus1",
-        reason="blacklisted",
-    )
-    log_branch_mask_exclusions(
-        tie_line_df.index,
-        tie_line_for_relieve_before_blacklist,
-        tie_line_for_relieve,
-        mask_name="tie_line_for_relieve",
-        reason="blacklisted",
-    )
-
     # Tie lines are border lines and must not get worse, but are not healed
     border_limits_available = tie_lines_with_limits | (importer_parameters.area_settings.border_line_factors is not None)
     tie_line_for_hold = tie_line_tso_border & border_limits_available
@@ -732,7 +634,6 @@ def update_load_and_generation_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the load and generation masks.
 
@@ -744,8 +645,6 @@ def update_load_and_generation_masks(
         The network to get the masks for.
     importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage
-    blacklisted_ids: list[str]
-        The ids that should be excluded from masks.
 
     Returns
     -------
@@ -773,12 +672,6 @@ def update_load_and_generation_masks(
         network, load_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
-    blacklisted_generators = generators_df.index.isin(blacklisted_ids)
-    blacklisted_loads = load_df.index.isin(blacklisted_ids)
-
-    generator_nminus1_mask = generator_nminus1_mask & ~blacklisted_generators
-    load_nminus1_mask = load_nminus1_mask & ~blacklisted_loads
-
     return replace(
         network_masks,
         generator_for_nminus1=generator_nminus1_mask,
@@ -790,7 +683,6 @@ def update_switch_masks(
     network_masks: NetworkMasks,
     network: Network,
     importer_parameters: ImporterParameters,
-    blacklisted_ids: list[str],
 ) -> NetworkMasks:
     """Update the switch masks.
 
@@ -805,8 +697,6 @@ def update_switch_masks(
         The network to get the masks for.
     importer_parameters: ImporterParameters
         The import parameters including nminus1_area and cutoff_voltage
-    blacklisted_ids: list[str]
-        The ids that should be excluded from masks.
 
     Returns
     -------
@@ -824,8 +714,7 @@ def update_switch_masks(
         network, switch_df, importer_parameters.area_settings.nminus1_area, "voltage_level_id"
     )
 
-    blacklisted_switches = switch_df.index.isin(blacklisted_ids)
-    relieve_mask = nminus1_area_mask & switch_hv_mask & switch_with_limits & ~blacklisted_switches
+    relieve_mask = nminus1_area_mask & switch_hv_mask & switch_with_limits
 
     return replace(
         network_masks,
@@ -839,7 +728,6 @@ def make_masks(
     slack_id: str,
     importer_parameters: ImporterParameters,
     filesystem: AbstractFileSystem = None,
-    blacklisted_ids: list[str] | None = None,
 ) -> NetworkMasks:
     """Create all masks for the network, depending on the import parameters.
 
@@ -854,8 +742,6 @@ def make_masks(
         Optional: border_line_factors, border_line_weight, dso_trafo_factors, dso_trafo_weight
     filesystem: AbstractFileSystem
         The filesystem to use for loading the contingency lists from. If not provided, the local filesystem is used.
-    blacklisted_ids: list[str] | None
-        The ids of the branche that are blacklisted.
 
     Returns
     -------
@@ -864,31 +750,14 @@ def make_masks(
     """
     if filesystem is None:
         filesystem = LocalFileSystem()
-    if blacklisted_ids is None:
-        blacklisted_ids = []
     default_masks = create_default_network_masks(network)
 
-    network_masks = update_line_masks(
-        default_masks,
-        network,
-        importer_parameters,
-        blacklisted_ids,
-    )
-    network_masks = update_trafo_masks(
-        network_masks,
-        network,
-        importer_parameters,
-        blacklisted_ids,
-    )
-    network_masks = update_tie_and_dangling_line_masks(network_masks, network, importer_parameters, blacklisted_ids)
-    network_masks = update_load_and_generation_masks(network_masks, network, importer_parameters, blacklisted_ids)
-    network_masks = update_switch_masks(network_masks, network, importer_parameters, blacklisted_ids)
-    network_masks = update_bus_masks(
-        network_masks,
-        network,
-        importer_parameters,
-        blacklisted_ids,
-    )
+    network_masks = update_line_masks(default_masks, network, importer_parameters)
+    network_masks = update_trafo_masks(network_masks, network, importer_parameters)
+    network_masks = update_tie_and_dangling_line_masks(network_masks, network, importer_parameters)
+    network_masks = update_load_and_generation_masks(network_masks, network, importer_parameters)
+    network_masks = update_switch_masks(network_masks, network, importer_parameters)
+    network_masks = update_bus_masks(network_masks, network, importer_parameters)
     network_masks = remove_slack_from_relevant_subs(network_masks, network, slack_id=slack_id)
 
     if importer_parameters.contingency_list_file is not None:

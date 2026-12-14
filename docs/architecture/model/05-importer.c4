@@ -60,10 +60,6 @@ model {
             well, so the input definition takes precedence over the areas.
           '
         }
-        whitelists = component 'apply_ignore_list' {
-          link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.network_analysis.apply_ignore_list 'apply_ignore_list'
-          description 'Read the ignore list, whose elements and stations the masks exclude.'
-        }
         convergingParams = component 'find_converging_loadflow_params' {
           link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.preprocessing.find_converging_loadflow_params 'find_converging_loadflow_params'
           description '

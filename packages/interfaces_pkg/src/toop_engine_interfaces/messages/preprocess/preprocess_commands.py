@@ -23,6 +23,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     Tag,
+    field_validator,
     model_validator,
 )
 from toop_engine_interfaces.types import LimitCase
@@ -269,13 +270,26 @@ class BaseImporterParameters(BaseModel):
     """Deprecated. Retained for backward compatibility and ignored; the import does not depend on the grid format."""
 
     ignore_list_file: Optional[Path] = None
-    """The path to the ignore lists if present
+    """Deprecated. Retained for backward compatibility and ignored."""
 
-    A csv file with the following columns:
-    grid_model_id, reason
+    @field_validator("ignore_list_file")
+    @classmethod
+    def warn_ignore_list_file_deprecated(cls, value: Optional[Path]) -> Optional[Path]:
+        """Warn that a given ignore list is not applied.
 
-    The implementation is expected to ignore all elements that are in the ignore list.
-    """
+        Parameters
+        ----------
+        value : Optional[Path]
+            The given ignore list file.
+
+        Returns
+        -------
+        Optional[Path]
+            The unchanged value.
+        """
+        if value is not None:
+            warnings.warn("ignore_list_file is deprecated and ignored", DeprecationWarning, stacklevel=2)
+        return value
 
     select_by_voltage_level_id_list: Optional[list[str]] = None
     """If given, only the pypowsybl voltage_level_id in this list will be imported as a splittable,

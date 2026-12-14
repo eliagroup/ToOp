@@ -608,12 +608,6 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
             extra_voltage_level_ids=get_input_nminus1_definition_voltage_level_ids(network, input_nminus1_definition),
         )
 
-    status_update_fn("apply_cb_list", "Applying the ignore list")
-    statistics = network_analysis.apply_ignore_list(
-        statistics=statistics,
-        ignore_list_file=importer_parameters.ignore_list_file,
-        filesystem=unprocessed_gridfile_fs,
-    )
     status_update_fn("modify_branches_over_switches", "Removing branches across switches")
     branches_across_switch = network_analysis.remove_branches_across_switch(network)
     statistics.import_result.n_branch_across_switch = len(branches_across_switch)
@@ -941,7 +935,6 @@ def get_network_masks(
         network=network,
         slack_id=slack_id,
         importer_parameters=importer_parameters,
-        blacklisted_ids=statistics.id_lists.get("black_list", []),
         filesystem=filesystem,
     )
     fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=network_masks)

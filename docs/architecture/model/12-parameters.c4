@@ -42,11 +42,12 @@ model {
           the set of switchable substations.
         '
       }
-      pLists = schema 'Ignore list and station selection' {
+      pLists = schema 'Station selection' {
         link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.BaseImporterParameters 'BaseImporterParameters'
         description '
-          ignore_list_file and select_by_voltage_level_id_list. Operator overrides on top of the
-          area rules, applied during importer preprocessing.
+          select_by_voltage_level_id_list. Operator override on top of the
+          area rules, applied during importer preprocessing. ignore_list_file is
+          deprecated and ignored.
         '
       }
       pContingencies = schema 'Contingency list' {

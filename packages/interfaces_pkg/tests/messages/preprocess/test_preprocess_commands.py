@@ -216,6 +216,18 @@ def test_start_preprocessing_command_rejects_ucte_data_type() -> None:
         )
 
 
+def test_importer_parameters_warn_ignore_list_file_deprecated_when_given() -> None:
+    with pytest.warns(DeprecationWarning, match="ignore_list_file is deprecated and ignored"):
+        parameters = ImporterParameters(
+            data_folder=Path("/some/path"),
+            grid_model_file=Path("/some/grid.xiidm"),
+            area_settings=AreaSettings(control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
+            ignore_list_file=Path("/some/ignore_list.csv"),
+        )
+
+    assert parameters.ignore_list_file == Path("/some/ignore_list.csv")
+
+
 def test_shutdown_command():
     command = ShutdownCommand(exit_code=0)
     assert command.exit_code == 0

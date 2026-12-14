@@ -30,7 +30,6 @@ PreProcessingIds: TypeAlias = Literal[
     "switch_for_nminus1",
     "line_disconnectable",
     "trafo_disconnectable",
-    "black_list",
 ]
 
 
@@ -41,8 +40,7 @@ class PreProcessingStatistics(BaseModel):
     """ Contains the ids of the N-1 analysis, border line currents and CB lists.
     keys: relevant_subs, line_for_nminus1, trafo_for_nminus1,
             tie_line_for_nminus1, boundary_line_for_nminus1, generator_for_nminus1,
-          load_for_nminus1, switches_for_nminus1
-    black_list"""
+          load_for_nminus1, switches_for_nminus1"""
 
     import_result: ImportResult
     """ Statistics and results from an import process."""
@@ -52,7 +50,7 @@ class PreProcessingStatistics(BaseModel):
 
     network_changes: dict[str, Any] = Field(default_factory=dict)
     """ Contains the statistics of the changes made to the network.
-    keys: black_list
+    keys: branches_across_switch
     """
 
     import_parameter: Optional[AnyImporterParameters] = None

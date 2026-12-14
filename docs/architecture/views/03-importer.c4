@@ -96,7 +96,6 @@ views {
       toop.importer.importStage.inputValidation,
       toop.importer.importStage.trafoConversion,
       toop.importer.importStage.networkReduction,
-      toop.importer.importStage.whitelists,
       toop.importer.importStage.convergingParams,
       toop.importer.importStage.networkMasks,
       toop.importer.importStage.nminus1Definition,

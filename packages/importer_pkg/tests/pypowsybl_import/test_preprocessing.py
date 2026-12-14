@@ -13,7 +13,6 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
-import pandapower as pp
 import pandas as pd
 import polars as pl
 import pypowsybl
@@ -27,7 +26,6 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_powsybl_loadflow_parameters, get_single_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs, save_lf_params_to_fs
 from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id
-from toop_engine_importer.pandapower_import.preprocessing import modify_constan_z_load
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
 from toop_engine_importer.pypowsybl_import.contingency_from_file import (
     get_all_element_names,
@@ -929,86 +927,9 @@ def test_import_grid_with_security_analysis_node_breaker_with_svc(
     # make sure the dc solver does not crash with the svc
     info, _, _ = load_grid(
         data_folder_dirfs=DirFileSystem(str(import_result.data_folder)),
-        pandapower=False,
         parameters=PreprocessParameters(),
     )
     assert isinstance(info, DynamicInformationStats)
-
-
-def test_modify_constan_z_load():
-    # Create a simple pandapower network
-    net = pp.create_empty_network()
-
-    # Add some buses
-    b1 = pp.create_bus(net, vn_kv=20)
-    b2 = pp.create_bus(net, vn_kv=0.4)
-
-    # Add loads with voltage-dependent active and reactive shares.
-    pp.create_load(net, bus=b1, p_mw=0.1, q_mvar=0.05, const_z_p_percent=100.0, const_z_q_percent=100.0)
-    pp.create_load(net, bus=b2, p_mw=0.2, q_mvar=0.1, const_z_p_percent=50.0, const_z_q_percent=50.0)
-
-    # Modify constant z load
-    modify_constan_z_load(net, value=0.0)
-
-    # Check if the load with const_z_percent = 100.0 is modified
-    assert (
-        net.load.loc[np.isclose(net.load["const_z_p_percent"], 0.0) & np.isclose(net.load["const_z_q_percent"], 0.0)].shape[
-            0
-        ]
-        == 1
-    )
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 100.0) & np.isclose(net.load["const_z_q_percent"], 100.0)
-        ].shape[0]
-        == 0
-    )
-
-    # Check if the load with const_z_percent != 100.0 is not modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 50.0) & np.isclose(net.load["const_z_q_percent"], 50.0)
-        ].shape[0]
-        == 1
-    )
-
-
-def test_modify_constan_z_load_with_different_value():
-    # Create a simple pandapower network
-    net = pp.create_empty_network()
-
-    # Add some buses
-    b1 = pp.create_bus(net, vn_kv=20)
-    b2 = pp.create_bus(net, vn_kv=0.4)
-
-    # Add loads with voltage-dependent active and reactive shares.
-    pp.create_load(net, bus=b1, p_mw=0.1, q_mvar=0.05, const_z_p_percent=100.0, const_z_q_percent=100.0)
-    pp.create_load(net, bus=b2, p_mw=0.2, q_mvar=0.1, const_z_p_percent=50.0, const_z_q_percent=50.0)
-
-    # Modify constant z load
-    modify_constan_z_load(net, value=75.0)
-
-    # Check if the load with const_z_percent = 100.0 is modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 75.0) & np.isclose(net.load["const_z_q_percent"], 75.0)
-        ].shape[0]
-        == 1
-    )
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 100.0) & np.isclose(net.load["const_z_q_percent"], 100.0)
-        ].shape[0]
-        == 0
-    )
-
-    # Check if the load with const_z_percent != 100.0 is not modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 50.0) & np.isclose(net.load["const_z_q_percent"], 50.0)
-        ].shape[0]
-        == 1
-    )
 
 
 def test_create_nminus1_definition_from_masks_basic(ucte_file):

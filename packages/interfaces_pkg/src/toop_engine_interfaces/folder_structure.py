@@ -16,7 +16,6 @@ from beartype.typing import Final
 
 PREPROCESSING_PATHS: Final[dict[str, str]] = {
     "grid_file_path_powsybl": "grid.xiidm",
-    "grid_file_path_pandapower": "grid.json",
     "masks_path": "masks",
     "static_information_file_path": "static_information.hdf5",
     "importer_auxiliary_file_path": "importer_auxiliary_data.json",
@@ -30,7 +29,6 @@ PREPROCESSING_PATHS: Final[dict[str, str]] = {
     "original_gridfile_path": "initial_topology/original_gridfile",
     "logs_path": "logs",
     "start_datetime_info_file_path": "logs/start_datetime.info",
-    "chronics_path": "chronics",
     "action_set_file_path": "action_set.json",
     "action_set_diff_path": "action_set_diffs.hdf5",
     "nminus1_definition_file_path": "nminus1_definition.json",
@@ -74,12 +72,6 @@ NETWORK_MASK_NAMES: Final[dict[str, str]] = {
     "trafo_dso_border": "trafo_dso_border.npy",
     "trafo_n0_n1_max_diff_factor": "trafo_n0_n1_max_diff_factor.npy",
     "trafo_blacklisted": "trafo_blacklisted.npy",
-    "trafo3w_for_nminus1": "trafo3w_for_nminus1.npy",
-    "trafo3w_for_relieve": "trafo3w_for_relieve.npy",
-    "trafo3w_for_hold": "trafo3w_for_hold.npy",
-    "trafo3w_overload_weight": "trafo3w_overload_weight.npy",
-    "trafo3w_disconnectable": "trafo3w_disconnectable.npy",
-    "trafo3w_n0_n1_max_diff_factor": "trafo3w_n0_n1_max_diff_factor.npy",
     "tie_line_for_relieve": "tie_line_for_relieve.npy",
     "tie_line_for_hold": "tie_line_for_hold.npy",
     "tie_line_for_nminus1": "tie_line_for_nminus1.npy",
@@ -93,7 +85,6 @@ NETWORK_MASK_NAMES: Final[dict[str, str]] = {
     "switch_for_relieve": "switch_for_relieve.npy",
     "switch_for_hold": "switch_for_hold.npy",
     "cross_coupler_limits": "cross_coupler_limits.npy",
-    "sgen_for_nminus1": "sgen_for_nminus1.npy",
     "busbar_for_nminus1": "busbar_for_nminus1.npy",
 }
 
@@ -105,11 +96,4 @@ OUTPUT_FILE_NAMES: Final[dict[str, str]] = {
     "loadflows_dc": "loadflows_dc.hdf5",
     "loadflows_ac_cross_coupler": "loadflows_ac_cross_coupler.hdf5",
     "loadflows_dc_cross_coupler": "loadflows_dc_cross_coupler.hdf5",
-}
-
-CHRONICS_FILE_NAMES: Final[dict[str, str]] = {
-    "load_p": "load_p.npy",
-    "gen_p": "gen_p.npy",
-    "sgen_p": "sgen_p.npy",
-    "dcline_p": "dcline_p.npy",
 }

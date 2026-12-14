@@ -249,7 +249,6 @@ def test_run_task_process_with_imported_busbar_outages(tmp_path: Path) -> None:
         importer_parameters=importer_parameters,
         data_folder=data_folder,
         preprocessing_parameters=preprocessing_parameters,
-        is_pandapower_net=False,
     )
 
     assert (

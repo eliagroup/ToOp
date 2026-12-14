@@ -1,11 +1,10 @@
 [project]
 name = "toop_engine_grid_helpers"
 dynamic = ["version", "dependencies"]
-description = "Helper functions for pandapower and pypowsybl"
+description = "Helper functions for pypowsybl"
 
 readme = "README.md"
 keywords = [
-    "pandapower helpers",
     "powsybl helpers",
     "example grids",
     "single line diagram",
@@ -53,7 +52,6 @@ source = "uv-dynamic-versioning"
 
 [project.optional-dependencies]
 pypowsybl = ["pypowsybl>=1.15.0"]
-pandapower = ["pandapower>=3.4.0", "lxml>=5.0.0"]
 
 [dependency-groups]
 dev = [
@@ -78,7 +76,6 @@ dev = [
     "pypowsybl-jupyter>=1.0.0",
     "docker>=7.1.0",
     "matpowercaseframes>=1.1.4",
-    "numba>=0.60.0",
 ]
 
 [tool.pytest_env]

@@ -10,7 +10,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-import pandapower
 import pandas as pd
 import pypowsybl
 from beartype.typing import Optional
@@ -23,7 +22,6 @@ from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     get_bus_breaker_master_asset_topology,
     materialize_runtime_bus_groups_from_network_state,
 )
-from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_pandapower_net_for_powsybl
 from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import get_node_breaker_master_asset_topology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology
 from toop_engine_interfaces.folder_structure import NETWORK_MASK_NAMES, PREPROCESSING_PATHS
@@ -853,34 +851,6 @@ def basic_node_breaker_network_powsybl_v2() -> Network:
     )
     net.create_operational_limits(limits)
     net.update_switches(id="VL5_BREAKER", open=True)
-
-    return net
-
-
-def powsybl_case9241() -> pypowsybl.network.Network:
-    """Load the Powsybl case9241 grid.
-
-    Returns
-    -------
-    pypowsybl.network.Network
-        The loaded Powsybl pegase case9241 network.
-    """
-    pandapower_net = pandapower.networks.case9241pegase()
-    net = load_pandapower_net_for_powsybl(pandapower_net, check_trafo_resistance=False)
-
-    return net
-
-
-def powsybl_case1354() -> pypowsybl.network.Network:
-    """Load the Powsybl case1354 grid.
-
-    Returns
-    -------
-    pypowsybl.network.Network
-        The loaded Powsybl pegase case1354 network.
-    """
-    pandapower_net = pandapower.networks.case1354pegase()
-    net = load_pandapower_net_for_powsybl(pandapower_net, check_trafo_resistance=False)
 
     return net
 

@@ -10,13 +10,11 @@ import os
 import shutil
 import time
 import uuid
-from copy import deepcopy
 from pathlib import Path
 
 import docker
 import networkx as nx
 import numpy as np
-import pandapower as pp
 import pandas as pd
 import pandera
 import pypowsybl
@@ -30,9 +28,6 @@ from toop_engine_grid_helpers.network_graph.data_classes import BranchSchema, Ne
 from toop_engine_grid_helpers.network_graph.default_filter_strategy import run_default_filter_strategy
 from toop_engine_grid_helpers.network_graph.network_graph import generate_graph
 from toop_engine_grid_helpers.network_graph.network_graph_data import add_graph_specific_data, remove_helper_branches
-from toop_engine_grid_helpers.pandapower.example_grids import (
-    example_multivoltage_cross_coupler,
-)
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     basic_node_breaker_network_powsybl_v2,
@@ -47,7 +42,6 @@ from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import (
     get_node_breaker_topology_graph,
     node_breaker_topology_to_graph_data,
 )
-from toop_engine_importer.pandapower_import import add_substation_column_to_bus
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
@@ -328,8 +322,8 @@ def _imported_ucte_file_data_folder(tmp_path_factory: pytest.TempPathFactory, uc
             border_line_factors=None,
         ),
     )
-    tmp_grid_file_path_pandapower = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    tmp_grid_file_path_pandapower.parent.mkdir(parents=True, exist_ok=True)
+    tmp_grid_file_path = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    tmp_grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     # network, network_masks, statistics = network_analysis.import_grid_with_security_analysis(file, black_white_list_path, output_folder, white_list=True, black_list=True, cross_border_current=False)
     preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
     return tmp_path
@@ -397,74 +391,6 @@ def limit_update_input() -> tuple[pd.DataFrame, LimitAdjustmentParameters, powsy
     true_masks = {key: np.array([True]) for key in powsybl_masks.NetworkMasks.__annotations__.keys()}
     network_masks = powsybl_masks.NetworkMasks(**true_masks)
     return branch_df, limit_parameters, network_masks
-
-
-@pytest.fixture(scope="session")
-def _pp_network_w_switches() -> pp.pandapowerNet:
-    # https://github.com/e2nIEE/pandapower/blob/develop/tutorials/create_advanced.ipynb
-    net = pp.networks.example_multivoltage()
-    net.trafo["tap_dependent_impedance"] = False
-    add_substation_column_to_bus(net, substation_col="substat", get_name_col="name", only_closed_switches=True)
-    return net
-
-
-@pytest.fixture
-def pp_network_w_switches(_pp_network_w_switches: pp.pandapowerNet) -> pp.pandapowerNet:
-    return deepcopy(_pp_network_w_switches)
-
-
-@pytest.fixture(scope="session")
-def _pp_network_w_switches_open_coupler() -> pp.pandapowerNet:
-    # https://github.com/e2nIEE/pandapower/blob/develop/tutorials/create_advanced.ipynb
-    net = pp.networks.example_multivoltage()
-    add_substation_column_to_bus(net, substation_col="substat", get_name_col="name", only_closed_switches=True)
-    net.switch.loc[14, "closed"] = False
-    return net
-
-
-@pytest.fixture
-def pp_network_w_switches_open_coupler(_pp_network_w_switches_open_coupler: pp.pandapowerNet) -> pp.pandapowerNet:
-    return deepcopy(_pp_network_w_switches_open_coupler)
-
-
-@pytest.fixture(scope="session")
-def _pp_network_w_switches_parallel_coupler() -> pp.pandapowerNet:
-    # https://github.com/e2nIEE/pandapower/blob/develop/tutorials/create_advanced.ipynb
-    net = pp.networks.example_multivoltage()
-    add_substation_column_to_bus(net, substation_col="substat", get_name_col="name", only_closed_switches=True)
-    id_max = net.switch.index.max()
-    second_busbar_coupler = net.switch.loc[[0, 1, 14]]
-    second_busbar_coupler["index"] = [id_max + 1, id_max + 2, id_max + 3]
-    second_busbar_coupler.set_index("index", inplace=True, drop=True)
-    net.switch = pd.concat([net.switch, second_busbar_coupler])
-    pp.create_bus(net, name="test_node", vn_kv=110, type="b")  # id = 57
-    pp.create_bus(net, name="test_node", vn_kv=110, type="b")  # id = 58
-    net.switch.loc[id_max + 1, "element"] = 57
-    net.switch.loc[id_max + 2, "element"] = 58
-    net.switch.loc[id_max + 3, "element"] = 58
-    net.switch.loc[id_max + 3, "bus"] = 57
-    return net
-
-
-@pytest.fixture
-def pp_network_w_switches_parallel_coupler(_pp_network_w_switches_parallel_coupler: pp.pandapowerNet) -> pp.pandapowerNet:
-    return deepcopy(_pp_network_w_switches_parallel_coupler)
-
-
-@pytest.fixture(scope="session")
-def _net_multivoltage_cross_coupler() -> pp.pandapowerNet:
-    net = example_multivoltage_cross_coupler()
-    add_substation_column_to_bus(net, substation_col="substat", get_name_col="name", only_closed_switches=False)
-    net.bus["Busbar_id"] = ""
-    net.bus["Busbar_name"] = ""
-    net.bus.loc[net.bus["type"] == "b", "Busbar_id"] = net.bus["name"]
-    net.bus.loc[net.bus["type"] == "b", "Busbar_name"] = net.bus["name"]
-    return net
-
-
-@pytest.fixture
-def net_multivoltage_cross_coupler(_net_multivoltage_cross_coupler: pp.pandapowerNet) -> pp.pandapowerNet:
-    return deepcopy(_net_multivoltage_cross_coupler)
 
 
 @pytest.fixture(scope="session")

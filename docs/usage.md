@@ -3,18 +3,18 @@
 ## Overview
 There are 6 packages:
 
-1. [Importer](./importer/intro.md): This packages handles grid import and additional data files necessary to perform topology optimization. It relies on the packages `PandaPower` and `PyPowsybl` for grid import, which we refer to as *backends*.
+1. [Importer](./importer/intro.md): This packages handles grid import and additional data files necessary to perform topology optimization. It relies on `PyPowsybl` for grid import, which we refer to as the *backend*.
 2. [DC Solver](./dc_solver/intro.md): This packages implements an accelerated DC loadflow solver with GPU support.
 3. [Topology Optimizer](./topology_optimizer/intro.md): This package implements a topology optimizer for electrical transmission grids.
 It uses multi-objective optimization to determine reconfigurations of substations that reduce for example line overloads.
 4. [Interfaces](./interfaces/intro.md): This package provides a set of abstractions and adapters to enable interoperability between different grid modeling tools and data formats.
-5. [Grid Helpers](./grid_helpers/intro.md): Contains several helping functions to streamline the use of both backends for grid importing.
-6. [Contingency  Analysis](./contingency_analysis/intro.md): Allows to run post-optimization evaluation of topologies by passing them back to the backends (`PandaPower` and `PyPowsybl`)
+5. [Grid Helpers](./grid_helpers/intro.md): Contains helper functions for working with PyPowSyBl grids during import.
+6. [Contingency  Analysis](./contingency_analysis/intro.md): Allows to run post-optimization evaluation of topologies by passing them back to `PyPowsybl`
 
 ToOp delivers as an output AC validated Optimization results in the form of:
 
-- The changes needed to get from the base grid to the optimized topology. As a Diff (e.g. dgs format) or a full Grid (e.g. Pandapower or PyPowSyBl)
-- PyPowSyBl only: Two sets of Single Line Diagrams (SLD). The Layout of the Substation before and after the Split.
+- The changes needed to get from the base grid to the optimized topology. As a Diff (e.g. dgs format) or a full PyPowSyBl Grid
+- Two sets of Single Line Diagrams (SLD). The Layout of the Substation before and after the Split.
 - AC and DC load-flow tables before and after the split.
 - A map elites repertoire for AC and DC, with the best topologies picked by the optimizer.
 

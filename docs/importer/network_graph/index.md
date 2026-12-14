@@ -27,9 +27,7 @@ The data classes for the Network Graph:
      - **[`SwitchSchema`][toop_engine_grid_helpers.network_graph.SwitchSchema]**: This is core information. If no switches are present, the mapping will do nothing.
        [`SWITCH_TYPES`][toop_engine_grid_helpers.network_graph.SWITCH_TYPES]: "DISCONNECTOR" (Power Switch), "BREAKER" (Non Power Switch)
      - **[`BranchSchema`][toop_engine_grid_helpers.network_graph.BranchSchema]**: Optional. If only a substation is represented, a branch would be represented in the [`NodeAssetSchema`][toop_engine_grid_helpers.network_graph.NodeAssetSchema] at the outer edge of the network.
-       [`BRANCH_TYPES`][toop_engine_grid_helpers.network_graph.BRANCH_TYPES] depend on the framework you use.
-       [`BRANCH_TYPES_POWSYBL`][toop_engine_grid_helpers.network_graph.BRANCH_TYPES_POWSYBL]: "LINE", "TWO_WINDING_TRANSFORMER", "PHASE_SHIFTER", "TWO_WINDING_TRANSFORMER_WITH_TAP_CHANGER", "THREE_WINDINGS_TRANSFORMER",
-       [`BRANCH_TYPES_PANDAPOWER`][toop_engine_grid_helpers.network_graph.BRANCH_TYPES_PANDAPOWER]: "line", "trafo", "trafo3w", "dcline", "tcsc", "impedance"
+       [`BRANCH_TYPES`][toop_engine_grid_helpers.network_graph.BRANCH_TYPES]: "LINE", "TWO_WINDING_TRANSFORMER", "PHASE_SHIFTER", "TWO_WINDING_TRANSFORMER_WITH_TAP_CHANGER", "THREE_WINDINGS_TRANSFORMER"
      - **[`NodeAssetSchema`][toop_engine_grid_helpers.network_graph.NodeAssetSchema]**: Optional. Mainly used to represent node assets like generators, loads, etc. It can also be used to represent border lines of the network (either of a substation or a line leaving the network).
      - **[`HelperBranchSchema`][toop_engine_grid_helpers.network_graph.HelperBranchSchema]**: A concept mainly introduced to support the exact layout of `powsybl.net.get_node_breaker_topology(substation_info.voltage_level_id)`. For example, a `BusbarSection` in the powsybl NodeBreakerTopology is a dead-end node. The true connection hub is a helper node, where all switches are connected (again with a helper node in between).
 
@@ -38,8 +36,7 @@ The data classes for the Network Graph:
 
 ## Workflow: From a Grid Model to the Asset Topology
 
-1. **Extract the Grid or a Station into the NetworkGraphData Format:**
-  - [`pandapower_network_to_graph`][toop_engine_importer.network_graph.get_network_graph]
+1. **Extract a Station into the NetworkGraphData Format:**
   - [`powsybl_station_to_graph`][toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_node_breaker_topology_graph]
 
 2. **Enrich NetworkGraphData with Generic Data:**
@@ -51,7 +48,6 @@ The data classes for the Network Graph:
 
 3. **Generate the Graph:**
   A `networkx.Graph` is generated based on the [`NetworkGraphData`][toop_engine_grid_helpers.network_graph.NetworkGraphData] class. [`BusbarConnectionInfo`][toop_engine_grid_helpers.network_graph.BusbarConnectionInfo] (node only) and [`EdgeConnectionInfo`][toop_engine_grid_helpers.network_graph.EdgeConnectionInfo] (edge only) are initialized for all elements.
-   - Add a Substation ID if missing (pandapower has no substation logic, but CGMES import does).
 
 4. **Run [`run_default_filter_strategy`][toop_engine_grid_helpers.network_graph.run_default_filter_strategy]:**
    Here the mapping logic is implemented. The order of these steps is important, as there are dependencies between the steps.

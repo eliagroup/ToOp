@@ -230,11 +230,11 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   | Good | Not good |
   | --- | --- |
-  | `test_screening_is_skipped_when_the_basecase_did_not_converge` | `test_main` |
+  | `test_get_busbar_bus_breaker_buses_maps_branch_ends_to_their_busbar` | `test_main` |
   | `test_update_static_information_removes_busbar_data_when_disabled` | `test_preprocess_net_step1` |
   | | `test_switching_tables_V2` |
 
-  See `contingency_analysis_pkg/tests/pandapower/cascade/test_basecase_screen.py` and
+  See `contingency_analysis_pkg/tests/powsybl/test_ca_powsybl_helpers.py` and
   `topology_optimizer_pkg/tests/dc/genetic_functions/test_initialization.py` for the style we want.
 - **Assert values.** A test must fail when the behaviour breaks. `assert True`, `assert result is not None` on its own,
   or "it did not raise" are not tests. Compare against expected numbers, shapes, ids or a reference implementation
@@ -251,20 +251,20 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   ```python
   @pytest.fixture(scope="session")
-  def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-      tmp_path = tmp_path_factory.mktemp("case14")
-      case14_pandapower(tmp_path)
-      return tmp_path
+  def _powsybl_case57_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+      temp_dir = tmp_path_factory.mktemp("powsybl_case57")
+      case57_data_powsybl(temp_dir)
+      return temp_dir
 
 
   @pytest.fixture
-  def case14_data_folder(_case14_data_folder: Path, tmp_path: Path) -> Path:
-      shutil.copytree(_case14_data_folder, tmp_path, dirs_exist_ok=True)
+  def powsybl_case57_folder(_powsybl_case57_folder: Path, tmp_path: Path) -> Path:
+      shutil.copytree(_powsybl_case57_folder, tmp_path, dirs_exist_ok=True)
       return tmp_path
   ```
 
 - **Smallest grid that shows the behaviour.** Use case14 or a synthetic network before case57, Oberrhein or real UCTE/CGMES data.
-- Fixture names describe content (`case14_data_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
+- Fixture names describe content (`powsybl_case57_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
 
 ### Cost tiers and the development loop
 
@@ -279,7 +279,7 @@ Know what a test costs before you add it:
 - **Pure unit tests** (plain functions, small arrays, case14) should run in well under a second. Prefer this tier.
 - **JAX tests** pay compilation on first call. Reuse compiled shapes and avoid parametrizing over many shapes.
   Set `JAX_PLATFORMS=cpu` without a GPU.
-- **Service tests** need Docker (Kafka, Ray). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
+- **Service tests** need Docker (Kafka). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
 - Give slow tests an explicit `@pytest.mark.timeout(...)`.
 
 Coverage must stay above 90% (`.coveragerc`). Treat it as a signal for untested behaviour, not as a target to hit with

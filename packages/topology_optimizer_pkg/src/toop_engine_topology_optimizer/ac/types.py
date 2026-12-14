@@ -12,17 +12,16 @@ from dataclasses import dataclass
 from beartype.typing import Callable, Optional, TypeAlias
 from numpy.random import Generator as Rng
 from sqlmodel import Session
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
+from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.lf_service.loadflow_results import StoredLoadflowReference
 from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACOptimizerParameters
-from toop_engine_topology_optimizer.interfaces.messages.commons import Framework
 from toop_engine_topology_optimizer.interfaces.messages.results import Metrics, TopologyRejectionReason
 
 ACStrategy: TypeAlias = list[ACOptimTopology]
-RunnerGroup: TypeAlias = list[AbstractLoadflowRunner]
+RunnerGroup: TypeAlias = list[PowsyblRunner]
 
 
 @dataclass
@@ -71,9 +70,6 @@ class OptimizerData:
 
     action_set: ActionSet
     """The action set for the grid file"""
-
-    framework: Framework
-    """The framework of the grid file"""
 
     runners: RunnerGroup
     """The initialized loadflow runners, one for each configured grid file."""

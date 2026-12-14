@@ -45,6 +45,68 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import Prepr
 from toop_engine_interfaces.stored_action_set import load_action_set
 
 
+def test_convert_to_jax_bb_outage_always_articulation_grid(
+    create_busbar_outage_always_articulation_data_path: Path,
+) -> None:
+    _, static_information, network_data = load_grid(
+        data_folder_dirfs=DirFileSystem(str(create_busbar_outage_always_articulation_data_path)),
+        parameters=PreprocessParameters(preprocess_bb_outages=True),
+        lf_params=get_cgmes_distributed_slack_parameters(),
+    )
+
+    static_information = replace(
+        static_information,
+        dynamic_information=replace(static_information.dynamic_information, bb_outage_baseline_analysis=None),
+    )
+    rel_bb_outage_data = static_information.dynamic_information.action_set.rel_bb_outage_data
+    assert rel_bb_outage_data is not None
+
+    representative_action_indices = np.asarray(static_information.dynamic_information.action_set.action_start_indices)
+    articulation_mask = np.asarray(rel_bb_outage_data.articulation_node_mask)[representative_action_indices]
+    valid_busbar_mask = np.asarray(rel_bb_outage_data.valid_busbar_mask)[representative_action_indices]
+    exported_busbar_ids = extract_busbar_outage_ids(network_data)
+
+    assert np.any(articulation_mask & ~valid_busbar_mask)
+    assert static_information.dynamic_information.n_bb_outages == len(exported_busbar_ids)
+
+
+def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> None:
+    folder = tmp_path_factory.mktemp("case30")
+    case30_with_psts_powsybl(folder)
+    filesystem_dir = DirFileSystem(str(folder))
+    _, static_information, _ = load_grid(
+        data_folder_dirfs=filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters()
+    )
+    validate_static_information(static_information)
+    assert static_information.dynamic_information.nodal_injection_information is not None
+    assert static_information.dynamic_information.nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
+
+    assert static_information.dynamic_information.nodal_injection_information.pst_n_taps.shape == (2,)
+    pst_n_taps = static_information.dynamic_information.nodal_injection_information.pst_n_taps
+    assert pst_n_taps[0] != pst_n_taps[1], "Case30 should have different number of taps for the two PSTs."
+    assert static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape == (
+        2,
+        jnp.max(pst_n_taps),
+    )
+    assert (
+        static_information.dynamic_information.nodal_injection_information.pst_tap_susceptance_values.shape
+        == static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape
+    )
+
+    action_set = load_action_set(
+        folder / PREPROCESSING_PATHS["action_set_file_path"],
+        folder / PREPROCESSING_PATHS["action_set_diff_path"],
+    )
+    assert len(action_set.pst_ranges) == 2
+
+
+def test_load_grid_allows_pst_only_without_relevant_subs(three_node_pst_example_data_folder: Path) -> None:
+    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
+
+    assert network_data.relevant_nodes.size == 0
+    assert network_data.branch_action_set == []
+
+
 def test_convert_relevant_injections(network_data_preprocessed: NetworkData) -> None:
     relevant_injections = convert_relevant_injections(
         injection_idx_at_nodes=network_data_preprocessed.injection_idx_at_nodes,
@@ -114,7 +176,6 @@ def test_convert_to_jax(network_data_preprocessed: NetworkData) -> None:
 
 
 def test_convert_to_jax_bb_outage(network_data_preprocessed: NetworkData) -> None:
-    # 71%%bus is a relevant node while 67%%bus is non-relevant node
     static_information = convert_to_jax(network_data_preprocessed, preprocess_bb_outages=True)
     validate_static_information(static_information)
     static_information_nminus1 = replace(
@@ -172,32 +233,6 @@ def test_convert_to_jax_bb_outage(network_data_preprocessed: NetworkData) -> Non
         )
 
 
-def test_convert_to_jax_bb_outage_always_articulation_grid(
-    create_busbar_outage_always_articulation_data_path: Path,
-) -> None:
-    _, static_information, network_data = load_grid(
-        data_folder_dirfs=DirFileSystem(str(create_busbar_outage_always_articulation_data_path)),
-        pandapower=False,
-        parameters=PreprocessParameters(preprocess_bb_outages=True),
-        lf_params=get_cgmes_distributed_slack_parameters(),
-    )
-
-    static_information = replace(
-        static_information,
-        dynamic_information=replace(static_information.dynamic_information, bb_outage_baseline_analysis=None),
-    )
-    rel_bb_outage_data = static_information.dynamic_information.action_set.rel_bb_outage_data
-    assert rel_bb_outage_data is not None
-
-    representative_action_indices = np.asarray(static_information.dynamic_information.action_set.action_start_indices)
-    articulation_mask = np.asarray(rel_bb_outage_data.articulation_node_mask)[representative_action_indices]
-    valid_busbar_mask = np.asarray(rel_bb_outage_data.valid_busbar_mask)[representative_action_indices]
-    exported_busbar_ids = extract_busbar_outage_ids(network_data)
-
-    assert np.any(articulation_mask & ~valid_busbar_mask)
-    assert static_information.dynamic_information.n_bb_outages == len(exported_busbar_ids)
-
-
 def test_load_grid(data_folder: Path) -> None:
     with TemporaryDirectory() as temp_dir:
         temp_dir = Path(temp_dir)
@@ -237,37 +272,6 @@ def test_load_grid_persists_controllable_psts(data_folder: Path) -> None:
     assert len(action_set.pst_ranges) == 2
 
 
-def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> None:
-    folder = tmp_path_factory.mktemp("case30")
-    case30_with_psts_powsybl(folder)
-    filesystem_dir = DirFileSystem(str(folder))
-    _, static_information, _ = load_grid(
-        data_folder_dirfs=filesystem_dir, pandapower=False, lf_params=get_cgmes_distributed_slack_parameters()
-    )
-    validate_static_information(static_information)
-    assert static_information.dynamic_information.nodal_injection_information is not None
-    assert static_information.dynamic_information.nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
-
-    assert static_information.dynamic_information.nodal_injection_information.pst_n_taps.shape == (2,)
-    pst_n_taps = static_information.dynamic_information.nodal_injection_information.pst_n_taps
-    assert pst_n_taps[0] != pst_n_taps[1], "Case30 should have different number of taps for the two PSTs."
-    assert static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape == (
-        2,
-        jnp.max(pst_n_taps),
-    )
-    assert (
-        static_information.dynamic_information.nodal_injection_information.pst_tap_susceptance_values.shape
-        == static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape
-    )
-
-    action_set = load_action_set(
-        folder / PREPROCESSING_PATHS["action_set_file_path"],
-        folder / PREPROCESSING_PATHS["action_set_diff_path"],
-    )
-    assert len(action_set.pst_ranges) == 2
-
-
-# TODO: Complete this test method
 def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, outage_station_busbars_map) -> None:
     network_data_preprocessed = replace(
         network_data_preprocessed,
@@ -366,10 +370,3 @@ def test_convert_to_jax_uses_neutral_busbar_penalty_defaults(network_data_prepro
     assert static_information.solver_config.clip_bb_outage_penalty is False
     assert static_information.dynamic_information.bb_outage_baseline_analysis is not None
     assert static_information.dynamic_information.bb_outage_baseline_analysis.more_splits_penalty == 0.0
-
-
-def test_load_grid_allows_pst_only_without_relevant_subs(three_node_pst_example_data_folder: Path) -> None:
-    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
-
-    assert network_data.relevant_nodes.size == 0
-    assert network_data.branch_action_set == []

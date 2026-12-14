@@ -25,8 +25,6 @@ from toop_engine_contingency_analysis.compute_metrics import (
     get_branch_results_for_metrics,
     get_worst_k_contingencies_ac,
 )
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import PandapowerRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.filesystem_helper import load_pydantic_model_fs
@@ -56,7 +54,7 @@ from toop_engine_topology_optimizer.ac.types import (
     TopologyScoringResult,
 )
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACOptimizerParameters
-from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
+from toop_engine_topology_optimizer.interfaces.messages.commons import GridFile, OptimizerType
 from toop_engine_topology_optimizer.interfaces.messages.results import (
     Metrics,
     OptimizationStoppedResult,
@@ -176,11 +174,11 @@ def make_runner(
     n_processes: int,
     batch_size: Optional[int],
     processed_gridfile_fs: AbstractFileSystem,
-    lf_params: pypowsybl.loadflow.Parameters | dict | None = None,
+    lf_params: pypowsybl.loadflow.Parameters | None = None,
     result_filter: Optional[LoadflowResultFilter] = None,
     use_limit_violations: bool = False,
     contingency_propagation: bool = True,
-) -> AbstractLoadflowRunner:
+) -> PowsyblRunner:
     """Initialize a runner for a gridfile, action set and n-1 def
 
     Parameters
@@ -202,7 +200,7 @@ def make_runner(
         Internally, only the data folder is passed around as a dirfs.
         Note that the unprocessed_gridfile_fs is not needed here anymore, as all preprocessing steps that need the
         unprocessed gridfiles were already done.
-    lf_params: Optional[pypowsybl.loadflow.Parameters | dict]
+    lf_params: Optional[pypowsybl.loadflow.Parameters]
         The loadflow parameters to use for the runner, if any. This is passed in the preprocessing results
         and can be used to run the loadflows with the same parameters
         as the initial loadflow in the preprocessing step.
@@ -212,49 +210,31 @@ def make_runner(
         If None, every row is kept.
     use_limit_violations: bool
         Whether the N-1 loadflows of a powsybl runner read the limit violation table instead of monitoring the elements
-        for every contingency, from the ACGAParameters. Not supported by pandapower.
+        for every contingency, from the ACGAParameters.
     contingency_propagation: bool
         Whether powsybl propagates the contingencies to the breakers isolating them, from the ACGAParameters. If False,
-        the busbar contingencies are propagated like the DC solver models busbar outages. Has no effect on pandapower.
+        the busbar contingencies are propagated like the DC solver models busbar outages.
 
     Returns
     -------
-    AbstractLoadflowRunner
-        The initialized loadflow runner, either Pandapower or Powsybl
-
-    Raises
-    ------
-    ValueError
-        If the framework is unknown, or if use_limit_violations is set for a pandapower grid.
+    PowsyblRunner
+        The initialized loadflow runner
     """
     logger.debug(
         "Initializing loadflow runner "
-        f"framework={grid_file.framework}, grid_folder={grid_file.grid_folder}, "
+        f"grid_folder={grid_file.grid_folder}, "
         f"n_processes={n_processes}, batch_size={batch_size}"
     )
 
-    if grid_file.framework == Framework.PANDAPOWER:
-        if use_limit_violations:
-            raise ValueError("use_limit_violations is only supported for powsybl grids")
-        runner = PandapowerRunner(
-            n_processes=n_processes,
-            batch_size=batch_size,
-            lf_params=lf_params if isinstance(lf_params, dict) else None,
-            result_filter=result_filter,
-        )
-        grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    elif grid_file.framework == Framework.PYPOWSYBL:
-        runner = PowsyblRunner(
-            n_processes=n_processes,
-            batch_size=batch_size,
-            lf_params=lf_params if isinstance(lf_params, pypowsybl.loadflow.Parameters) else None,
-            result_filter=result_filter,
-            use_limit_violations=use_limit_violations,
-            dc_solver_propagation=not contingency_propagation,
-        )
-        grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    else:
-        raise ValueError(f"Unknown framework {grid_file.framework}")
+    runner = PowsyblRunner(
+        n_processes=n_processes,
+        batch_size=batch_size,
+        lf_params=lf_params,
+        result_filter=result_filter,
+        use_limit_violations=use_limit_violations,
+        dc_solver_propagation=not contingency_propagation,
+    )
+    grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     runner.load_base_grid_fs(filesystem=processed_gridfile_fs, grid_path=grid_file_path)
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
@@ -304,7 +284,7 @@ def initialize_optimization(
         The initial strategy
     """
     ga_config = params.ga_config
-    logger.info("Initializing AC optimization", framework={grid_file.framework}, seed={ga_config.seed})
+    logger.info("Initializing AC optimization", seed={ga_config.seed})
     if ga_config.use_limit_violations and ga_config.enable_critical_voltage_rejection:
         logger.warning(
             "The critical voltage rejection is not implemented for loadflows from the limit violation table, "
@@ -506,7 +486,6 @@ def initialize_optimization(
             store_loadflow_fn=store_loadflow,
             load_loadflow_fn=loadflow_ref,
             rng=rng,
-            framework=grid_file.framework,
             runners=runner_group,
             worst_k_runner_groups=worst_k_runner_group,
             action_set=action_set,

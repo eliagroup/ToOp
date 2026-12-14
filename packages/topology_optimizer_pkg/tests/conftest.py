@@ -64,7 +64,6 @@ jax.config.update("jax_enable_x64", True)
 jax.config.update("jax_logging_level", "WARNING")
 
 # NUMBA
-logging.getLogger("numba").setLevel(logging.WARNING)
 
 
 def pytest_sessionstart(session):
@@ -449,9 +448,7 @@ def build_ac_config() -> DictConfig:
 
 def build_pipeline_cfg(complex_grid_dst: Path, iteration_name: str, file_name: str) -> DictConfig:
     """Builds a pipeline configuration dictionary for testing purposes."""
-    return DictConfig(
-        {"root_path": complex_grid_dst, "iteration_name": iteration_name, "file_name": file_name, "grid_type": "powsybl"}
-    )
+    return DictConfig({"root_path": complex_grid_dst, "iteration_name": iteration_name, "file_name": file_name})
 
 
 @pytest.fixture(scope="session")
@@ -571,7 +568,7 @@ def create_3_node_pst_example_grid(
 
     three_node_pst_example_folder_powsybl(tmp_path)
     filesystem_dir = DirFileSystem(str(tmp_path))
-    stats, static_information, network_data = load_grid(filesystem_dir, pandapower=False)
+    stats, static_information, network_data = load_grid(filesystem_dir)
     net = pypowsybl.network.load(tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     return stats, static_information, network_data, net
 

@@ -274,7 +274,7 @@ A *strategy* is one topology per timestep. The *topo-vect* format is an alternat
 ### Node-breaker update
 
 The raw grid changes that realize a [topology](#topology-strategy) on a node-breaker grid: the switches that change their
-open state and the PSTs whose phase tap changer is set to a tap. It can be applied without the action set, so it can
+open state and the PSTs whose phase tap changer is set to another tap. It can be applied without the action set, so it can
 also describe a topology that is not in the action set, e.g. one an operator edited by hand. ToOp sets no other tap
 changers.
 

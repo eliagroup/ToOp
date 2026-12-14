@@ -5,9 +5,7 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
-import time
 from copy import deepcopy
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -19,13 +17,13 @@ import polars as pl
 import pypowsybl
 import pytest
 import structlog
-from beartype.typing import Optional
 from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.network import Network
 from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_powsybl_loadflow_parameters, get_single_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs, save_lf_params_to_fs
+from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import get_node_breaker_master_asset_topology
 from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id
 from toop_engine_importer.pandapower_import.preprocessing import modify_constan_z_load
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
@@ -38,7 +36,6 @@ from toop_engine_importer.pypowsybl_import.network_analysis import set_tie_line_
 from toop_engine_importer.pypowsybl_import.network_reduction import reduce_network_based_on_area_settings
 from toop_engine_importer.pypowsybl_import.preprocessing import (
     create_nminus1_definition_from_masks,
-    get_master_asset_topology_artifact,
 )
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.folder_structure import (
@@ -50,10 +47,6 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     PreprocessParameters,
     Trafo3wLegMonitoring,
-    UcteImporterParameters,
-)
-from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import (
-    PreprocessStage,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
     DynamicInformationStats,
@@ -68,7 +61,6 @@ from toop_engine_interfaces.nminus1_definition import (
     load_nminus1_definition,
     save_nminus1_definition,
 )
-from toop_engine_interfaces.status_update import NetworkDataStats
 
 logger = structlog.get_logger(__name__)
 
@@ -78,16 +70,14 @@ ASSET_TOPOLOGY_RUNTIME_PATH = Path("initial_topology/asset_topology_runtime.json
 
 
 def test_save_load_preprocessing_statistics():
-    importer_parameters = UcteImporterParameters(
-        grid_model_file="uct_file",
+    importer_parameters = CgmesImporterParameters(
+        grid_model_file="cgmes_file.zip",
         data_folder="files_path",
-        white_list_file="files_path/CB_White-Liste.csv",
-        black_list_file="files_path/CB_Black-Liste.csv",
         area_settings=AreaSettings(
             cutoff_voltage=220,
-            control_area=["D8"],
-            view_area=["D2", "D4", "D7", "D8"],
-            nminus1_area=["D2", "D4", "D7", "D8"],
+            control_area=["BE"],
+            view_area=["BE", "NL"],
+            nminus1_area=["BE", "NL"],
         ),
     )
 
@@ -118,46 +108,7 @@ def test_save_load_preprocessing_statistics():
         assert loaded_statistics.network_changes == statistics.network_changes
         assert loaded_statistics.import_parameter == statistics.import_parameter
         assert isinstance(loaded_statistics.import_result, ImportResult)
-        assert isinstance(loaded_statistics.import_parameter, UcteImporterParameters)
-
-
-def test_fill_statistics_for_network_masks(ucte_file, ucte_importer_parameters):
-    network = pypowsybl.network.load(ucte_file)
-
-    import_result = ImportResult(
-        data_folder=Path(""),
-    )
-    statistics = PreProcessingStatistics(
-        id_lists={},
-        import_result=import_result,
-        border_current={},
-        network_changes={},
-    )
-    masks = powsybl_masks.create_default_network_masks(network=network)
-    preprocessing.fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=masks)
-
-    assert statistics.import_result == ImportResult(
-        data_folder=Path(""),
-    )
-    assert statistics.border_current == {}
-    assert statistics.network_changes == {}
-    assert statistics.import_parameter is None
-    for key, value in statistics.id_lists.items():
-        assert value == []
-    lf_result, *_ = pypowsybl.loadflow.run_dc(network)
-
-    masks = powsybl_masks.make_masks(
-        network=network, slack_id=lf_result.reference_bus_id, importer_parameters=ucte_importer_parameters
-    )
-    preprocessing.fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=masks)
-    # Switches are never outaged on their own
-    assert statistics.id_lists.pop("switch_for_nminus1") == []
-    assert statistics.import_result.n_switch_for_nminus1 == 0
-    for key, value in statistics.id_lists.items():
-        assert len(value) > 0
-        assert isinstance(value, list)
-        assert isinstance(value[0], str)
-        assert statistics.import_result.model_dump()[f"n_{key}"] == len(value)
+        assert isinstance(loaded_statistics.import_parameter, CgmesImporterParameters)
 
 
 def test_fill_statistics_for_nminus1_definition() -> None:
@@ -184,96 +135,6 @@ def test_fill_statistics_for_nminus1_definition() -> None:
     assert statistics.import_result.n_branches_relieve == 2
     assert statistics.import_result.n_branches_hold == 2
     assert statistics.import_result.n_branches_cap == 1
-
-
-def test_import_grid_with_security_analysis(ucte_file):
-    with TemporaryDirectory() as temp_dir:
-        temp_dir = Path(temp_dir)
-
-        # def parameters for function
-
-        def heartbeat_working(
-            stage: PreprocessStage,
-            message: Optional[str],
-            preprocess_id: str,
-            start_time: float,
-            stats: Optional[NetworkDataStats] = None,
-        ):
-            logger.info(
-                f"Preprocessing stage {stage} for job {preprocess_id} after {(time.time() - start_time):f}s: "
-                f"{message}, {stats}"
-            )
-
-        start_time = time.time()
-        heartbeat_fn = partial(
-            heartbeat_working,
-            preprocess_id="test_id",
-            start_time=start_time,
-        )
-        importer_parameters = UcteImporterParameters(
-            grid_model_file=ucte_file,
-            fail_on_non_convergence=False,
-            data_folder=temp_dir,
-            white_list_file=None,
-            black_list_file=None,
-            area_settings=AreaSettings(
-                cutoff_voltage=220,
-                control_area=["D8"],
-                view_area=["D2", "D4", "D7", "D8"],
-                nminus1_area=["D2", "D4", "D7", "D8"],
-            ),
-        )
-
-        import_result = preprocessing.import_grid_with_security_analysis(
-            importer_parameters=importer_parameters,
-            status_update_fn=heartbeat_fn,
-        ).import_result
-        importer_auxiliary_file = temp_dir / PREPROCESSING_PATHS["importer_auxiliary_file_path"]
-        grid_file_path = temp_dir / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-        mask_dir = temp_dir / PREPROCESSING_PATHS["masks_path"]
-        asset_topology_master_data_file = temp_dir / PREPROCESSING_PATHS["asset_topology_master_data_file_path"]
-        asset_topology_runtime_state_file = temp_dir / ASSET_TOPOLOGY_RUNTIME_STATE_PATH
-        asset_topology_compact_runtime_state_file = temp_dir / ASSET_TOPOLOGY_COMPACT_RUNTIME_STATE_PATH
-        assert importer_auxiliary_file.exists()
-        assert grid_file_path.exists()
-        assert not (temp_dir / PREPROCESSING_PATHS["asset_topology_file_path"]).exists()
-        assert not (temp_dir / ASSET_TOPOLOGY_RUNTIME_PATH).exists()
-        assert asset_topology_master_data_file.exists()
-        assert not asset_topology_runtime_state_file.exists()
-        assert not asset_topology_compact_runtime_state_file.exists()
-        for file_name in powsybl_masks.NetworkMasks.__annotations__.keys():
-            assert (mask_dir / NETWORK_MASK_NAMES[file_name]).exists(), f"{NETWORK_MASK_NAMES[file_name]} does not exist"
-        assert isinstance(import_result, ImportResult)
-        assert isinstance(import_result.overload_current_permanent_n_0, float)
-        assert isinstance(import_result.overload_current_permanent_n_1, float)
-        assert isinstance(import_result.overload_current_artificial_limit_n_0, float)
-        assert isinstance(import_result.overload_current_artificial_limit_n_1, float)
-        assert isinstance(import_result.overload_energy_artificial_dc_limit_n_0, float)
-        assert isinstance(import_result.overload_energy_artificial_dc_limit_n_1, float)
-
-        # test without status_update_fn
-        temp_dir_test2 = temp_dir / "test2"
-        temp_dir_test2.mkdir(exist_ok=True)
-        importer_parameters.data_folder = temp_dir_test2
-        import_result = preprocessing.import_grid_with_security_analysis(
-            importer_parameters=importer_parameters,
-        ).import_result
-        importer_auxiliary_file = temp_dir_test2 / PREPROCESSING_PATHS["importer_auxiliary_file_path"]
-        grid_file_path = temp_dir_test2 / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-        mask_dir = temp_dir_test2 / PREPROCESSING_PATHS["masks_path"]
-        asset_topology_master_data_file = temp_dir_test2 / PREPROCESSING_PATHS["asset_topology_master_data_file_path"]
-        asset_topology_runtime_state_file = temp_dir_test2 / ASSET_TOPOLOGY_RUNTIME_STATE_PATH
-        asset_topology_compact_runtime_state_file = temp_dir_test2 / ASSET_TOPOLOGY_COMPACT_RUNTIME_STATE_PATH
-        assert importer_auxiliary_file.exists()
-        assert grid_file_path.exists()
-        assert not (temp_dir_test2 / PREPROCESSING_PATHS["asset_topology_file_path"]).exists()
-        assert not (temp_dir_test2 / ASSET_TOPOLOGY_RUNTIME_PATH).exists()
-        assert asset_topology_master_data_file.exists()
-        assert not asset_topology_runtime_state_file.exists()
-        assert not asset_topology_compact_runtime_state_file.exists()
-        for file_name in powsybl_masks.NetworkMasks.__annotations__.keys():
-            assert (mask_dir / NETWORK_MASK_NAMES[file_name]).exists(), f"{NETWORK_MASK_NAMES[file_name]} does not exist"
-        assert isinstance(import_result, ImportResult)
 
 
 @pytest.mark.parametrize("reduction_range", [1, 2, 5, 100])
@@ -478,26 +339,6 @@ def test_import_grid_with_security_analysis_loading_of_branches_without_permanen
     else:
         # Nothing is added, so there is no limit to measure against
         assert tie_line_limits.height == 0
-
-
-def test_import_grid_with_security_analysis_replaces_the_saved_loadflow_parameters(ucte_file: Path, tmp_path: Path) -> None:
-    """The importer owns the loadflow parameters of the processed grid: a re-import replaces the saved ones."""
-    lf_params_path = tmp_path / PREPROCESSING_PATHS["loadflow_parameters_file_path"]
-    save_lf_params_to_fs(get_single_slack_parameters(), LocalFileSystem(), lf_params_path)
-    importer_parameters = UcteImporterParameters(
-        grid_model_file=ucte_file,
-        fail_on_non_convergence=False,
-        data_folder=tmp_path,
-        area_settings=AreaSettings(cutoff_voltage=220, control_area=["D8"], view_area=["D8"], nminus1_area=["D8"]),
-    )
-
-    preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
-
-    saved_lf_params = load_lf_params_from_fs(LocalFileSystem(), lf_params_path)
-    assert saved_lf_params.to_json() != get_single_slack_parameters().to_json(), "the stale parameters are replaced"
-    processed_grid = pypowsybl.network.load(tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    main_result, *_ = pypowsybl.loadflow.run_ac(processed_grid, saved_lf_params)
-    assert main_result.status == pypowsybl.loadflow.ComponentStatus.CONVERGED, "the saved parameters converge"
 
 
 def test_import_grid_with_security_analysis_stops_if_base_case_does_not_converge(
@@ -898,8 +739,6 @@ def test_import_grid_with_security_analysis_node_breaker_with_svc(
     importer_parameters = CgmesImporterParameters(
         grid_model_file=grid_file,
         data_folder=data_folder,
-        white_list_file=None,
-        black_list_file=None,
         area_settings=AreaSettings(
             cutoff_voltage=110,
             control_area=[""],
@@ -1074,7 +913,7 @@ def test_create_nminus1_definition_from_masks_busbars(
     outaged_busbar = busbar_sections.index[~is_vl2][0]
     masks.busbar_for_nminus1[busbar_sections.index.get_loc(outaged_busbar)] = True
     masks.relevant_subs[network.get_buses(attributes=[]).index.get_loc("VL2_0")] = True
-    master_topology = get_master_asset_topology_artifact(network, masks, cgmes_importer_parameters)
+    master_topology = get_node_breaker_master_asset_topology(network, masks, cgmes_importer_parameters)
 
     nminus1_def = create_nminus1_definition_from_masks(network, masks, master_topology)
     monitored = nminus1_def.monitored_elements

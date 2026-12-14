@@ -9,17 +9,12 @@
 
 from collections.abc import Iterable, Sequence
 
-from beartype.typing import Union
 from pypowsybl.network.impl.network import Network
 from toop_engine_importer.pypowsybl_import.cgmes.powsybl_masks_cgmes import (
     get_potentially_relevant_voltage_levels as get_potentially_relevant_voltage_levels_cgmes,
 )
-from toop_engine_importer.pypowsybl_import.ucte.powsybl_masks_ucte import (
-    get_potentially_relevant_voltage_levels as get_potentially_relevant_voltage_levels_ucte,
-)
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
-    UcteImporterParameters,
 )
 
 
@@ -56,7 +51,7 @@ def get_voltage_level_ids_of_elements(net: Network, element_ids: Iterable[str]) 
 
 def reduce_network_based_on_area_settings(
     net: Network,
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
+    importer_parameters: CgmesImporterParameters,
     extra_voltage_level_ids: Sequence[str] = (),
 ) -> None:
     """Reduce the network based on area settings and range.
@@ -66,7 +61,7 @@ def reduce_network_based_on_area_settings(
     net : pypowsybl.network.Network
         The network to be reduced.
         Note: The network is modified in place.
-    importer_parameters : Union[UcteImporterParameters, CgmesImporterParameters]
+    importer_parameters : CgmesImporterParameters
         The importer parameters containing the area settings and range.
     extra_voltage_level_ids : Sequence[str]
         Additional voltage levels to keep, regardless of the area settings, e.g. the voltage levels of the elements
@@ -77,24 +72,13 @@ def reduce_network_based_on_area_settings(
     nminus1_area = importer_parameters.area_settings.nminus1_area
     area_codes = list(set(view_area + control_area + nminus1_area))
 
-    if importer_parameters.data_type == "cgmes":
-        voltage_level_ids = get_potentially_relevant_voltage_levels_cgmes(
-            net=net,
-            area_codes=area_codes,
-            cutoff_voltage=importer_parameters.area_settings.cutoff_voltage,
-            # We need the full area, this short list may only have a few voltage levels
-            select_by_voltage_level_id_list=None,
-        )
-    elif importer_parameters.data_type == "ucte":
-        voltage_level_ids = get_potentially_relevant_voltage_levels_ucte(
-            net=net,
-            area_codes=area_codes,
-            cutoff_voltage=importer_parameters.area_settings.cutoff_voltage,
-            # We need the full area, this short list may only have a few voltage levels
-            select_by_voltage_level_id_list=None,
-        )
-    else:
-        raise ValueError(f"Unsupported data type: {importer_parameters.data_type}")
+    voltage_level_ids = get_potentially_relevant_voltage_levels_cgmes(
+        net=net,
+        area_codes=area_codes,
+        cutoff_voltage=importer_parameters.area_settings.cutoff_voltage,
+        # We need the full area, this short list may only have a few voltage levels
+        select_by_voltage_level_id_list=None,
+    )
 
     voltage_level_ids = list(dict.fromkeys([*voltage_level_ids, *extra_voltage_level_ids]))
 

@@ -18,63 +18,11 @@ import pandas as pd
 import structlog
 from fsspec import AbstractFileSystem
 from pypowsybl.network.impl.network import Network
-from toop_engine_importer.pypowsybl_import import dacf_whitelists, powsybl_masks
-from toop_engine_importer.pypowsybl_import.dacf_whitelists import (
-    apply_white_list_to_operational_limits,
-)
 from toop_engine_importer.pypowsybl_import.data_classes import (
     PreProcessingStatistics,
 )
 
 logger = structlog.get_logger(__name__)
-
-
-def convert_low_impedance_lines(net: Network, voltage_level_prefix: str, x_threshold_line: float = 0.05) -> pd.DataFrame:
-    """Convert all lines in the same voltage level with very low impedance to breakers.
-
-    Parameters
-    ----------
-    net: Network
-        The network to modify. Note: This function modifies the network in place.
-    voltage_level_prefix: str
-        The prefix of the voltage level to consider.
-    x_threshold_line: float
-        The threshold for x, everything below will be converted.
-
-    Returns
-    -------
-    low_impedance_lines: pd.DataFrame
-        The lines that were converted to breakers.
-
-    """
-    lines = net.get_lines(all_attributes=True)
-    low_impedance_lines = lines[
-        (lines["voltage_level1_id"] == lines["voltage_level2_id"])
-        & (lines["x"] <= x_threshold_line)
-        & (lines["voltage_level1_id"].str.startswith(voltage_level_prefix))
-        & (lines["connected1"] & lines["connected2"])
-    ]
-    net.remove_elements(low_impedance_lines.index)
-    low_impedance_lines = low_impedance_lines[
-        [
-            "bus_breaker_bus1_id",
-            "bus_breaker_bus2_id",
-            "elementName",
-            "voltage_level1_id",
-        ]
-    ].rename(
-        columns={
-            "bus_breaker_bus1_id": "bus1_id",
-            "bus_breaker_bus2_id": "bus2_id",
-            "elementName": "name",
-            "voltage_level1_id": "voltage_level_id",
-        }
-    )
-    low_impedance_lines["kind"] = "BREAKER"
-    low_impedance_lines["open"] = False
-    low_impedance_lines["retained"] = True
-    net.create_switches(low_impedance_lines)
-    return low_impedance_lines
 
 
 def remove_branches_across_switch(net: Network) -> pd.DataFrame:
@@ -133,83 +81,18 @@ def get_branches_df_with_element_name(network: Network) -> pd.DataFrame:
     return branches
 
 
-def apply_cb_lists(
-    network: Network,
+def apply_ignore_list(
     statistics: PreProcessingStatistics,
-    white_list_file: str | Path | None,
-    black_list_file: str | Path | None,
-    fs: AbstractFileSystem,
-) -> PreProcessingStatistics:
-    """Run the black or white list to the powsybl network.
-
-    Parameters
-    ----------
-    network : Network
-        The network to modify. Note: The network is modified in place.
-    statistics : PreProcessingStatistics
-        The statistics to fill with the id lists of the black and white list
-        Note: The statistics are modified in place.
-    white_list_file : str | Path | None
-        The path to the white list file, if None, no white list is applied.
-    black_list_file : str | Path | None
-        The path to the black list file, if None, no black list is applied.
-    fs : AbstractFileSystem
-        The filesystem to use to read the files.
-
-    Returns
-    -------
-    statistics: PreProcessingStatistics
-        The statistics with the id lists of the black and white list
-
-    """
-    branches_with_elementname = get_branches_df_with_element_name(network)
-    branches_with_elementname["pairing_key"] = branches_with_elementname["pairing_key"].str[0:7]
-    # get only the rows needed
-    branches_with_elementname = branches_with_elementname[
-        powsybl_masks.get_mask_for_area_codes(branches_with_elementname, ["D"], "voltage_level1_id", "voltage_level2_id")
-    ]
-    op_lim = network.get_operational_limits(attributes=[]).index.get_level_values("element_id").to_list()
-    branches_with_elementname = branches_with_elementname[branches_with_elementname.index.isin(op_lim)]
-
-    if white_list_file is not None:
-        with fs.open(str(white_list_file), "r") as f:
-            white_list_df = pd.read_csv(f, delimiter=";").fillna("")
-        dacf_whitelists.assign_element_id_to_cb_df(cb_df=white_list_df, branches_with_elementname=branches_with_elementname)
-        statistics.import_result.n_white_list = len(white_list_df)
-        white_list_df = white_list_df[white_list_df["element_id"].notnull()]
-        apply_white_list_to_operational_limits(network, white_list_df)
-        statistics.id_lists["white_list"] = white_list_df["element_id"].to_list()
-        statistics.import_result.n_white_list_applied = len(white_list_df["element_id"])
-    else:
-        statistics.id_lists["white_list"] = []
-    if black_list_file is not None:
-        with fs.open(str(black_list_file), "r") as f:
-            black_list_df = pd.read_csv(f, delimiter=";").fillna("")
-        dacf_whitelists.assign_element_id_to_cb_df(cb_df=black_list_df, branches_with_elementname=branches_with_elementname)
-        statistics.import_result.n_black_list = len(black_list_df)
-        black_list_df = black_list_df[black_list_df["element_id"].notnull()]
-        statistics.id_lists["black_list"] = black_list_df["element_id"].to_list()
-        statistics.import_result.n_black_list_applied = len(black_list_df["element_id"])
-    else:
-        statistics.id_lists["black_list"] = []
-    return statistics
-
-
-def apply_cb_lists_cgmes(
-    statistics: PreProcessingStatistics,
-    white_list_file: str | Path | None,
     ignore_list_file: str | Path | None,
     filesystem: AbstractFileSystem,
 ) -> PreProcessingStatistics:
-    """Run the black or white list to the powsybl network for CGMES.
+    """Read the ignore list into the black list ids of the statistics.
 
     Parameters
     ----------
     statistics : PreProcessingStatistics
-        The statistics to fill with the id lists of the black and white list
+        The statistics to fill with the black list ids.
         Note: The statistics are modified in place.
-    white_list_file : str | Path | None
-        The path to the white list file, if None, no white list is applied.
     ignore_list_file : str | Path | None
         The path to the ignore list file, if None, no ignore list is applied.
     filesystem : AbstractFileSystem
@@ -218,11 +101,8 @@ def apply_cb_lists_cgmes(
     Returns
     -------
     statistics: PreProcessingStatistics
-        The statistics with the id lists of the black and white list
+        The statistics with the black list ids.
     """
-    if white_list_file is not None:
-        logger.warning("White list is not implemented for CGMES yet. Ignoring provided white list file.")
-    statistics.id_lists["white_list"] = []
     if ignore_list_file is not None:
         with filesystem.open(str(ignore_list_file), "r") as file:
             ignore_df = pd.read_csv(file, sep=";")

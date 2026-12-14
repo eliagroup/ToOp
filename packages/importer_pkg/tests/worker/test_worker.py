@@ -19,17 +19,16 @@ from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import Lo
 from toop_engine_importer.worker.worker import Args, idle_loop, main
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
+    CgmesImporterParameters,
     Command,
     PreprocessParameters,
     ShutdownCommand,
     StartPreprocessingCommand,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import PreprocessHeartbeat
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
     NoOptimizationRequiredResult,
     PreprocessingStartedResult,
-    PreprocessingSuccessResult,
     Result,
 )
 from toop_engine_interfaces.messages.protobuf_message_factory import deserialize_message, serialize_message
@@ -107,8 +106,8 @@ def test_pydantic_validation() -> None:
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=UcteImporterParameters(
-                grid_model_file="not/actually/a/ucte/file", data_folder="not/a/folder"
+            importer_parameters=CgmesImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
             ),
         )
     )
@@ -122,8 +121,8 @@ def test_serialization(kafka_command_topic: str, kafka_connection_str: str, test
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=UcteImporterParameters(
-                grid_model_file="not/actually/a/ucte/file", data_folder="not/a/folder"
+            importer_parameters=CgmesImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
             ),
         )
     )
@@ -156,8 +155,8 @@ def test_idle_loop(
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=UcteImporterParameters(
-                grid_model_file="not/actually/a/ucte/file", data_folder="not/a/folder"
+            importer_parameters=CgmesImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
             ),
         )
     )
@@ -219,83 +218,6 @@ def test_main_simple(
                 instance_id,
             ),
         )
-
-
-@pytest.mark.timeout(130)
-def test_main(
-    kafka_command_topic: str,
-    kafka_heartbeat_topic: str,
-    kafka_results_topic: str,
-    kafka_connection_str: str,
-    ucte_file: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    test_consumer: Consumer,
-) -> None:
-    output_path = tmp_path_factory.mktemp("output")
-    loadflow_path = tmp_path_factory.mktemp("loadflow")
-
-    producer = Producer({"bootstrap.servers": kafka_connection_str, "log_level": 2})
-
-    command = Command(
-        command=StartPreprocessingCommand(
-            preprocess_id="test",
-            importer_parameters=UcteImporterParameters(
-                grid_model_file=ucte_file.name, fail_on_non_convergence=False, data_folder=Path("some_timestep")
-            ),
-            preprocess_parameters=PreprocessParameters(fail_on_non_convergence=False),
-        )
-    )
-    producer.produce(kafka_command_topic, value=serialize_message(command.model_dump_json()))
-
-    # Shutdown the worker after successful preprocessing
-    command = Command(command=ShutdownCommand())
-    producer.produce(kafka_command_topic, value=serialize_message(command.model_dump_json()))
-    producer.flush()
-    # Check that the messages are sent
-
-    test_consumer.subscribe([kafka_command_topic])
-    assert test_consumer.poll(timeout=30.0) is not None
-    assert test_consumer.poll(timeout=1.0) is not None
-    # Subscribe to the results topic
-    test_consumer.unsubscribe()
-    test_consumer.subscribe([kafka_results_topic])
-    unprocessed_gridfile_fs = DirFileSystem(ucte_file.parent)
-    processed_gridfile_fs = DirFileSystem(output_path)
-    loadflow_result_fs = DirFileSystem(loadflow_path)
-
-    with pytest.raises(SystemExit):
-        instance_id = str(uuid4())
-        main(
-            args=Args(
-                importer_command_topic=kafka_command_topic,
-                importer_heartbeat_topic=kafka_heartbeat_topic,
-                importer_results_topic=kafka_results_topic,
-                kafka_broker=kafka_connection_str,
-            ),
-            unprocessed_gridfile_fs=unprocessed_gridfile_fs,
-            processed_gridfile_fs=processed_gridfile_fs,
-            loadflow_result_fs=loadflow_result_fs,
-            producer=create_producer(kafka_connection_str, instance_id),
-            consumer=create_consumer(
-                "LongRunningKafkaConsumer",
-                kafka_command_topic,
-                "importer_worker",
-                kafka_connection_str,
-                instance_id,
-            ),
-        )
-
-    message = test_consumer.poll(timeout=30.0)
-    assert message is not None
-    result = Result.model_validate_json(deserialize_message(message.value()))
-    assert isinstance(result.result, PreprocessingStartedResult)
-
-    message = test_consumer.poll(timeout=1.0)
-    assert message is not None
-    result = Result.model_validate_json(deserialize_message(message.value()))
-    assert isinstance(result.result, PreprocessingSuccessResult)
-
-    assert (output_path / "some_timestep" / PREPROCESSING_PATHS["static_information_file_path"]).exists()
 
 
 @pytest.mark.timeout(60)

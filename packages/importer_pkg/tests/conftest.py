@@ -7,7 +7,6 @@
 
 # import os
 import os
-import shutil
 import time
 import uuid
 from copy import deepcopy
@@ -48,15 +47,13 @@ from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import (
     node_breaker_topology_to_graph_data,
 )
 from toop_engine_importer.pandapower_import import add_substation_column_to_bus
-from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
+from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
-from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
     LimitAdjustmentParameters,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.nminus1_definition import save_nminus1_definition
 
@@ -273,32 +270,11 @@ def test_pypowsybl_cgmes_with_3w_trafo() -> Path:
 
 
 @pytest.fixture(scope="function")
-def ucte_importer_parameters(tmp_path_factory: pytest.TempPathFactory, ucte_file):
-    tmp_path = tmp_path_factory.mktemp("empty_folder")
-    return UcteImporterParameters(
-        grid_model_file=ucte_file,
-        data_folder=tmp_path,
-        white_list_file=None,
-        black_list_file=None,
-        area_settings=AreaSettings(
-            cutoff_voltage=220,
-            control_area=["D8"],
-            view_area=["D2", "D4", "D7", "D8"],
-            nminus1_area=["D2", "D4", "D7", "D8"],
-            dso_trafo_factors=None,
-            border_line_factors=None,
-        ),
-    )
-
-
-@pytest.fixture(scope="function")
 def cgmes_importer_parameters(tmp_path_factory: pytest.TempPathFactory, test_pypowsybl_cgmes_with_3w_trafo):
     tmp_path = tmp_path_factory.mktemp("empty_folder")
     return CgmesImporterParameters(
         grid_model_file=test_pypowsybl_cgmes_with_3w_trafo,
         data_folder=tmp_path,
-        white_list_file=None,
-        black_list_file=None,
         area_settings=AreaSettings(
             cutoff_voltage=220,
             control_area=["BE"],
@@ -311,61 +287,29 @@ def cgmes_importer_parameters(tmp_path_factory: pytest.TempPathFactory, test_pyp
 
 
 @pytest.fixture(scope="session")
-def _imported_ucte_file_data_folder(tmp_path_factory: pytest.TempPathFactory, ucte_file) -> Path:
-    tmp_path = tmp_path_factory.mktemp("imported_ucte_file_data_folder")
-    importer_parameters = UcteImporterParameters(
-        grid_model_file=ucte_file,
-        fail_on_non_convergence=False,
-        data_folder=tmp_path,
-        white_list_file=None,
-        black_list_file=None,
-        area_settings=AreaSettings(
-            cutoff_voltage=220,
-            control_area=["D8"],
-            view_area=["D2", "D4", "D7", "D8"],
-            nminus1_area=["D2", "D4", "D7", "D8"],
-            dso_trafo_factors=None,
-            border_line_factors=None,
-        ),
-    )
-    tmp_grid_file_path_pandapower = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    tmp_grid_file_path_pandapower.parent.mkdir(parents=True, exist_ok=True)
-    # network, network_masks, statistics = network_analysis.import_grid_with_security_analysis(file, black_white_list_path, output_folder, white_list=True, black_list=True, cross_border_current=False)
-    preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def imported_ucte_file_data_folder(_imported_ucte_file_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_imported_ucte_file_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
 def ucte_asset_topology(ucte_file: Path) -> tuple[MasterAssetTopology, list[RuntimeBusGroup]]:
-    """Build canonical master data plus runtime stations for the shared UCTE fixture."""
+    """Build canonical master data plus runtime stations for the shared UCTE fixture.
+
+    The relevant stations are the buses of the D8 voltage levels from 220 kV that join several bus-breaker buses
+    over switches.
+    """
     network = pypowsybl.network.load(ucte_file)
-    lf_result, *_ = pypowsybl.loadflow.run_dc(network)
+    voltage_levels = network.get_voltage_levels(attributes=["nominal_v"])
+    relevant_stations = []
+    for voltage_level_id in voltage_levels.index[
+        voltage_levels.index.str.startswith("D8") & (voltage_levels["nominal_v"] >= 220)
+    ]:
+        topology = network.get_bus_breaker_topology(voltage_level_id)
+        if topology.switches.empty:
+            continue
+        busbars_per_bus = topology.buses[topology.buses["bus_id"] != ""].groupby("bus_id").size()
+        relevant_stations.extend(busbars_per_bus.index[busbars_per_bus > 1])
 
-    importer_parameters = UcteImporterParameters(
-        grid_model_file=ucte_file,
-        data_folder="files_path",
-        area_settings=AreaSettings(
-            cutoff_voltage=220,
-            control_area=["D8"],
-            view_area=["D2", "D4", "D7", "D8"],
-            nminus1_area=["D2", "D4", "D7", "D8"],
-        ),
-    )
-
-    network_masks = powsybl_masks.make_masks(
-        network=network, slack_id=lf_result.reference_bus_id, importer_parameters=importer_parameters
-    )
     master_data = get_bus_breaker_master_asset_topology(
         network=network,
-        relevant_stations=network_masks.relevant_subs,
+        relevant_stations=relevant_stations,
         topology_id="test",
-        grid_model_file=str(importer_parameters.grid_model_file),
+        grid_model_file=str(ucte_file),
     )
     stations = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
     return master_data, stations

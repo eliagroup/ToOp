@@ -29,7 +29,7 @@ class ImportResult(BaseModel):
     """The number of relevant substations"""
 
     n_low_impedance_lines: NonNegativeInt = 0
-    """The number of low impedance lines that have been converted to a switch"""
+    """Deprecated. Retained for backward compatibility and always 0."""
 
     n_branch_across_switch: NonNegativeInt = 0
     """The number of branches across a switch that have been removed"""
@@ -127,12 +127,6 @@ class ImportResult(BaseModel):
 
     optimization_required: bool = True
     """Whether the imported AC overload energies require topology optimization for the configured threshold."""
-
-    n_white_list: Optional[NonNegativeInt] = 0
-    """The number of elements in the whitelist in total"""
-
-    n_white_list_applied: Optional[NonNegativeInt] = 0
-    """The number of elements in the whitelist that were successfully matched and applied"""
 
     n_black_list: Optional[NonNegativeInt] = 0
     """The number of elements in the blacklist in total"""

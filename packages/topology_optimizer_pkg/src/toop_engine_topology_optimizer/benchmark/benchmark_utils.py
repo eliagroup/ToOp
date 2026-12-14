@@ -67,7 +67,6 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
     PreprocessParameters,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
@@ -306,14 +305,14 @@ def get_paths(cfg: PipelineConfig) -> Tuple[Path, Path, Path, Path]:
 
 def prepare_importer_parameters(
     file_path: Path, data_folder: Path, area_settings: Optional[AreaSettings] = None
-) -> UcteImporterParameters | CgmesImporterParameters:
+) -> CgmesImporterParameters:
     """
-    Build importer parameter objects depending on file suffix.
+    Build the importer parameters for a grid model file.
 
     Parameters
     ----------
     file_path : Path
-        The path to the grid model file. The file suffix determines the type of importer parameters to create.
+        The path to the grid model file.
     data_folder : Path
         The path to the folder containing additional data required for the import process.
     area_settings : Optional[AreaSettings], optional
@@ -321,13 +320,8 @@ def prepare_importer_parameters(
 
     Returns
     -------
-    UcteImporterParameters | CgmesImporterParameters
-        An instance of either `UcteImporterParameters` or `CgmesImporterParameters`, depending on the file suffix.
-
-    Notes
-    -----
-    If `file_path` has a `.uct` suffix, a `UcteImporterParameters` object is returned.
-    Otherwise, a `CgmesImporterParameters` object is returned.
+    CgmesImporterParameters
+        The importer parameters for the grid model file.
     """
     if area_settings is None:
         area_settings = AreaSettings(
@@ -339,21 +333,11 @@ def prepare_importer_parameters(
             cross_border_limits_n1=None,
         )
 
-    importer_parameter_dict = {
-        "grid_model_file": file_path,
-        "data_folder": data_folder,
-        "white_list_file": None,
-        "black_list_file": None,
-        "area_settings": area_settings,
-    }
-
-    if file_path.suffix == ".uct":
-        return UcteImporterParameters(**importer_parameter_dict)
-    return CgmesImporterParameters(**importer_parameter_dict)
+    return CgmesImporterParameters(grid_model_file=file_path, data_folder=data_folder, area_settings=area_settings)
 
 
 def run_preprocessing(
-    importer_parameters: UcteImporterParameters | CgmesImporterParameters,
+    importer_parameters: CgmesImporterParameters,
     data_folder: Path,
     preprocessing_parameters: PreprocessParameters,
     is_pandapower_net: bool = False,
@@ -363,7 +347,7 @@ def run_preprocessing(
 
     Parameters
     ----------
-    importer_parameters : UcteImporterParameters | CgmesImporterParameters
+    importer_parameters : CgmesImporterParameters
         Parameters required by the importer for file conversion.
     data_folder : Path
         Path to the folder where data files are stored and processed.
@@ -1013,7 +997,7 @@ def run_dc_optimization_stage(
 
 def run_pipeline(
     pipeline_cfg: PipelineConfig,
-    importer_parameters: UcteImporterParameters | CgmesImporterParameters,
+    importer_parameters: CgmesImporterParameters,
     preprocessing_parameters: PreprocessParameters,
     dc_optim_config: DictConfig,
     ac_validation_cfg: DictConfig,
@@ -1029,7 +1013,7 @@ def run_pipeline(
     ----------
     pipeline_cfg : PipelineConfig
         Configuration object for the pipeline, containing paths and settings.
-    importer_parameters : UcteImporterParameters | CgmesImporterParameters
+    importer_parameters : CgmesImporterParameters
         Parameters for the grid model importer, specifying the source grid model file and related options.
     preprocessing_parameters : PreprocessParameters
         Parameters for the preprocessing stage, controlling data preparation and transformation.

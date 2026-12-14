@@ -15,6 +15,7 @@ from toop_engine_dc_solver.export.station_switch_updates import (
     get_changing_switches_from_changed_bus_groups,
 )
 from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import get_changing_switches_from_bus_groups
+from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import to_simplified_bus_group
 from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
 
@@ -46,7 +47,47 @@ def test_get_coupler_switch_diffs(basic_node_breaker_topology):
         starting_bus_group=starting_station,
     )
 
-    assert result == [{"grid_model_id": "VL4_BREAKER", "open": True}]
+    assert result == [{"grid_model_id": "VL4_BREAKER", "open": True, "role": "coupler_breaker"}]
+
+
+@pytest.mark.parametrize(
+    ("coupler_type", "role"),
+    [
+        ("BREAKER", "coupler_breaker"),
+        ("LOAD_BREAK_SWITCH", "coupler_breaker"),
+        ("DISCONNECTOR", "coupler_disconnector"),
+    ],
+)
+def test_get_coupler_switch_diffs_names_the_role_by_the_coupler_type(
+    basic_node_breaker_topology: list[RuntimeBusGroup], coupler_type: str, role: str
+) -> None:
+    station = to_simplified_bus_group(basic_node_breaker_topology[0])
+    changed_station = station.model_copy(
+        update={"couplers": [coupler.model_copy(update={"coupler_type": coupler_type}) for coupler in station.couplers]}
+    )
+    starting_station = changed_station.model_copy(
+        update={"couplers": [coupler.model_copy(update={"open": False}) for coupler in changed_station.couplers]}
+    )
+
+    result = _get_coupler_switch_diffs(changed_bus_group=changed_station, starting_bus_group=starting_station)
+
+    assert result == [{"grid_model_id": "VL4_BREAKER", "open": True, "role": role}]
+
+
+@pytest.mark.parametrize("coupler_type", [None, "busbar_coupler"])
+def test_get_coupler_switch_diffs_raises_when_the_coupler_type_names_no_switch_kind(
+    basic_node_breaker_topology: list[RuntimeBusGroup], coupler_type: str | None
+) -> None:
+    station = to_simplified_bus_group(basic_node_breaker_topology[0])
+    changed_station = station.model_copy(
+        update={"couplers": [coupler.model_copy(update={"coupler_type": coupler_type}) for coupler in station.couplers]}
+    )
+    starting_station = changed_station.model_copy(
+        update={"couplers": [coupler.model_copy(update={"open": False}) for coupler in changed_station.couplers]}
+    )
+
+    with pytest.raises(ValueError, match="Coupler VL4_BREAKER has the coupler type"):
+        _get_coupler_switch_diffs(changed_bus_group=changed_station, starting_bus_group=starting_station)
 
 
 def test_get_asset_switch_diffs(basic_node_breaker_topology):
@@ -69,8 +110,8 @@ def test_get_asset_switch_diffs(basic_node_breaker_topology):
     )
 
     assert result == [
-        {"grid_model_id": "L42_DISCONNECTOR_3_0", "open": True},
-        {"grid_model_id": "L42_DISCONNECTOR_3_1", "open": False},
+        {"grid_model_id": "L42_DISCONNECTOR_3_0", "open": True, "role": "asset_busbar_disconnector"},
+        {"grid_model_id": "L42_DISCONNECTOR_3_1", "open": False, "role": "asset_busbar_disconnector"},
     ]
 
 
@@ -121,7 +162,7 @@ def test_get_asset_switch_diffs_allows_multiple_active_busbars(basic_node_breake
         starting_bus_group=starting_station,
     )
 
-    assert result == [{"grid_model_id": "L42_DISCONNECTOR_3_1", "open": True}]
+    assert result == [{"grid_model_id": "L42_DISCONNECTOR_3_1", "open": True, "role": "asset_busbar_disconnector"}]
 
 
 def test_get_changing_switches_from_changed_stations_matches_network_diff(
@@ -163,4 +204,22 @@ def test_get_changing_switches_from_changed_stations_matches_network_diff(
     )
 
     SwitchUpdateSchema.validate(result)
-    assert result.reset_index(drop=True).equals(expected.reset_index(drop=True))
+    assert result.drop(columns="role").reset_index(drop=True).equals(expected.reset_index(drop=True))
+    coupler_ids = {coupler.grid_model_id for coupler in changed_station.couplers}
+    assert result["role"].tolist() == [
+        "coupler_breaker" if switch_id in coupler_ids else "asset_busbar_disconnector"
+        for switch_id in result["grid_model_id"]
+    ]
+    assert "coupler_breaker" in result["role"].tolist()
+
+
+def test_get_changing_switches_from_changed_bus_groups_raises_when_a_bus_group_changes_no_switch(
+    basic_node_breaker_topology,
+) -> None:
+    starting_bus_group = to_simplified_bus_group(basic_node_breaker_topology[0])
+
+    with pytest.raises(ValueError, match=f"Changed bus group {starting_bus_group.bus_group_id} changes no switch"):
+        get_changing_switches_from_changed_bus_groups(
+            changed_bus_groups=[starting_bus_group.model_copy(deep=True)],
+            starting_bus_groups=[starting_bus_group],
+        )

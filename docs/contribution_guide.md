@@ -190,17 +190,19 @@ Commit messages are *not* validated but the final squashed commit of your PR wil
 
 ## Release Process
 
-Releases are managed through GitHub Actions and only generate Git tags. No commits are created during the release process.
+Releases are managed through GitHub Actions. They create a Git tag and, for stable releases, a GitHub release and the documentation. No commits are created during the release process.
 
 ### Release Types
 
 1. **Stable Releases** (from `main` branch):
    - Follow semantic versioning (e.g., `v1.2.3`)
    - Used for production-ready code
+   - Get a GitHub release and new documentation
 
 2. **Development Releases** (from feature branches):
    - Include a development identifier (e.g., `v1.2.3.dev12345`)
    - Used for testing and preview purposes
+   - Only get a Git tag
 
 ### Release Workflow
 
@@ -208,10 +210,13 @@ The release process is automated through `.github/workflows/release.yaml`:
 
 1. **Manual Trigger**: Releases are triggered manually via GitHub Actions
 2. **Version Calculation**: Commitizen analyzes commit history to determine the next version
-3. **Tag Creation**: A Git tag is created with the new version
-4. **Tag Push**: The tag is pushed to the repository
+3. **Tag Creation**: A Git tag is created with the new version and pushed to the repository
+4. **GitHub Release** (stable releases only): A GitHub release is published for the tag, with release notes generated from the merged pull requests
+5. **Documentation** (stable releases only): After a reviewer approves the `docs` environment, the documentation is built for every published stable release and deployed to GitHub Pages. The new release becomes `latest`, and each release's changelog page is built from its GitHub release notes
 
-**Note**: Releases only create Git tags. No packages are published to external registries.
+The documentation is built in the same workflow run, after the GitHub release is published, so the new release is always part of it.
+
+**Note**: No packages are published to external registries.
 
 ### Creating a Release
 
@@ -219,8 +224,10 @@ The release process is automated through `.github/workflows/release.yaml`:
 2. Go to the GitHub Actions tab in the repository
 3. Select the "release" workflow
 4. Click "Run workflow" and select the appropriate branch
-5. The workflow will automatically determine the next version and create a tag
-6. Publish a GitHub release for the new tag. Publishing it starts the `docs` workflow, which builds the documentation for every published release and makes the new one `latest`
+5. The workflow will automatically determine the next version, create a tag and, on `main`, publish the GitHub release
+6. For a stable release, edit the generated release notes if you want to add an introduction or regroup the changes. Then approve the `publish-docs` job. The changelog in the docs shows the notes as they are when the job runs
+
+To rebuild the documentation without a new release, for example after fixing the notes of a release, re-run the `publish-docs` job of the latest stable release run.
 
 ## Getting Help
 

@@ -23,12 +23,18 @@ on:
 
 permissions: {}
 
+env:
+  CHANGELOG_FILE: "docs/changelog.md"
+
 jobs:
   bump-version:
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      is-dev-release: ${{ steps.tag.outputs.is-dev-release }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
@@ -77,12 +83,149 @@ jobs:
       - name: Configure git profile
         uses: ./.github/actions/configure-git-profile
       - name: Create release tag
+        id: tag
         run: |
           echo "Creating git tag"
           git tag "v$newVersion"
+          echo "tag=v$newVersion" >> "$GITHUB_OUTPUT"
+          echo "is-dev-release=$isDevRelease" >> "$GITHUB_OUTPUT"
 
       - name: Push tags to remote
         run: |
           echo "Pushing changes to remote."
           git push --tags
           
+
+  # Only stable releases get a GitHub release and new docs. Development releases
+  # stop at the tag.
+  github-release:
+    needs: bump-version
+    if: needs.bump-version.outputs.is-dev-release == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.bump-version.outputs.tag }}
+        run: |
+          echo "Publishing GitHub release $RELEASE_TAG with generated notes"
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "$RELEASE_TAG" \
+            --generate-notes
+
+  # Builds the docs for every published stable release and makes the newest one
+  # `latest`. The docs environment needs a reviewer to approve this job. Polish
+  # the generated release notes before approving: the changelog page of each
+  # release is built from its notes as they are at that moment. To rebuild the
+  # docs without a new release, re-run this job from the latest release run.
+  publish-docs:
+    needs: github-release
+    runs-on: ubuntu-latest
+    environment: docs
+    concurrency:
+      group: docs-gh-pages
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+        with:
+          fetch-depth: 0 # fetch full history
+          fetch-tags: true # ensure tags are fetched
+          persist-credentials: true # keeps GITHUB_TOKEN set up for pushing back to remote
+          ssh-key: ${{ secrets.RELEASE_KEY }}
+
+      - name: Configure git profile
+        uses: ./.github/actions/configure-git-profile
+
+      - name: "Set up Python"
+        uses: ./.github/actions/setup-python
+
+      # Staged outside the work tree because the build loop below checks out
+      # each release tag, and older tags do not contain this script.
+      - name: Stage the architecture app builder
+        run: |
+          set -euo pipefail
+          cp scripts/build_architecture_app.sh "$RUNNER_TEMP/build_architecture_app.sh"
+          chmod +x "$RUNNER_TEMP/build_architecture_app.sh"
+
+      - name: Build documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          echo "Getting stable releases"
+          releases_json=$(gh release list --exclude-drafts --exclude-pre-releases --limit 200 --json tagName)
+          latest_tag=$(echo "$releases_json" | jq -r '.[0].tagName // empty')
+
+          if [ -z "$latest_tag" ]; then
+            echo "No stable GitHub releases found. Exiting without deployment."
+            exit 0
+          fi
+
+          echo "Latest stable release tag: $latest_tag"
+          echo "$releases_json" | jq -r 'reverse | .[].tagName' | while IFS= read -r release_tag; do
+              [ -z "$release_tag" ] && continue
+
+              echo "Building documentation for tag $release_tag"
+
+              echo "Checking out commit tag"
+              git checkout --force "$release_tag"
+
+              # Each tag brings its own doc group: older releases build with MkDocs and
+              # upstream mike, newer ones with Zensical and the Zensical fork of mike.
+              echo "Syncing documentation dependencies for tag $release_tag"
+              uv sync --frozen --only-group doc
+
+              mkdir -p "$(dirname "$CHANGELOG_FILE")"
+
+              echo "Adding changelog to the docs nav"
+              # NOTE:
+              # - We are in a detached HEAD after checking out the tag above.
+              # - The change to mkdocs.yml is temporary and only used for this build. Releases
+              #   built with Zensical read the same file, so this works for both builders.
+              # - It is discarded when the workflow checks out the next tag or the gh-pages branch.
+              # - We intentionally mutate mkdocs.yml in-place here instead of maintaining a separate config file.
+              echo "  - Changelog: changelog.md" >> mkdocs.yml
+
+              echo "Fetching release url"
+              url=$(gh release view "$release_tag" --json url | jq -r '.url')
+              printf '# [%s](%s)\n' "$release_tag" "$url" > "$CHANGELOG_FILE"
+
+              echo "Fetching release body"
+              gh release view "$release_tag" --json body | jq -r '.body' >> "$CHANGELOG_FILE"
+
+              if [ "$release_tag" = "$latest_tag" ]; then
+                # Only the newest release carries the interactive app: it is
+                # 6 MB of static assets, and shipping a copy per release would
+                # grow the gh-pages branch without bound.
+                echo "Building the interactive architecture app for $release_tag"
+                "$RUNNER_TEMP/build_architecture_app.sh"
+
+                echo "Writing to gh-pages branch with latest alias"
+                uv run mike deploy --update-aliases "$release_tag" latest
+              else
+                echo "Writing to gh-pages branch"
+                uv run mike deploy "$release_tag"
+              fi
+          done
+
+      - name: Set default version tag
+        run: |
+          uv run mike set-default latest --allow-empty
+
+      - name: Publish documentation
+        run: |
+          git checkout gh-pages --force || git checkout -b gh-pages origin/gh-pages
+          git push origin gh-pages
+
+      - name: Restore initial checkout for post-job cleanup
+        if: always()
+        run: |
+          git checkout --force "$GITHUB_SHA"

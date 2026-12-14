@@ -113,7 +113,6 @@ nav:
       - Contingency Analysis: references/reference_contingency_analysis.md
   - Importer:
     - importer/intro.md
-    - importer/pandapower/index.md
     - importer/pypowsybl/index.md
     - importer/pypowsybl/artificial_limits.md
     - importer/pypowsybl/merge_ucte_with_cgmes.md
@@ -180,10 +179,9 @@ nav:
       - Contingency Analysis: references/reference_contingency_analysis.md
   - Contingency Analysis:
     - contingency_analysis/intro.md
-    - contingency_analysis/cascade.md
     - contingency_analysis/propagation.md
     - contingency_analysis/result_filtering.md
-    - contingency_analysis/progress.md
+    - contingency_analysis/limit_table.md
     - Code Reference:
       - Importer: references/reference_importer.md
       - DC Solver: references/reference_dc_solver.md
@@ -191,8 +189,19 @@ nav:
       - Interfaces: references/reference_interfaces.md
       - Grid Helpers: references/reference_grid_helpers.md
       - Contingency Analysis: references/reference_contingency_analysis.md
-  - Contribution Guide: contribution_guide.md
-  - Benchmark:
-    - benchmark.md
-    - Code Reference: references/reference_benchmark.md
-  - Wall Of Shame: wall_of_shame.md
+  - Architecture:
+    - Overview: architecture/README.md
+    - Design decisions:
+      - architecture/decision-drafts/001-crac-rework/README.md
+      - architecture/decision-drafts/001-crac-rework/design-details.md
+      - architecture/decision-drafts/002-postgres-commands/README.md
+      - architecture/decision-drafts/002-postgres-commands/design-details.md
+      - architecture/decision-drafts/003-curative-actions/README.md
+  - Resources:
+    - Roadmap: roadmap.md
+    - Glossary: glossary.md
+    - Benchmark:
+      - benchmark.md
+      - Code Reference: references/reference_benchmark.md
+    - Contribution Guide: contribution_guide.md
+    - Wall Of Shame: wall_of_shame.md

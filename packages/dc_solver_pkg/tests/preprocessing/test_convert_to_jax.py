@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
 from tests.network_data_pickle import load_network_data
-from toop_engine_dc_solver.example_grids import case30_with_psts_pandapower, case30_with_psts_powsybl
+from toop_engine_dc_solver.example_grids import case30_with_psts_powsybl
 from toop_engine_dc_solver.jax.injections import default_injection
 from toop_engine_dc_solver.jax.inputs import (
     load_static_information,
@@ -39,10 +39,72 @@ from toop_engine_dc_solver.preprocess.preprocess import NetworkData
 from toop_engine_dc_solver.preprocess.preprocess_bb_outage import (
     preprocess_bb_outages,
 )
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
 from toop_engine_interfaces.stored_action_set import load_action_set
+
+
+def test_convert_to_jax_bb_outage_always_articulation_grid(
+    create_busbar_outage_always_articulation_data_path: Path,
+) -> None:
+    _, static_information, network_data = load_grid(
+        data_folder_dirfs=DirFileSystem(str(create_busbar_outage_always_articulation_data_path)),
+        parameters=PreprocessParameters(preprocess_bb_outages=True),
+        lf_params=get_cgmes_distributed_slack_parameters(),
+    )
+
+    static_information = replace(
+        static_information,
+        dynamic_information=replace(static_information.dynamic_information, bb_outage_baseline_analysis=None),
+    )
+    rel_bb_outage_data = static_information.dynamic_information.action_set.rel_bb_outage_data
+    assert rel_bb_outage_data is not None
+
+    representative_action_indices = np.asarray(static_information.dynamic_information.action_set.action_start_indices)
+    articulation_mask = np.asarray(rel_bb_outage_data.articulation_node_mask)[representative_action_indices]
+    valid_busbar_mask = np.asarray(rel_bb_outage_data.valid_busbar_mask)[representative_action_indices]
+    exported_busbar_ids = extract_busbar_outage_ids(network_data)
+
+    assert np.any(articulation_mask & ~valid_busbar_mask)
+    assert static_information.dynamic_information.n_bb_outages == len(exported_busbar_ids)
+
+
+def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> None:
+    folder = tmp_path_factory.mktemp("case30")
+    case30_with_psts_powsybl(folder)
+    filesystem_dir = DirFileSystem(str(folder))
+    _, static_information, _ = load_grid(
+        data_folder_dirfs=filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters()
+    )
+    validate_static_information(static_information)
+    assert static_information.dynamic_information.nodal_injection_information is not None
+    assert static_information.dynamic_information.nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
+
+    assert static_information.dynamic_information.nodal_injection_information.pst_n_taps.shape == (2,)
+    pst_n_taps = static_information.dynamic_information.nodal_injection_information.pst_n_taps
+    assert pst_n_taps[0] != pst_n_taps[1], "Case30 should have different number of taps for the two PSTs."
+    assert static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape == (
+        2,
+        jnp.max(pst_n_taps),
+    )
+    assert (
+        static_information.dynamic_information.nodal_injection_information.pst_tap_susceptance_values.shape
+        == static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape
+    )
+
+    action_set = load_action_set(
+        folder / PREPROCESSING_PATHS["action_set_file_path"],
+        folder / PREPROCESSING_PATHS["action_set_diff_path"],
+    )
+    assert len(action_set.pst_ranges) == 2
+
+
+def test_load_grid_allows_pst_only_without_relevant_subs(three_node_pst_example_data_folder: Path) -> None:
+    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
+
+    assert network_data.relevant_nodes.size == 0
+    assert network_data.branch_action_set == []
 
 
 def test_convert_relevant_injections(network_data_preprocessed: NetworkData) -> None:
@@ -114,7 +176,6 @@ def test_convert_to_jax(network_data_preprocessed: NetworkData) -> None:
 
 
 def test_convert_to_jax_bb_outage(network_data_preprocessed: NetworkData) -> None:
-    # 71%%bus is a relevant node while 67%%bus is non-relevant node
     static_information = convert_to_jax(network_data_preprocessed, preprocess_bb_outages=True)
     validate_static_information(static_information)
     static_information_nminus1 = replace(
@@ -172,46 +233,15 @@ def test_convert_to_jax_bb_outage(network_data_preprocessed: NetworkData) -> Non
         )
 
 
-def test_convert_to_jax_bb_outage_always_articulation_grid(
-    create_busbar_outage_always_articulation_data_path: Path,
-) -> None:
-    _, static_information, network_data = load_grid(
-        data_folder_dirfs=DirFileSystem(str(create_busbar_outage_always_articulation_data_path)),
-        pandapower=False,
-        parameters=PreprocessParameters(preprocess_bb_outages=True),
-        lf_params=CGMES_DISTRIBUTED_SLACK,
-    )
-
-    static_information = replace(
-        static_information,
-        dynamic_information=replace(static_information.dynamic_information, bb_outage_baseline_analysis=None),
-    )
-    rel_bb_outage_data = static_information.dynamic_information.action_set.rel_bb_outage_data
-    assert rel_bb_outage_data is not None
-
-    representative_action_indices = np.asarray(static_information.dynamic_information.action_set.action_start_indices)
-    articulation_mask = np.asarray(rel_bb_outage_data.articulation_node_mask)[representative_action_indices]
-    valid_busbar_mask = np.asarray(rel_bb_outage_data.valid_busbar_mask)[representative_action_indices]
-    exported_busbar_ids = extract_busbar_outage_ids(network_data)
-
-    assert np.any(articulation_mask & ~valid_busbar_mask)
-    assert static_information.dynamic_information.n_bb_outages == len(exported_busbar_ids)
-
-
 def test_load_grid(data_folder: Path) -> None:
     with TemporaryDirectory() as temp_dir:
         temp_dir = Path(temp_dir)
         shutil.copytree(data_folder, temp_dir, dirs_exist_ok=True)
         filesystem_dir = DirFileSystem(str(temp_dir))
-        stats, static_information, network_data = load_grid(
-            data_folder_dirfs=filesystem_dir,
-            chronics_id=0,
-            timesteps=slice(0, 1),
-            pandapower=True,
-        )
+        stats, static_information, network_data = load_grid(data_folder_dirfs=filesystem_dir)
         static_information_path = temp_dir / PREPROCESSING_PATHS["static_information_file_path"]
         assert os.path.exists(static_information_path)
-        assert os.path.exists(temp_dir / PREPROCESSING_PATHS["grid_file_path_pandapower"])
+        assert os.path.exists(temp_dir / PREPROCESSING_PATHS["grid_file_path_powsybl"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["action_set_file_path"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["action_set_diff_path"])
         assert os.path.exists(temp_dir / PREPROCESSING_PATHS["nminus1_definition_file_path"])
@@ -221,15 +251,15 @@ def test_load_grid(data_folder: Path) -> None:
         assert stats is not None
 
 
-def test_load_grid_case30(tmp_path_factory: pytest.TempPathFactory) -> None:
-    folder = tmp_path_factory.mktemp("case30")
-    case30_with_psts_pandapower(folder)
+def test_load_grid_persists_controllable_psts(data_folder: Path) -> None:
+    folder = data_folder
     filesystem_dir = DirFileSystem(str(folder))
-    _, static_information, _ = load_grid(data_folder_dirfs=filesystem_dir, pandapower=True)
+    _, static_information, _ = load_grid(data_folder_dirfs=filesystem_dir)
     validate_static_information(static_information)
     nodal_injection_information = static_information.dynamic_information.nodal_injection_information
     assert nodal_injection_information is not None
-    assert nodal_injection_information.controllable_pst_branch_indices.shape == (3,)
+    # The complex grid has three PSTs, two of them controllable
+    assert nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
     assert nodal_injection_information.pst_tap_susceptance_values.shape == nodal_injection_information.pst_tap_values.shape
 
     loaded_static_information = load_static_information(folder / PREPROCESSING_PATHS["static_information_file_path"])
@@ -239,42 +269,10 @@ def test_load_grid_case30(tmp_path_factory: pytest.TempPathFactory) -> None:
         folder / PREPROCESSING_PATHS["action_set_file_path"],
         folder / PREPROCESSING_PATHS["action_set_diff_path"],
     )
-    assert len(action_set.pst_ranges) == 3
-
-
-def test_load_grid_case30_powsybl(tmp_path_factory: pytest.TempPathFactory) -> None:
-    folder = tmp_path_factory.mktemp("case30")
-    case30_with_psts_powsybl(folder)
-    filesystem_dir = DirFileSystem(str(folder))
-    _, static_information, _ = load_grid(
-        data_folder_dirfs=filesystem_dir, pandapower=False, lf_params=CGMES_DISTRIBUTED_SLACK
-    )
-    validate_static_information(static_information)
-    assert static_information.dynamic_information.nodal_injection_information is not None
-    assert static_information.dynamic_information.nodal_injection_information.controllable_pst_branch_indices.shape == (2,)
-
-    assert static_information.dynamic_information.nodal_injection_information.pst_n_taps.shape == (2,)
-    pst_n_taps = static_information.dynamic_information.nodal_injection_information.pst_n_taps
-    assert pst_n_taps[0] != pst_n_taps[1], "Case30 should have different number of taps for the two PSTs."
-    assert static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape == (
-        2,
-        jnp.max(pst_n_taps),
-    )
-    assert (
-        static_information.dynamic_information.nodal_injection_information.pst_tap_susceptance_values.shape
-        == static_information.dynamic_information.nodal_injection_information.pst_tap_values.shape
-    )
-
-    action_set = load_action_set(
-        folder / PREPROCESSING_PATHS["action_set_file_path"],
-        folder / PREPROCESSING_PATHS["action_set_diff_path"],
-    )
     assert len(action_set.pst_ranges) == 2
 
 
-# TODO: Complete this test method
-def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, oberrhein_outage_station_busbars_map) -> None:
-    outage_station_busbars_map = oberrhein_outage_station_busbars_map
+def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, outage_station_busbars_map) -> None:
     network_data_preprocessed = replace(
         network_data_preprocessed,
         busbar_outage_map=outage_station_busbars_map,
@@ -282,8 +280,16 @@ def test_convert_rel_bb_outage_data(network_data_preprocessed: NetworkData, ober
     network_data_preprocessed = preprocess_bb_outages(network_data_preprocessed)
     rel_bb_outage_data = convert_rel_bb_outage_data(network_data_preprocessed)
     assert rel_bb_outage_data.deltap_set.shape[:2] == rel_bb_outage_data.nodal_indices.shape
-    # There are no critical busbars in the Oberrhein network
-    assert jnp.all(rel_bb_outage_data.articulation_node_mask == False)
+    # Busbars whose outage islands the grid are flagged exactly as preprocessing found them, per action and busbar slot.
+    # The complex grid has such busbars.
+    expected_articulation_mask = np.zeros_like(np.asarray(rel_bb_outage_data.articulation_node_mask))
+    action_row = 0
+    for station_articulation_nodes in network_data_preprocessed.rel_bb_articulation_nodes:
+        for action_articulation_nodes in station_articulation_nodes:
+            expected_articulation_mask[action_row, action_articulation_nodes] = True
+            action_row += 1
+    assert np.array_equal(np.asarray(rel_bb_outage_data.articulation_node_mask), expected_articulation_mask)
+    assert expected_articulation_mask.any()
 
     # Case 2: When busbar_outage_map is empty.
     # In this case, busbar_outage_map is comprises of all relevant busbars in the
@@ -344,8 +350,8 @@ def test_convert_rel_bb_outage_data_marks_only_configured_busbars_valid(network_
     assert rel_bb_outage_data.valid_busbar_flat_indices.tolist() == [0, 2]
 
 
-def test_get_bb_outage_baseline_analysis(jax_inputs_oberrhein):
-    static_information = jax_inputs_oberrhein[1]
+def test_get_bb_outage_baseline_analysis(jax_inputs_complex_grid_bb_outage):
+    static_information = jax_inputs_complex_grid_bb_outage[1]
     result = get_bb_outage_baseline_analysis(
         static_information.dynamic_information,
         1000.0,
@@ -364,10 +370,3 @@ def test_convert_to_jax_uses_neutral_busbar_penalty_defaults(network_data_prepro
     assert static_information.solver_config.clip_bb_outage_penalty is False
     assert static_information.dynamic_information.bb_outage_baseline_analysis is not None
     assert static_information.dynamic_information.bb_outage_baseline_analysis.more_splits_penalty == 0.0
-
-
-def test_load_grid_allows_pst_only_without_relevant_subs(three_node_pst_example_data_folder: Path) -> None:
-    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
-
-    assert network_data.relevant_nodes.size == 0
-    assert network_data.branch_action_set == []

@@ -10,26 +10,26 @@ import polars as pl
 import pypowsybl
 import pytest
 from pypowsybl.network.impl.network import Network
-from toop_engine_contingency_analysis.ac_loadflow_service.ac_loadflow_service import get_ac_loadflow_results
+from toop_engine_contingency_analysis.ac_loadflow_service.ac_loadflow_service import get_security_analysis_results
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import get_p_max
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_importer.pypowsybl_import.artificial_limits import ARTIFICIAL_DC_LIMITS, create_artificial_limits
 from toop_engine_interfaces.loadflow_result_helpers_polars import extract_worst_case_branch_results_polars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import DoubleLimits
-from toop_engine_interfaces.nminus1_definition import Contingency, MonitoredElement, Nminus1Definition
+from toop_engine_interfaces.nminus1_definition import Contingency, LoadingConstraint, MonitoredElement, Nminus1Definition
 
 
 def test_create_artificial_limits(complex_grid_network: Network) -> None:
     network = complex_grid_network
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     limits = network.get_operational_limits().reset_index()
     limits = limits[limits.element_type == "LINE"]
     permanent = limits[limits.name == "permanent_limit"].groupby(["element_id", "side"]).value.max()
     n_1 = limits[limits.name == "dacf_permanent_n_1"].groupby(["element_id", "side"]).value.max()
     n_1 = n_1.reindex(permanent.index).fillna(permanent)
-    line_ids = permanent.unstack()["ONE"].dropna().index[:3]
-    optimized_id, non_worsening_id, both_id = line_ids
-    flow_fraction = {optimized_id: 0.5, non_worsening_id: 0.3, both_id: 0.5}
+    line_ids = permanent.unstack()["ONE"].dropna().index[:4]
+    relieve_id, hold_id, relieve_hold_id, cap_id = line_ids
+    flow_fraction = {relieve_id: 0.5, hold_id: 0.3, relieve_hold_id: 0.5, cap_id: 0.5}
     n_1_factor = 1.2
 
     # The lines of the complex grid only have limits on side one
@@ -44,9 +44,12 @@ def test_create_artificial_limits(complex_grid_network: Network) -> None:
     )
     nminus1_definition = Nminus1Definition(
         monitored_elements=[
-            MonitoredElement(id=optimized_id, kind="branch", type="LINE", optimized=True, non_worsening=False),
-            MonitoredElement(id=non_worsening_id, kind="branch", type="LINE", optimized=False, non_worsening=True),
-            MonitoredElement(id=both_id, kind="branch", type="LINE", optimized=True, non_worsening=True),
+            MonitoredElement(id=relieve_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.RELIEVE),
+            MonitoredElement(id=hold_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.HOLD),
+            MonitoredElement(
+                id=relieve_hold_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.RELIEVE_HOLD
+            ),
+            MonitoredElement(id=cap_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.CAP),
         ],
         contingencies=[Contingency(id="BASECASE", elements=[])],
     )
@@ -58,32 +61,36 @@ def test_create_artificial_limits(complex_grid_network: Network) -> None:
         case_limits = new_limits[new_limits.name == f"artificial_limit_{case}"].set_index(["element_id", "side"]).value
         assert set(case_limits.index.get_level_values("element_id")) == set(line_ids)
         for (line_id, side), value in case_limits.items():
-            # Optimized-only branches below the lower limit get the lower limit, the others their flow
-            # but non-worsening branches at least the minimum non-worsening limit
-            fraction = 0.9 if line_id == optimized_id else flow_fraction[line_id] * factor
-            if line_id != optimized_id:
+            # Relieve-only and cap branches below the lower limit get the lower limit, the others their flow
+            # but hold branches at least the minimum hold limit
+            fraction = 0.9 if line_id in (relieve_id, cap_id) else flow_fraction[line_id] * factor
+            if line_id not in (relieve_id, cap_id):
                 fraction = max(
-                    fraction * (1 + DoubleLimits().non_worsening_margin),
-                    DoubleLimits().minimum_lower_physical_non_worsening_limit,
+                    fraction * (1 + DoubleLimits().hold_margin),
+                    DoubleLimits().minimum_hold_limit,
                 )
             assert value == pytest.approx(fraction * physical[line_id, side])
 
 
 def test_artificial_limits_equal_permanent_limits_without_double_limits(complex_grid_network: Network) -> None:
     network = complex_grid_network
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     branches = network.get_branches(attributes=["type", "i1"])
     # Branches without a loadflow are out of service or outside the main component, the DC solver ignores them
     branches_with_flow = branches.index[branches["i1"].notna()]
     nminus1_definition = Nminus1Definition(
         monitored_elements=[
-            MonitoredElement(id=branch_id, kind="branch", type=branch_type, optimized=True, non_worsening=False)
+            MonitoredElement(id=branch_id, kind="branch", type=branch_type, loading_constraint=LoadingConstraint.RELIEVE)
             for branch_id, branch_type in branches["type"].items()
         ],
         contingencies=[Contingency(id="BASECASE", elements=[])],
     )
-    security_analysis_results = get_ac_loadflow_results(
-        net=network, n_minus_1_definition=nminus1_definition, lf_params=CGMES_DISTRIBUTED_SLACK
+    security_analysis_results = get_security_analysis_results(
+        net=network,
+        n_minus_1_definition=nminus1_definition,
+        security_analysis_params=pypowsybl.security.Parameters(
+            load_flow_parameters=get_cgmes_distributed_slack_parameters()
+        ),
     )
     worst_case_currents = extract_worst_case_branch_results_polars(security_analysis_results, nminus1_definition, timestep=0)
 
@@ -109,10 +116,12 @@ def test_artificial_limits_equal_permanent_limits_without_double_limits(complex_
 
 def test_ac_and_dc_artificial_limits_coexist_after_reload(complex_grid_network: Network, tmp_path) -> None:
     network = complex_grid_network
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     line_id = network.get_lines(attributes=["i1"]).dropna().index[0]
     nminus1_definition = Nminus1Definition(
-        monitored_elements=[MonitoredElement(id=line_id, kind="branch", type="LINE", optimized=True, non_worsening=False)],
+        monitored_elements=[
+            MonitoredElement(id=line_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.RELIEVE)
+        ],
         contingencies=[Contingency(id="BASECASE", elements=[])],
     )
     worst_case = pl.DataFrame({"element": [line_id], "side": [1], "n0": [1.0], "n1": [1.0]})
@@ -129,7 +138,7 @@ def test_ac_and_dc_artificial_limits_coexist_after_reload(complex_grid_network: 
 
 def test_artificial_limits_skip_occupied_durations(complex_grid_network: Network) -> None:
     network = complex_grid_network
-    pypowsybl.loadflow.run_ac(network, CGMES_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
     all_limits = network.get_operational_limits().reset_index()
     with_permanent = all_limits[(all_limits.name == "permanent_limit") & (all_limits.side == "ONE")].element_id
     line_id = next(line for line in network.get_lines(attributes=["i1"]).dropna().index if line in set(with_permanent))
@@ -143,7 +152,9 @@ def test_artificial_limits_skip_occupied_durations(complex_grid_network: Network
         .set_index("element_id")
     )
     nminus1_definition = Nminus1Definition(
-        monitored_elements=[MonitoredElement(id=line_id, kind="branch", type="LINE", optimized=True, non_worsening=False)],
+        monitored_elements=[
+            MonitoredElement(id=line_id, kind="branch", type="LINE", loading_constraint=LoadingConstraint.RELIEVE)
+        ],
         contingencies=[Contingency(id="BASECASE", elements=[])],
     )
     worst_case = pl.DataFrame({"element": [line_id], "side": [1], "n0": [1.0], "n1": [1.0]})

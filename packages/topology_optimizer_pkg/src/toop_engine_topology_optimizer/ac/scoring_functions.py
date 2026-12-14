@@ -19,7 +19,10 @@ from beartype.typing import Collection, Optional
 from toop_engine_contingency_analysis.compute_metrics import (
     compute_metrics as compute_metrics_lfs,
 )
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
+from toop_engine_contingency_analysis.compute_metrics import (
+    is_unavailable_from_limit_violations,
+)
+from toop_engine_dc_solver.postprocess.postprocess_powsybl import AdditionalActionInfo, PowsyblRunner
 from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.loadflow_result_helpers_polars import (
     concatenate_loadflow_results_polars,
@@ -74,7 +77,7 @@ def get_early_stopping_contingency_ids(
 
 
 def update_runner_nminus1(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     nminus1_def: Nminus1Definition,
     case_ids_all_t: Collection[str],
 ) -> None:
@@ -84,7 +87,7 @@ def update_runner_nminus1(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to update.
     nminus1_def : Nminus1Definition
         The original N-1 definition to use as a template.
@@ -100,7 +103,7 @@ def update_runner_nminus1(
 
 
 def compute_loadflow_and_metrics(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topology: ACOptimTopology,
     base_case_id: Optional[str],
     critical_voltage_jump_percent: float,
@@ -115,7 +118,7 @@ def compute_loadflow_and_metrics(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to use for simulations.
     topology : ACOptimTopology
         The topology to evaluate.
@@ -144,27 +147,28 @@ def compute_loadflow_and_metrics(
     if cases_subset is not None:
         update_runner_nminus1(runner, original_n_minus1_def, cases_subset)
 
-    lfs, additional_info = compute_loadflow(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        pst_setpoints=topology.pst_setpoints,
-        runner=runner,
-    )
-    metrics = compute_metrics_single_timestep(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        loadflow=lfs,
-        additional_info=additional_info,
-        base_case_id=base_case_id,
-        critical_voltage_jump_percent=critical_voltage_jump_percent,
-        critical_va_diff_degree=critical_va_diff_degree,
-        limit_scope=limit_scope,
-        displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
-    )
-
-    if cases_subset is not None:
-        # Restore the original N-1 definitions in the runners
-        runner.store_nminus1_definition(original_n_minus1_def)
+    try:
+        lfs, additional_info = compute_loadflow(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            pst_setpoints=topology.pst_setpoints,
+            runner=runner,
+        )
+        metrics = compute_metrics_single_timestep(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            loadflow=lfs,
+            additional_info=additional_info,
+            base_case_id=base_case_id,
+            critical_voltage_jump_percent=critical_voltage_jump_percent,
+            critical_va_diff_degree=critical_va_diff_degree,
+            limit_scope=limit_scope,
+            displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
+        )
+    finally:
+        if cases_subset is not None:
+            # Restore the original N-1 definition even if the topology fails, the runner is reused for the next one
+            runner.store_nminus1_definition(original_n_minus1_def)
 
     return lfs, additional_info, metrics
 
@@ -226,7 +230,9 @@ def compute_metrics_single_timestep(
     Returns
     -------
     Metrics
-        The metrics for the timestep
+        The metrics for the timestep. The fitness is the N-1 overload current, in A, AC metrics have no overload energy.
+        The metrics that the limit violation table cannot provide are left out of the extra scores instead of reported
+        as 0, see is_unavailable_from_limit_violations.
 
     Raises
     ------
@@ -240,7 +246,9 @@ def compute_metrics_single_timestep(
         critical_voltage_jump_threshold=critical_voltage_jump_percent,
         displayed_branch_ids=displayed_branch_ids,
     )
-    for required_metric in (f"overload_energy_{limit_scope}_n_1", f"critical_branch_count_{limit_scope}_n_1"):
+    violations_only = loadflow.uses_limit_violations
+    overload_metric = f"overload_current_{limit_scope}_n_1"
+    for required_metric in (overload_metric, f"critical_branch_count_{limit_scope}_n_1"):
         if metrics[required_metric] is None:
             raise ValueError(
                 f"{required_metric} is None, no branch has the {limit_scope} limit. "
@@ -249,17 +257,13 @@ def compute_metrics_single_timestep(
     metrics = {
         key: (0.0 if value is None else np.nan_to_num(value, nan=0, posinf=INF_FITNESS, neginf=-INF_FITNESS).item())
         for key, value in metrics.items()
+        if not (violations_only and is_unavailable_from_limit_violations(key))
     }
-    non_successful_states = [
-        ConvergenceStatus.FAILED.value,
-        ConvergenceStatus.MAX_ITERATION_REACHED.value,
-        ConvergenceStatus.NO_CALCULATION.value,
-    ]
     metrics.update(
         {
             "split_subs": len(actions),
             "disconnected_branches": len(disconnections),
-            "non_converging_loadflows": loadflow.converged.filter(pl.col("status").is_in(non_successful_states))
+            "non_converging_loadflows": loadflow.converged.filter(pl.col("status").is_in(ConvergenceStatus.failed_values()))
             .select(pl.len())
             .collect()
             .item(),
@@ -269,7 +273,7 @@ def compute_metrics_single_timestep(
         metrics["switching_distance"] = extract_switching_distance(additional_info)
     worst_k_contingent_cases = metrics.pop("worst_k_contingent_cases", None)
     return Metrics(
-        fitness=metrics[f"overload_energy_{limit_scope}_n_1"],
+        fitness=metrics[overload_metric],
         extra_scores=metrics,
         worst_k_contingent_cases=worst_k_contingent_cases,
     )
@@ -279,7 +283,7 @@ def compute_loadflow(
     actions: list[int],
     disconnections: list[int],
     pst_setpoints: Optional[list[int]],
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
 ) -> tuple[LoadflowResultsPolars, Optional[AdditionalActionInfo]]:
     """Compute the loadflow for a given strategy
 
@@ -291,7 +295,7 @@ def compute_loadflow(
         The disconnections for the timestep
     pst_setpoints : Optional[list[int]]
         The PST setpoints for the topology, or None if PST taps are not part of the topology.
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to use
 
     Returns
@@ -328,14 +332,16 @@ def evaluate_acceptance(
     Checked metrics are:
         non_converging_loadflows: the number of non-converging loadflows should be less than or equal to
             reject_convergence_threshold * unsplit.extra_scores.get("non_converging_loadflows", 0)
-        overload_energy_<limit_scope>_n_1: the overload energy should be less than or equal to
-            reject_overload_threshold * unsplit.extra_scores.get("overload_energy_<limit_scope>_n_1", 0)
+        overload_current_<limit_scope>_n_1: the overload current, the fitness, should be less than or equal to
+            reject_overload_threshold * unsplit.extra_scores.get("overload_current_<limit_scope>_n_1", 0).
         critical_branch_count_<limit_scope>_n_1: the number of critical branches should be less than or equal
             to reject_critical_branch_threshold * unsplit.extra_scores.get("critical_branch_count_<limit_scope>_n_1", 0)
         voltage_jump_count_n_1: the number of critical voltage jumps should be less than or equal
             to reject_voltage_jump_threshold * unsplit.extra_scores.get("voltage_jump_count_n_1", 0)
         critical_va_diff_count_n_1: the number of critical voltage-angle differences should be less than or equal
             to reject_critical_va_diff_threshold * unsplit.extra_scores.get("critical_va_diff_count_n_1", 0)
+        The voltage jump and voltage-angle-difference counts are not checked if a loadflow comes from the limit
+        violation table, which cannot provide them. initialize_optimization warns about this once per optimization.
 
     Parameters
     ----------
@@ -372,12 +378,8 @@ def evaluate_acceptance(
         A TopologyRejectionReason if the split results are rejected, None if accepted.
     """
     n_non_converged_unsplit = np.array([metrics_unsplit.extra_scores.get("non_converging_loadflows", 0)])
-    n_non_converged_split = np.array(
-        [
-            metrics_split.extra_scores.get("non_converging_loadflows", 0)
-            - metrics_split.extra_scores.get("disconnected_branches", 0)
-        ]
-    )
+    # Only solver failures count, so the not calculated outage of a disconnected branch needs no correction
+    n_non_converged_split = np.array([metrics_split.extra_scores.get("non_converging_loadflows", 0)])
     convergence_acceptable = np.all(n_non_converged_split <= n_non_converged_unsplit * reject_convergence_threshold)
     if not convergence_acceptable:
         return TopologyRejectionReason(
@@ -388,12 +390,13 @@ def evaluate_acceptance(
             early_stopping=early_stopping,
         )
 
-    unsplit_overload = np.array([metrics_unsplit.extra_scores.get(f"overload_energy_{limit_scope}_n_1", 0)])
-    split_overload = np.array([metrics_split.extra_scores.get(f"overload_energy_{limit_scope}_n_1", 99999)])
+    overload_metric = f"overload_current_{limit_scope}_n_1"
+    unsplit_overload = np.array([metrics_unsplit.extra_scores.get(overload_metric, 0)])
+    split_overload = np.array([metrics_split.extra_scores.get(overload_metric, 99999)])
     overload_improvement = np.all(split_overload <= unsplit_overload * reject_overload_threshold)
     if not overload_improvement:
         return TopologyRejectionReason(
-            criterion="overload-energy",
+            criterion="overload-current",
             value_after=float(split_overload.sum()),
             value_before=float(unsplit_overload.sum()),
             threshold=reject_overload_threshold,
@@ -419,7 +422,13 @@ def evaluate_acceptance(
             early_stopping=early_stopping,
         )
 
-    if enable_critical_voltage_rejection:
+    # Loadflows from the limit violation table have no voltage metrics, initialize_optimization warns about it once
+    voltage_metrics_available = all(
+        metric in metrics.extra_scores
+        for metric in ("voltage_jump_count_n_1", "critical_va_diff_count_n_1")
+        for metrics in (metrics_split, metrics_unsplit)
+    )
+    if enable_critical_voltage_rejection and voltage_metrics_available:
         unsplit_voltage_jumps = np.array([metrics_unsplit.extra_scores.get("voltage_jump_count_n_1", 999)], dtype=float)
         split_voltage_jumps = np.array([metrics_split.extra_scores.get("voltage_jump_count_n_1", 0)], dtype=float)
         voltage_jumps_acceptable = np.all(split_voltage_jumps <= unsplit_voltage_jumps * reject_voltage_jump_threshold)
@@ -454,7 +463,7 @@ def evaluate_acceptance(
 
 
 def compute_remaining_loadflows(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topology: ACOptimTopology,
     base_case_id: Optional[str],
     loadflows_subset: LoadflowResultsPolars,
@@ -471,7 +480,7 @@ def compute_remaining_loadflows(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runners to use, length n_timesteps.
     topology : ACOptimTopology
         The topology to score, length n_timesteps
@@ -505,30 +514,31 @@ def compute_remaining_loadflows(
     logger.info(f"Running N-1 analysis with {len(remaining_cases)} non-critical contingencies per timestep.")
     update_runner_nminus1(runner, original_n_minus1_def, remaining_cases)
 
-    lfs_remaining, additional_info_remaining = compute_loadflow(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        pst_setpoints=topology.pst_setpoints,
-        runner=runner,
-    )
+    try:
+        lfs_remaining, additional_info_remaining = compute_loadflow(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            pst_setpoints=topology.pst_setpoints,
+            runner=runner,
+        )
 
-    lfs = concatenate_loadflow_results_polars([loadflows_subset, lfs_remaining])
+        lfs = concatenate_loadflow_results_polars([loadflows_subset, lfs_remaining])
 
-    # We can pass the additional info from either critical or non critical contingencies as they are the same
-    metrics = compute_metrics_single_timestep(
-        actions=topology.actions,
-        disconnections=topology.disconnections,
-        loadflow=lfs,
-        additional_info=additional_info_remaining,
-        base_case_id=base_case_id,
-        critical_voltage_jump_percent=critical_voltage_jump_percent,
-        critical_va_diff_degree=critical_va_diff_degree,
-        limit_scope=limit_scope,
-        displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
-    )
-
-    # Restore the original N-1 definitions in the runners
-    runner.store_nminus1_definition(original_n_minus1_def)
+        # We can pass the additional info from either critical or non critical contingencies as they are the same
+        metrics = compute_metrics_single_timestep(
+            actions=topology.actions,
+            disconnections=topology.disconnections,
+            loadflow=lfs,
+            additional_info=additional_info_remaining,
+            base_case_id=base_case_id,
+            critical_voltage_jump_percent=critical_voltage_jump_percent,
+            critical_va_diff_degree=critical_va_diff_degree,
+            limit_scope=limit_scope,
+            displayed_branch_ids=original_n_minus1_def.displayed_branch_ids,
+        )
+    finally:
+        # Restore the original N-1 definition even if the topology fails, the runner is reused for the next one
+        runner.store_nminus1_definition(original_n_minus1_def)
 
     return lfs, metrics
 
@@ -625,7 +635,7 @@ def _error_result_for_topology(description: str, early_stopping: bool) -> Topolo
 
 def score_strategy_worst_k(
     topology: ACOptimTopology,
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     loadflow_results_unsplit: LoadflowResultsPolars,
     metrics_unsplit: Metrics,
     scoring_params: ACScoringParameters,
@@ -636,7 +646,7 @@ def score_strategy_worst_k(
     ----------
     topology : ACOptimTopology
         The topology to evaluate, length n_timesteps
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to use for the evaluation of the strategy
     loadflow_results_unsplit : LoadflowResultsPolars
         The loadflow results for the unsplit case, used for comparison in the acceptance evaluation.
@@ -792,7 +802,7 @@ def score_strategy_worst_k_batch(
 
 def score_topology_remaining(
     topology: ACOptimTopology,
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     metrics_unsplit: Metrics,
     scoring_params: ACScoringParameters,
     early_stage_result: EarlyStoppingStageResult,
@@ -809,7 +819,7 @@ def score_topology_remaining(
     ----------
     topology : ACOptimTopology
         The topology to evaluate, length n_timesteps
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to use for the evaluation of the strategy
     metrics_unsplit : Metrics
         The metrics for the unsplit case, used for comparison in the acceptance evaluation.
@@ -859,7 +869,7 @@ def score_topology_remaining(
 
 def score_strategy_full(
     topology: ACOptimTopology,
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     metrics_unsplit: Metrics,
     scoring_params: ACScoringParameters,
 ) -> TopologyScoringResult:
@@ -869,7 +879,7 @@ def score_strategy_full(
     ----------
     topology : ACOptimTopology
         The topology to evaluate, length n_timesteps
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner to use for the evaluation of the strategy
     metrics_unsplit : Metrics
         The metrics for the unsplit case, used for comparison in the acceptance evaluation.

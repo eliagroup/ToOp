@@ -48,7 +48,7 @@ def test_optimization_loop_emits_start_and_stop(grid_folder: str) -> None:
             ga_config=_ga_config(),
             loadflow_solver_config=LoadflowSolverParameters(max_num_splits=1, max_num_disconnections=0),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="case14")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="case14")],
         send_result_fn=results.append,
         flush_result_fn=lambda: None,
         send_heartbeat_fn=heartbeats.append,

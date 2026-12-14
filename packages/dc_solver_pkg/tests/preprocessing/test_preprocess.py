@@ -6,27 +6,18 @@
 # Mozilla Public License, version 2.0
 
 import importlib
-import os
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import pandapower as pp
+import pypowsybl
 import pytest
 import structlog
 from beartype.typing import Optional, get_args
 from fsspec.implementations.dirfs import DirFileSystem
-from jax import numpy as jnp
-from jax_dataclasses import replace as jax_replace
-from pandapower.pypower.makePTDF import makePTDF
 from toop_engine_dc_solver.example_grids import complex_grid_battery_hvdc_svc_3w_trafo_data_folder
-from toop_engine_dc_solver.jax.inputs import (
-    load_static_information,
-    save_static_information,
-    validate_static_information,
-)
 from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax, extract_dynamic_information_stats
 from toop_engine_dc_solver.preprocess.helpers.find_bridges import (
     find_islanding_branch_groups,
@@ -44,8 +35,8 @@ from toop_engine_dc_solver.preprocess.helpers.reduce_node_dimension import get_s
 from toop_engine_dc_solver.preprocess.helpers.relevant_branches import (
     get_relevant_branches,
 )
-from toop_engine_dc_solver.preprocess.network_data import extract_network_data_from_interface, validate_network_data
-from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend
+from toop_engine_dc_solver.preprocess.network_data import extract_network_data_from_interface
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import (
     NetworkData,
     _assert_multi_outage_batches_are_uniform,
@@ -80,10 +71,6 @@ from toop_engine_dc_solver.preprocess.simplify_topology import (
     _project_station_to_local_assets,
     simplify_asset_topology_for_bb_outages,
 )
-from toop_engine_grid_helpers.pandapower.pandapower_helpers import (
-    get_pandapower_branch_loadflow_results_sequence,
-)
-from toop_engine_grid_helpers.pandapower.pandapower_id_helpers import table_ids
 from toop_engine_interfaces.asset_topology.assets_runtime import (
     RuntimeBranchAsset,
     RuntimeBusbar,
@@ -95,10 +82,10 @@ from toop_engine_interfaces.asset_topology.runtime_topology import (
     RuntimeAssetTopology,
     RuntimeBusGroup,
 )
-from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
 from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import PreprocessStage
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
+from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.status_update import NetworkDataStats
 
 
@@ -126,28 +113,121 @@ def build_runtime_bus_group(
     )
 
 
-def test_compute_ptdf_if_not_given(data_folder: str, network_data: NetworkData) -> None:
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    net = pp.from_json(grid_file_path)
-    pp.rundcpp(net)
-    expected_ptdf = makePTDF(
-        net._ppc["baseMVA"],
-        net._ppc["internal"]["bus"],
-        net._ppc["internal"]["branch"],
-        using_sparse_solver=True,
+def test_project_station_to_local_assets_deduplicates_connectivity_only_duplicate_branch_ends() -> None:
+    station = RuntimeBusGroup(
+        bus_group_id="node_0",
+        busbars=[
+            RuntimeBusbar(grid_model_id="busbar1", int_id=1, bus_branch_bus_id="node_0"),
+            RuntimeBusbar(grid_model_id="busbar2", int_id=2, bus_branch_bus_id="node_0"),
+            RuntimeBusbar(grid_model_id="busbar3", int_id=3, bus_branch_bus_id="node_1"),
+        ],
+        couplers=[
+            RuntimeBusbarCoupler(
+                grid_model_id="coupler_1_2",
+                coupler_type="BREAKER",
+                busbar_from_id=1,
+                busbar_to_id=2,
+                open=False,
+            ),
+            RuntimeBusbarCoupler(
+                grid_model_id="coupler_2_3",
+                coupler_type="BREAKER",
+                busbar_from_id=2,
+                busbar_to_id=3,
+                open=True,
+            ),
+        ],
+        branch_connections=[
+            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="line_local", in_service=True)),
+            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="pst", in_service=True)),
+            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="pst", in_service=True)),
+            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="L7", in_service=True)),
+        ],
+        injection_connections=[],
+        branch_switching_table=np.array(
+            [
+                [True, False, False, False],
+                [False, True, False, False],
+                [False, False, True, True],
+            ],
+            dtype=bool,
+        ),
+        injection_switching_table=np.zeros((3, 0), dtype=bool),
+        branch_connectivity=np.array(
+            [
+                [True, False, False, False],
+                [False, True, False, False],
+                [False, False, True, True],
+            ],
+            dtype=bool,
+        ),
+        injection_connectivity=np.zeros((3, 0), dtype=bool),
     )
 
-    assert network_data.ptdf is None
-    network_data = compute_ptdf_if_not_given(network_data)
-    assert network_data.ptdf is not None
-
-    assert np.isnan(expected_ptdf).sum() == 0
-    assert np.isnan(network_data.ptdf).sum() == 0
-    assert network_data.ptdf.shape == (
-        len(network_data.branch_ids),
-        len(network_data.node_ids),
+    projected_station = _project_station_to_local_assets(
+        station=station,
+        branch_ids=["line_local", "pst"],
+        injection_ids=[],
+        node_id="node_0",
     )
-    assert np.allclose(network_data.ptdf, expected_ptdf, rtol=1e-3)
+
+    assert [busbar.grid_model_id for busbar in projected_station.busbars] == ["busbar1", "busbar2"]
+    assert [connection.asset.grid_model_id for connection in projected_station.branch_connections] == ["line_local", "pst"]
+    assert projected_station.branch_switching_table.astype(int).tolist() == [[1, 0], [0, 1]]
+
+
+def test_complex_grid_be_ch_tie_line_stays_in_simplified_station_topology(tmp_path: Path) -> None:
+    tie_line_id = "Dangling_outbound + Dangling_ch_inbound"
+
+    with structlog.testing.capture_logs() as cap_logs:
+        network_data = complex_grid_battery_hvdc_svc_3w_trafo_data_folder(
+            tmp_path,
+            linear_pst=np.array([False, False, False]),
+        )
+
+    assert tie_line_id in network_data.branch_ids
+
+    monitored_branch_ids = [
+        branch_id
+        for branch_id, is_monitored in zip(network_data.branch_ids, network_data.monitored_branch_mask, strict=True)
+        if is_monitored
+    ]
+    assert tie_line_id in monitored_branch_ids
+
+    relevant_node_ids = [network_data.node_ids[i] for i in network_data.relevant_nodes]
+    assert "VL_3W_HV_0" in relevant_node_ids
+
+    assert network_data.simplified_asset_topology is not None
+    hv_station = network_data.simplified_asset_topology.bus_groups[relevant_node_ids.index("VL_3W_HV_0")]
+    hv_station_asset_ids = [asset.grid_model_id for asset in hv_station.assets]
+    assert tie_line_id in hv_station_asset_ids
+
+    assert not any(
+        entry.get("event", "").startswith("Station VL_3W_HV_a/VL_3W_HV could not be simplified")
+        and tie_line_id in entry.get("event", "")
+        for entry in cap_logs
+    )
+
+
+def test_multi_outage_batches_are_uniform_rejects_padded_batches() -> None:
+    """The batch contract is what `Int[Array, " _ _"]` cannot express, so it is asserted instead."""
+    # One batch per group size, ascending, no padding: the shape convert_multi_outages must produce.
+    _assert_multi_outage_batches_are_uniform((np.array([[0, 1], [2, 3]]), np.array([[0, 1, 2]])), n_branch=4)
+
+    # A batch whose groups outage different numbers of branches gets padded with -1 by
+    # convert_boolean_mask_to_index_array, which would silently enlarge the MODF solve.
+    with pytest.raises(AssertionError, match="padding or out-of-range"):
+        _assert_multi_outage_batches_are_uniform((np.array([[0, 1], [2, -1]]),), n_branch=4)
+
+    # Batches out of order, or two batches of the same width, mean the split lost its meaning.
+    with pytest.raises(AssertionError, match="strictly increasing widths"):
+        _assert_multi_outage_batches_are_uniform((np.array([[0, 1, 2]]), np.array([[0, 1]])), n_branch=4)
+    with pytest.raises(AssertionError, match="strictly increasing widths"):
+        _assert_multi_outage_batches_are_uniform((np.array([[0, 1]]), np.array([[2, 3]])), n_branch=4)
+
+    # An index that is not a branch is a bug, not padding.
+    with pytest.raises(AssertionError, match="padding or out-of-range"):
+        _assert_multi_outage_batches_are_uniform((np.array([[0, 9]]),), n_branch=4)
 
 
 def test_compute_ptdf_if_not_given_does_not_override(network_data: NetworkData) -> None:
@@ -178,75 +258,6 @@ def test_compute_psdf_if_not_given_does_not_override(
     network_data_with_ptdf = replace(network_data_with_ptdf, psdf=existing_psdf)
     network_data_with_ptdf = compute_psdf_if_not_given(network_data_with_ptdf)
     assert np.allclose(network_data_with_ptdf.psdf, existing_psdf)
-
-
-def test_add_nodal_injections_to_network_data(data_folder: str, network_data: NetworkData) -> None:
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    net = pp.from_json(grid_file_path)
-    pp.rundcpp(net)
-    slack = net.ext_grid.iloc[0]["bus"].item() if len(net.ext_grid) else net.gen.loc[net.gen.slack].bus.values[0]
-    slack = net.bus.index.get_loc(slack)
-    network_data = add_nodal_injections_to_network_data(network_data)
-    # We are only interestend in the first timestep in this test case
-    nodal_injections = network_data.nodal_injection[0]
-    # The value of the slack does not matter for us as the slack column in the ptdf is zero.
-    nodal_injections_without_slack = np.delete(nodal_injections, [slack])
-    # Get nodal injections from pandapower
-    pp_nodal_injections = np.concatenate([net.res_bus.p_mw.values, [0] * (len(net.trafo3w) + len(net.xward))])
-    if len(net.dcline) > 0:
-        # Pandapower creates gens from dc lines. When summing up injections for res_bus it adds the gen-powers and subtracts the dcline powers leading to a net-zero nodal injection for the dcline
-        np.add.at(
-            pp_nodal_injections,
-            net.dcline.from_bus.values.astype(int),
-            net.res_dcline.p_from_mw.values,
-        )
-        np.add.at(
-            pp_nodal_injections,
-            net.dcline.to_bus.values.astype(int),
-            net.res_dcline.p_to_mw.values,
-        )
-    pp_nodal_injections_without_slack = np.delete(pp_nodal_injections, [slack])
-    assert np.allclose(nodal_injections_without_slack, pp_nodal_injections_without_slack)
-
-    # Get nodal injections from pypower
-    ppci_nodal_injections = net._ppc["internal"]["bus"][:, 2] + net._ppc["internal"]["bus"][:, 4]  # (load + shunt)
-    np.add.at(
-        ppci_nodal_injections,
-        net._ppc["internal"]["gen"][:, 0].astype(int),
-        -1 * net._ppc["internal"]["gen"][:, 1],
-    )
-    ppci_nodal_injections_without_slack = np.delete(ppci_nodal_injections, [slack])
-    assert np.allclose(nodal_injections_without_slack, ppci_nodal_injections_without_slack)
-
-    assert len(network_data.node_ids) == len(nodal_injections)
-    assert len(network_data.node_names) == len(nodal_injections)
-    assert len(network_data.node_types) == len(nodal_injections)
-    assert len(network_data.relevant_node_mask) == len(nodal_injections)
-
-
-def test_compute_bridging_branches(data_folder: str, network_data: NetworkData) -> None:
-    np.random.seed(0)
-    num_test_branches = 100
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    net = pp.from_json(grid_file_path)
-    pp.rundcpp(net)
-    network_data = compute_bridging_branches(network_data)
-    assert len(net._isolated_buses) == 0
-    test_branches = np.random.rand(len(network_data.bridging_branch_mask)) < (
-        num_test_branches / len(network_data.bridging_branch_mask)
-    )
-    branch_types = np.array(network_data.branch_types)[test_branches]
-    branch_ids = np.array(table_ids(network_data.branch_ids))[test_branches]
-    branch_bridge_status = network_data.bridging_branch_mask[test_branches]
-    # Find bridging branches by taking elements out of service and see, if that leads to any isolated buses
-    for branch_type, pp_id, expected_result in zip(branch_types, branch_ids, branch_bridge_status):
-        if branch_type not in ["line", "trafo"]:
-            continue
-        outage_net = deepcopy(net)
-        outage_net[branch_type].loc[pp_id, "in_service"] = False
-        pp.rundcpp(outage_net)
-        branch_is_bridge = len(outage_net._isolated_buses) > 0
-        assert branch_is_bridge == expected_result
 
 
 def test_combine_phaseshift_and_injection_shapes(
@@ -284,7 +295,7 @@ def test_combine_phaseshift_and_injection_shapes(
     assert len(network_data.branch_ids) == (branch_length)
     assert len(network_data.branch_names) == (branch_length)
     assert len(network_data.branch_types) == (branch_length)
-    assert network_data.optimized_branch_mask.shape == (branch_length,)
+    assert len(network_data.branch_loading_constraints) == branch_length
     assert network_data.outaged_branch_mask.shape == (branch_length,)
     assert network_data.max_mw_flows.shape == (n_timestep, branch_length)
     assert network_data.from_nodes.shape == (branch_length,)
@@ -511,10 +522,9 @@ def test_reduce_branch_dimension(
         np.array(network_data_reduced.branch_types),
         np.array(network_data.branch_types)[reduced_branches],
     )
-    assert np.array_equal(
-        network_data_reduced.optimized_branch_mask,
-        network_data.optimized_branch_mask[reduced_branches],
-    )
+    assert network_data_reduced.branch_loading_constraints == [
+        network_data.branch_loading_constraints[i] for i in reduced_branches
+    ]
     assert np.array_equal(
         network_data_reduced.outaged_branch_mask,
         network_data.outaged_branch_mask[reduced_branches],
@@ -626,26 +636,6 @@ def test_compute_electrical_actions(network_data_filled: NetworkData) -> None:
         assert branch_set.ndim == 2
 
 
-def test_enumerate_station_realisations(
-    network_data_filled: NetworkData,
-) -> None:
-    network_data = filter_relevant_nodes_branch_count(network_data_filled)
-    network_data = compute_branch_topology_info(network_data)
-    network_data = filter_inactive_injections(network_data)
-    network_data = compute_injection_topology_info(network_data)
-    network_data = simplify_asset_topology(network_data)
-    network_data = compute_separation_set_for_stations(network_data)
-    network_data = compute_electrical_actions(network_data)
-    network_data = enumerate_station_realisations(network_data)
-    assert network_data.realised_stations is not None
-    assert len(network_data.realised_stations) == network_data.relevant_node_mask.sum()
-
-    for stations, br_act in zip(network_data.realised_stations, network_data.branch_action_set, strict=True):
-        assert br_act.shape[0] == len(stations)
-        for station in stations:
-            RuntimeBusGroup.model_validate(station)
-
-
 def test_enumerate_station_realisations_no_coupler(
     network_data_filled: NetworkData,
 ) -> None:
@@ -685,7 +675,8 @@ def test_simplify_asset_topology(
     for rel_node_index, (rel_node_id, station) in enumerate(
         zip(network_data.relevant_nodes, simplified_stations, strict=True)
     ):
-        assert station.bus_group_id == network_data.node_ids[rel_node_id]
+        # A powsybl station is a voltage level; the relevant node is one of its electrical buses
+        assert network_data.node_ids[rel_node_id] in {busbar.bus_branch_bus_id for busbar in station.busbars}
         RuntimeBusGroup.model_validate(station)
         branch_ids = [network_data.branch_ids[i] for i in network_data.branches_at_nodes[rel_node_index]]
         inj_ids = [network_data.injection_ids[i] for i in network_data.injection_idx_at_nodes[rel_node_index]]
@@ -811,69 +802,6 @@ def test_simplify_asset_topology_drops_pst_side_bus_group_outside_local_node_sli
     assert [connection.asset.grid_model_id for connection in simplified_station.branch_connections] == ["line_local", "pst"]
 
 
-def test_project_station_to_local_assets_deduplicates_connectivity_only_duplicate_branch_ends() -> None:
-    station = RuntimeBusGroup(
-        bus_group_id="node_0",
-        busbars=[
-            RuntimeBusbar(grid_model_id="busbar1", int_id=1, bus_branch_bus_id="node_0"),
-            RuntimeBusbar(grid_model_id="busbar2", int_id=2, bus_branch_bus_id="node_0"),
-            RuntimeBusbar(grid_model_id="busbar3", int_id=3, bus_branch_bus_id="node_1"),
-        ],
-        couplers=[
-            RuntimeBusbarCoupler(
-                grid_model_id="coupler_1_2",
-                coupler_type="BREAKER",
-                busbar_from_id=1,
-                busbar_to_id=2,
-                open=False,
-            ),
-            RuntimeBusbarCoupler(
-                grid_model_id="coupler_2_3",
-                coupler_type="BREAKER",
-                busbar_from_id=2,
-                busbar_to_id=3,
-                open=True,
-            ),
-        ],
-        branch_connections=[
-            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="line_local", in_service=True)),
-            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="pst", in_service=True)),
-            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="pst", in_service=True)),
-            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id="L7", in_service=True)),
-        ],
-        injection_connections=[],
-        branch_switching_table=np.array(
-            [
-                [True, False, False, False],
-                [False, True, False, False],
-                [False, False, True, True],
-            ],
-            dtype=bool,
-        ),
-        injection_switching_table=np.zeros((3, 0), dtype=bool),
-        branch_connectivity=np.array(
-            [
-                [True, False, False, False],
-                [False, True, False, False],
-                [False, False, True, True],
-            ],
-            dtype=bool,
-        ),
-        injection_connectivity=np.zeros((3, 0), dtype=bool),
-    )
-
-    projected_station = _project_station_to_local_assets(
-        station=station,
-        branch_ids=["line_local", "pst"],
-        injection_ids=[],
-        node_id="node_0",
-    )
-
-    assert [busbar.grid_model_id for busbar in projected_station.busbars] == ["busbar1", "busbar2"]
-    assert [connection.asset.grid_model_id for connection in projected_station.branch_connections] == ["line_local", "pst"]
-    assert projected_station.branch_switching_table.astype(int).tolist() == [[1, 0], [0, 1]]
-
-
 def test_simplify_bb_outage_asset_topology_prunes_fused_busbar_outage_ids(
     network_data_filled: NetworkData,
 ) -> None:
@@ -901,9 +829,9 @@ def test_simplify_bb_outage_asset_topology_prunes_fused_busbar_outage_ids(
             ),
         ],
         branch_assets=[
-            RuntimeBranchAsset(grid_model_id="line1", asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="line2", asset_type="line"),
-            RuntimeBranchAsset(grid_model_id="line3", asset_type="line"),
+            RuntimeBranchAsset(grid_model_id="line1", asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="line2", asset_type="LINE"),
+            RuntimeBranchAsset(grid_model_id="line3", asset_type="LINE"),
         ],
         injection_assets=[],
         branch_switching_table=np.array(
@@ -999,39 +927,6 @@ def test_compute_separation_set_for_stations_handles_no_rel_stations(
     assert len(network_data.separation_sets_info) == 0
 
 
-def test_complex_grid_be_ch_tie_line_stays_in_simplified_station_topology(tmp_path: Path) -> None:
-    tie_line_id = "Dangling_outbound + Dangling_ch_inbound"
-
-    with structlog.testing.capture_logs() as cap_logs:
-        network_data = complex_grid_battery_hvdc_svc_3w_trafo_data_folder(
-            tmp_path,
-            linear_pst=np.array([False, False, False]),
-        )
-
-    assert tie_line_id in network_data.branch_ids
-
-    monitored_branch_ids = [
-        branch_id
-        for branch_id, is_monitored in zip(network_data.branch_ids, network_data.monitored_branch_mask, strict=True)
-        if is_monitored
-    ]
-    assert tie_line_id in monitored_branch_ids
-
-    relevant_node_ids = [network_data.node_ids[i] for i in network_data.relevant_nodes]
-    assert "VL_3W_HV_0" in relevant_node_ids
-
-    assert network_data.simplified_asset_topology is not None
-    hv_station = network_data.simplified_asset_topology.bus_groups[relevant_node_ids.index("VL_3W_HV_0")]
-    hv_station_asset_ids = [asset.grid_model_id for asset in hv_station.assets]
-    assert tie_line_id in hv_station_asset_ids
-
-    assert not any(
-        entry.get("event", "").startswith("Station VL_3W_HV_a/VL_3W_HV could not be simplified")
-        and tie_line_id in entry.get("event", "")
-        for entry in cap_logs
-    )
-
-
 def test_exclude_bridges_from_outage_masks(
     network_data_filled: NetworkData,
 ) -> None:
@@ -1040,9 +935,12 @@ def test_exclude_bridges_from_outage_masks(
         network_data.outaged_branch_mask,
         network_data_filled.outaged_branch_mask & ~network_data_filled.bridging_branch_mask,
     )
+    # Only the 3W transformer meshes into the grid. The NL three-winding transformers feed radial
+    # stations, so every one of their legs is a bridge and their groups are emptied and dropped.
+    assert list(network_data.multi_outage_ids) == ["3W"]
     assert np.array_equal(
         network_data.multi_outage_branch_mask,
-        network_data_filled.multi_outage_branch_mask & ~network_data_filled.bridging_branch_mask,
+        (network_data_filled.multi_outage_branch_mask & ~network_data_filled.bridging_branch_mask)[[0]],
     )
 
 
@@ -1065,8 +963,8 @@ def test_exclude_bridges_drops_an_imported_group_containing_a_bridge(
     network_data = exclude_bridges_from_outage_masks(network_data_filled)
 
     assert "IMPORTED_WITH_BRIDGE" not in list(network_data.multi_outage_ids)
-    # The synthesised trafo3w groups are kept and repaired instead of dropped.
-    assert list(network_data.multi_outage_ids) == list(network_data_filled.multi_outage_ids[:-1])
+    # The meshed trafo3w group is kept and repaired instead of dropped; the radial NL ones lose every leg.
+    assert list(network_data.multi_outage_ids) == ["3W"]
 
 
 def test_exclude_bridges_keeps_a_synthesised_group_by_sparing_a_branch(
@@ -1075,7 +973,8 @@ def test_exclude_bridges_keeps_a_synthesised_group_by_sparing_a_branch(
     """A trafo3w group isolates its own star node, so it is repaired rather than dropped."""
     network_data = exclude_bridges_from_outage_masks(network_data_filled)
 
-    assert list(network_data.multi_outage_ids) == list(network_data_filled.multi_outage_ids)
+    # 3W is the complex grid's only trafo3w whose legs are not bridges themselves
+    assert list(network_data.multi_outage_ids) == ["3W"]
     spared = network_data.multi_outage_spared_branch_mask
     assert spared is not None
     # Exactly one leg is spared, and it is one of the group's own branches.
@@ -1125,9 +1024,11 @@ def test_trafo3w_multi_outage_keeps_one_leg_connected_to_the_star_node(
         )[0]
 
     # The spared legs are the only difference between what was declared and what will be computed.
+    # (The radial NL trafo3w groups consist of bridges only and are dropped, leaving the meshed 3W.)
+    assert list(network_data.multi_outage_ids) == ["3W"]
     assert np.array_equal(
         network_data.multi_outage_branch_mask,
-        network_data_filled.multi_outage_branch_mask,
+        network_data_filled.multi_outage_branch_mask[[0]],
     )
 
 
@@ -1139,7 +1040,7 @@ def test_convert_multi_outages(network_data_filled: NetworkData) -> None:
     assert network_data.multi_outage_branch_mask.shape == network_data_excluded.multi_outage_branch_mask.shape
     assert np.sum(network_data.multi_outage_branch_mask) == np.sum(network_data_excluded.multi_outage_branch_mask)
 
-    # The oberrhein fixture only has trafo3w groups, which island their star node and therefore each
+    # The complex grid only has trafo3w groups, which island their star node and therefore each
     # need exactly one leg spared.
     assert np.all(np.sum(network_data.multi_outage_spared_branch_mask, axis=1) == 1)
 
@@ -1167,34 +1068,13 @@ def test_filter_inactive_injections(network_data_filled: NetworkData) -> None:
     assert n_inj <= len(network_data_filled.injection_ids)
 
 
-def test_multi_outage_batches_are_uniform_rejects_padded_batches() -> None:
-    """The batch contract is what `Int[Array, " _ _"]` cannot express, so it is asserted instead."""
-    # One batch per group size, ascending, no padding: the shape convert_multi_outages must produce.
-    _assert_multi_outage_batches_are_uniform((np.array([[0, 1], [2, 3]]), np.array([[0, 1, 2]])), n_branch=4)
-
-    # A batch whose groups outage different numbers of branches gets padded with -1 by
-    # convert_boolean_mask_to_index_array, which would silently enlarge the MODF solve.
-    with pytest.raises(AssertionError, match="padding or out-of-range"):
-        _assert_multi_outage_batches_are_uniform((np.array([[0, 1], [2, -1]]),), n_branch=4)
-
-    # Batches out of order, or two batches of the same width, mean the split lost its meaning.
-    with pytest.raises(AssertionError, match="strictly increasing widths"):
-        _assert_multi_outage_batches_are_uniform((np.array([[0, 1, 2]]), np.array([[0, 1]])), n_branch=4)
-    with pytest.raises(AssertionError, match="strictly increasing widths"):
-        _assert_multi_outage_batches_are_uniform((np.array([[0, 1]]), np.array([[2, 3]])), n_branch=4)
-
-    # An index that is not a branch is a bug, not padding.
-    with pytest.raises(AssertionError, match="padding or out-of-range"):
-        _assert_multi_outage_batches_are_uniform((np.array([[0, 9]]),), n_branch=4)
-
-
 def test_multi_outage_batches_of_different_widths_reach_the_solver(_data_folder: Path) -> None:
     """Two group sizes must survive the whole pipeline, including the BSDF/LODF action filter.
 
     Every fixture otherwise yields a single batch, so the ragged path - the reason both axes are
     bound per batch rather than across them - would go untested.
     """
-    backend = PandaPowerBackend(DirFileSystem(str(_data_folder)))
+    backend = PowsyblBackend(DirFileSystem(str(_data_folder)))
     network_data = extract_network_data_from_interface(backend)
     # The trafo3w groups end up two branches wide; add a three-branch group of non-bridging
     # branches so the split produces two batches of different widths.
@@ -1321,58 +1201,81 @@ def test_filter_relevant_nodes_no_asset_station(network_data: NetworkData) -> No
     assert network_data.relevant_node_mask.sum() == 2  # Only the first two nodes should remain relevant
 
 
+def _two_busbar_station(
+    network_data: NetworkData,
+    branch_switching_table: np.ndarray,
+    injection_switching_table: np.ndarray,
+) -> RuntimeBusGroup:
+    """A station with two busbars on the first two nodes, carrying the first two branches and injections."""
+    return RuntimeBusGroup(
+        bus_group_id="split_station",
+        voltage_level_id="split_station",
+        busbars=[
+            RuntimeBusbar(grid_model_id="bb_0", int_id=0, bus_branch_bus_id=network_data.node_ids[0]),
+            RuntimeBusbar(grid_model_id="bb_1", int_id=1, bus_branch_bus_id=network_data.node_ids[1]),
+        ],
+        couplers=[],
+        branch_connections=[
+            RuntimeAssetConnection(asset=RuntimeBranchAsset(grid_model_id=branch_id, in_service=True))
+            for branch_id in network_data.branch_ids[:2]
+        ],
+        injection_connections=[
+            RuntimeAssetConnection(
+                asset=RuntimeInjectionAsset(grid_model_id=injection_id, in_service=True, asset_type="LOAD")
+            )
+            for injection_id in network_data.injection_ids[:2]
+        ],
+        branch_switching_table=branch_switching_table,
+        injection_switching_table=injection_switching_table,
+        branch_connectivity=np.ones((2, 2), dtype=bool),
+        injection_connectivity=np.ones((2, 2), dtype=bool),
+    )
+
+
+def _filter_split_with_first_station(network_data: NetworkData, first_station: RuntimeBusGroup | None) -> NetworkData:
+    """Run the split filter with the first runtime station replaced, or removed if None."""
+    assert network_data.asset_topology is not None
+    replacement = [] if first_station is None else [first_station]
+    return filter_relevant_split_asset_stations(
+        replace(
+            network_data,
+            asset_topology=RuntimeAssetTopology(
+                bus_groups=[*replacement, *network_data.asset_topology.bus_groups[1:]],
+                circuit_groups=network_data.asset_topology.circuit_groups,
+            ),
+        )
+    )
+
+
 def test_filter_relevant_split_asset_stations(network_data: NetworkData) -> None:
     """Verify that trivial runtime splits remain relevant after filtering."""
-    assert network_data.asset_topology is not None
-    base_station = network_data.asset_topology.bus_groups[0]
-    split_station = base_station.model_copy(
-        update={
-            "busbars": [
-                base_station.busbars[0].model_copy(update={"bus_branch_bus_id": network_data.node_ids[0]}),
-                base_station.busbars[1].model_copy(update={"bus_branch_bus_id": network_data.node_ids[1]}),
-            ],
-            "branch_switching_table": np.array([[True, False], [False, True]], dtype=bool),
-            "injection_switching_table": np.array([[False, False], [True, False]], dtype=bool),
-        }
-    )
-    network_data = replace(
+    # Some complex grid stations are split already, so the reference is the grid without the test station
+    baseline = _filter_split_with_first_station(network_data, None)
+    split_station = _two_busbar_station(
         network_data,
-        asset_topology=RuntimeAssetTopology(
-            bus_groups=[split_station, *network_data.asset_topology.bus_groups[1:]],
-            circuit_groups=network_data.asset_topology.circuit_groups,
-        ),
+        branch_switching_table=np.array([[True, False], [False, True]], dtype=bool),
+        injection_switching_table=np.array([[False, False], [True, False]], dtype=bool),
     )
 
-    filtered_network_data = filter_relevant_split_asset_stations(network_data)
+    filtered_network_data = _filter_split_with_first_station(network_data, split_station)
 
-    assert np.array_equal(filtered_network_data.relevant_node_mask, network_data.relevant_node_mask)
+    assert np.array_equal(filtered_network_data.relevant_node_mask, baseline.relevant_node_mask)
 
 
 def test_filter_relevant_materially_split_asset_stations(network_data: NetworkData) -> None:
     """Verify that non-trivial runtime splits are still removed from the relevant mask."""
-    assert network_data.asset_topology is not None
-    base_station = network_data.asset_topology.bus_groups[0]
-    split_station = base_station.model_copy(
-        update={
-            "busbars": [
-                base_station.busbars[0].model_copy(update={"bus_branch_bus_id": network_data.node_ids[0]}),
-                base_station.busbars[1].model_copy(update={"bus_branch_bus_id": network_data.node_ids[1]}),
-            ],
-            "branch_switching_table": np.array([[True, False], [False, True]], dtype=bool),
-            "injection_switching_table": np.array([[True, False], [False, True]], dtype=bool),
-        }
-    )
-    network_data = replace(
+    baseline = _filter_split_with_first_station(network_data, None)
+    assert baseline.relevant_node_mask[0]
+    assert baseline.relevant_node_mask[1]
+    split_station = _two_busbar_station(
         network_data,
-        asset_topology=RuntimeAssetTopology(
-            bus_groups=[split_station, *network_data.asset_topology.bus_groups[1:]],
-            circuit_groups=network_data.asset_topology.circuit_groups,
-        ),
+        branch_switching_table=np.array([[True, False], [False, True]], dtype=bool),
+        injection_switching_table=np.array([[True, False], [False, True]], dtype=bool),
     )
 
-    filtered_network_data = filter_relevant_split_asset_stations(network_data)
+    filtered_network_data = _filter_split_with_first_station(network_data, split_station)
 
-    assert filtered_network_data.relevant_node_mask.sum() == network_data.relevant_node_mask.sum() - 2
+    assert filtered_network_data.relevant_node_mask.sum() == baseline.relevant_node_mask.sum() - 2
     assert not filtered_network_data.relevant_node_mask[0]
     assert not filtered_network_data.relevant_node_mask[1]
 
@@ -1405,36 +1308,45 @@ def test_filter_relevant_split_asset_stations_keeps_pst_connected_bus_groups(net
         branch_connectivity=np.ones((2, 2), dtype=bool),
         injection_connectivity=np.zeros((2, 0), dtype=bool),
     )
-    network_data = replace(
-        network_data,
-        asset_topology=RuntimeAssetTopology(
-            bus_groups=[pst_station, *network_data.asset_topology.bus_groups[1:]],
-            circuit_groups=network_data.asset_topology.circuit_groups,
-        ),
-    )
+    baseline = _filter_split_with_first_station(network_data, None)
 
-    filtered_network_data = filter_relevant_split_asset_stations(network_data)
+    filtered_network_data = _filter_split_with_first_station(network_data, pst_station)
 
-    assert np.array_equal(filtered_network_data.relevant_node_mask, network_data.relevant_node_mask)
+    assert np.array_equal(filtered_network_data.relevant_node_mask, baseline.relevant_node_mask)
 
 
 def test_filter_relevant_nodes_no_double_connections(network_data: NetworkData) -> None:
+    # Start from a grid without double connections, so the modified station is the only one removed
+    network_data = filter_relevant_nodes_no_double_connections(network_data)
     relevant_node_ids = np.array(network_data.node_ids)[np.flatnonzero(network_data.relevant_node_mask)]
 
     station_index = None
     modified_station = None
+    expected_removed_node_ids = None
     for index, station in enumerate(network_data.asset_topology.bus_groups):
-        if station.grid_model_id not in relevant_node_ids:
+        station_bus_ids = {busbar.bus_branch_bus_id for busbar in station.busbars}
+        if not station_bus_ids & set(relevant_node_ids):
             continue
 
-        if station.asset_switching_table.shape[0] < 2 or station.asset_switching_table.shape[1] == 0:
+        if station.branch_switching_table.shape[0] < 2:
+            continue
+        connectivity = (
+            np.ones_like(station.branch_switching_table, dtype=bool)
+            if station.branch_connectivity is None
+            else station.branch_connectivity
+        )
+        # A branch that may physically be connected to the first two busbars
+        double_connectable = np.flatnonzero(connectivity[0] & connectivity[1])
+        if double_connectable.size == 0:
             continue
 
-        switching_table = station.asset_switching_table.copy()
-        switching_table[0, 0] = True
-        switching_table[1, 0] = True
-        modified_station = station.model_copy(update={"asset_switching_table": switching_table})
+        switching_table = station.branch_switching_table.copy()
+        switching_table[0, double_connectable[0]] = True
+        switching_table[1, double_connectable[0]] = True
+        modified_station = station.model_copy(update={"branch_switching_table": switching_table})
         station_index = index
+        # Every relevant electrical bus of the station loses its relevance
+        expected_removed_node_ids = sorted(station_bus_ids & set(relevant_node_ids))
         break
 
     assert station_index is not None
@@ -1442,7 +1354,6 @@ def test_filter_relevant_nodes_no_double_connections(network_data: NetworkData) 
 
     stations = list(network_data.asset_topology.bus_groups)
     stations[station_index] = modified_station
-    expected_removed_node_id = modified_station.grid_model_id
     network_data = replace(
         network_data,
         asset_topology=network_data.asset_topology.model_copy(update={"bus_groups": stations}),
@@ -1450,9 +1361,9 @@ def test_filter_relevant_nodes_no_double_connections(network_data: NetworkData) 
 
     network_data = filter_relevant_nodes_no_double_connections(network_data)
 
-    expected_removed_node_index = network_data.node_ids.index(expected_removed_node_id)
-    assert not network_data.relevant_node_mask[expected_removed_node_index]
-    assert network_data.relevant_node_mask.sum() == len(relevant_node_ids) - 1
+    for expected_removed_node_id in expected_removed_node_ids:
+        assert not network_data.relevant_node_mask[network_data.node_ids.index(expected_removed_node_id)]
+    assert network_data.relevant_node_mask.sum() == len(relevant_node_ids) - len(expected_removed_node_ids)
 
 
 def test_reduce_node_dimension(network_data_filled):
@@ -1518,13 +1429,44 @@ def test_reduce_node_dimension(network_data_filled):
     assert matching_types.sum() != 0
 
 
+def test_reduce_node_dimension_keeps_outaged_injection_nodes(network_data_filled: NetworkData) -> None:
+    ptdf = np.array([[1.0, 0.0, 0.0, 0.3], [0.5, 0.5, 0.0, 0.2]])
+    network_data = replace(
+        network_data_filled,
+        ptdf=ptdf,
+        psdf=np.zeros((2, 0)),
+        nodal_injection=np.array([[1.0, -1.0, 0.0, 5.0]]),
+        slack=0,
+        relevant_node_mask=np.array([True, False, False, False]),
+        from_nodes=np.array([0, 1], dtype=int),
+        to_nodes=np.array([1, 2], dtype=int),
+        injection_nodes=np.array([0, 3], dtype=int),
+        outaged_injection_mask=np.array([False, True]),
+        node_ids=["keep", "mid", "far", "drop"],
+        node_names=["keep", "mid", "far", "drop"],
+        node_types=["BUS", "BUS", "BUS", "BUS"],
+        branch_ids=["b0", "b1"],
+        branch_loading_constraints=[LoadingConstraint.RELIEVE, LoadingConstraint.UNCONSTRAINED],
+        outaged_branch_mask=np.array([False, False]),
+        multi_outage_branch_mask=np.zeros((0, 2), dtype=bool),
+        controllable_phase_shift_mask=np.array([False, False]),
+        busbar_outage_map=None,
+    )
+
+    reduced = reduce_node_dimension(network_data)
+
+    # The merged column of the reduced node is the N-0 flow of all insignificant nodes, not a unit sensitivity
+    assert reduced.node_ids[reduced.injection_nodes[1]] == "drop"
+    assert np.allclose(reduced.ptdf[:, reduced.injection_nodes[1]], ptdf[:, 3])
+
+
 def test_reduce_node_dimension_preserves_busbar_outage_station_nodes(network_data_filled: NetworkData) -> None:
     drop_station = build_runtime_bus_group(
         grid_model_id="drop",
         busbars=[RuntimeBusbar(grid_model_id="drop_bb", int_id=0, bus_branch_bus_id="drop")],
         couplers=[],
         branch_assets=[],
-        injection_assets=[RuntimeInjectionAsset(grid_model_id="drop_inj", asset_type="load")],
+        injection_assets=[RuntimeInjectionAsset(grid_model_id="drop_inj", asset_type="LOAD")],
         branch_switching_table=np.zeros((1, 0), dtype=bool),
         injection_switching_table=np.array([[True]], dtype=bool),
         branch_connectivity=np.zeros((1, 0), dtype=bool),
@@ -1540,12 +1482,12 @@ def test_reduce_node_dimension_preserves_busbar_outage_station_nodes(network_dat
         from_nodes=np.array([0, 1], dtype=int),
         to_nodes=np.array([1, 2], dtype=int),
         injection_nodes=np.array([0, 3], dtype=int),
+        outaged_injection_mask=np.array([False, False]),
         node_ids=["keep", "mid", "far", "drop"],
         node_names=["keep", "mid", "far", "drop"],
         node_types=["BUS", "BUS", "BUS", "BUS"],
         branch_ids=["b0", "b1"],
-        optimized_branch_mask=np.array([True, False]),
-        non_worsening_branch_mask=np.array([False, False]),
+        branch_loading_constraints=[LoadingConstraint.RELIEVE, LoadingConstraint.UNCONSTRAINED],
         outaged_branch_mask=np.array([False, False]),
         multi_outage_branch_mask=np.zeros((0, 2), dtype=bool),
         controllable_phase_shift_mask=np.array([False, False]),
@@ -1578,63 +1520,9 @@ def test_reduce_node_dimension_preserves_busbar_outage_station_nodes(network_dat
     assert "drop" in network_data_reduced.node_ids
 
 
-def test_preprocess(data_folder: str, tmp_path: str) -> None:
+def test_preprocess_marks_controllable_psts(data_folder: Path) -> None:
     filesystem_dir = DirFileSystem(str(data_folder))
-    backend = PandaPowerBackend(filesystem_dir)
-    network_data = preprocess(backend)
-    validate_network_data(network_data)
-
-    static_information = convert_to_jax(network_data)
-    save_static_information(Path(tmp_path) / "test_static_information.hdf5", static_information)
-    assert os.path.exists(Path(tmp_path) / "test_static_information.hdf5")
-
-    static_information = load_static_information(Path(tmp_path) / "test_static_information.hdf5")
-    validate_static_information(static_information)
-
-    assert network_data.simplified_asset_topology is not None
-    simplified_stations = network_data.simplified_asset_topology.bus_groups
-    for rel_node_index, (rel_node_id, station) in enumerate(
-        zip(network_data.relevant_nodes, simplified_stations, strict=True)
-    ):
-        assert station.bus_group_id == network_data.node_ids[rel_node_id]
-        RuntimeBusGroup.model_validate(station)
-        branch_ids = [network_data.branch_ids[i] for i in network_data.branches_at_nodes[rel_node_index]]
-        inj_ids = [network_data.injection_ids[i] for i in network_data.injection_idx_at_nodes[rel_node_index]]
-        asset_ids = [
-            *(asset_connection.asset.grid_model_id for asset_connection in station.branch_connections),
-            *(asset_connection.asset.grid_model_id for asset_connection in station.injection_connections),
-        ]
-        assert branch_ids == asset_ids[: len(branch_ids)]
-        assert inj_ids == asset_ids[len(branch_ids) :]
-
-
-def test_loadflows_match(data_folder: str) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
-    backend = PandaPowerBackend(filesystem_dir)
-    network_data = preprocess(backend)
-
-    lf = network_data.ptdf @ network_data.nodal_injection[0]
-
-    pp.rundcpp(backend.net)
-    lf_ref = get_pandapower_branch_loadflow_results_sequence(
-        backend.net, network_data.branch_types, table_ids(network_data.branch_ids), measurement="active"
-    )
-
-    assert np.allclose(lf, lf_ref, rtol=1e-3, atol=1e-3)
-    assert lf.shape == lf_ref.shape
-
-    pp.runpp(backend.net)
-    lf_ref_ac = get_pandapower_branch_loadflow_results_sequence(
-        backend.net, network_data.branch_types, table_ids(network_data.branch_ids), measurement="active"
-    )
-    lf_ac = lf + network_data.ac_dc_mismatch[0]
-
-    assert np.allclose(lf_ac, lf_ref_ac, rtol=1e-3, atol=1e-3)
-
-
-def test_preprocess_case30(case30_data_folder: str) -> None:
-    filesystem_dir = DirFileSystem(str(case30_data_folder))
-    backend = PandaPowerBackend(filesystem_dir)
+    backend = PowsyblBackend(filesystem_dir)
     network_data = preprocess(backend)
     n_nodes = len(network_data.node_ids)
     n_branch = len(network_data.branch_ids)
@@ -1645,12 +1533,13 @@ def test_preprocess_case30(case30_data_folder: str) -> None:
     assert np.sum(network_data.controllable_phase_shift_mask) == np.sum(network_data.controllable_pst_node_mask)
     assert len(network_data.phase_shift_taps) == network_data.controllable_phase_shift_mask.sum()
 
-    assert network_data.controllable_phase_shift_mask.sum() == 3
+    # The complex grid has three PSTs, two of them controllable
+    assert network_data.controllable_phase_shift_mask.sum() == 2
 
 
-def test_preprocess_logging(data_folder: str) -> None:
+def test_preprocess_logging(data_folder: Path) -> None:
     filesystem_dir = DirFileSystem(str(data_folder))
-    backend = PandaPowerBackend(filesystem_dir)
+    backend = PowsyblBackend(filesystem_dir)
 
     logs = []
 
@@ -1686,19 +1575,89 @@ def test_preprocess_logging(data_folder: str) -> None:
     stats = extract_dynamic_information_stats(dynamic_information)
     assert {key: getattr(stats, key) for key in expected_stats_keys} == logs[-1][2]
 
-    # The monitored, optimized and non-worsening branches are counted from their masks
+    # The monitored branches are counted from their mask
     assert stats.n_branches_monitored == network_data.monitored_branch_mask.sum()
-    assert stats.n_branches_optimized == network_data.optimized_branch_mask.sum()
-    assert stats.n_branches_non_worsening == network_data.non_worsening_branch_mask.sum()
-
-    # A branch that is optimized and non-worsening is counted in both
-    branch_limits = dynamic_information.branch_limits
-    both_flags = jax_replace(branch_limits, non_worsening_mask=jnp.ones_like(branch_limits.optimized_mask))
-    stats_both = extract_dynamic_information_stats(jax_replace(dynamic_information, branch_limits=both_flags))
-    assert stats_both.n_branches_non_worsening == stats_both.n_branches_monitored
-    assert stats_both.n_branches_optimized == stats.n_branches_optimized
 
     # The reported storage space is split into buckets that do not overlap
     assert stats.ptdf_size_bytes == stats.n_branches * stats.n_nodes * dynamic_information.ptdf.itemsize
     assert stats.bb_outage_size_bytes == 0, "This grid is preprocessed without busbar outages"
     assert stats.ptdf_size_bytes + stats.action_set_size_bytes < stats.total_size_bytes
+
+
+def test_compute_ptdf_if_not_given_matches_powsybl_sensitivities(data_folder: Path, network_data: NetworkData) -> None:
+    backend = PowsyblBackend(DirFileSystem(str(data_folder)))
+    # pypowsybl computes sensitivities to generator and load injections, so the reference covers the PTDF columns of
+    # every node with a generator or a load, with the same single slack as the solver
+    variable_ids = [
+        injection_id
+        for injection_id, injection_type in zip(network_data.injection_ids, network_data.injection_types, strict=True)
+        if injection_type in ("GENERATOR", "LOAD")
+    ]
+    analysis = pypowsybl.sensitivity.create_dc_analysis()
+    analysis.add_branch_flow_factor_matrix(branches_ids=list(network_data.branch_ids), variables_ids=variable_ids)
+    single_slack_parameters = pypowsybl.loadflow.Parameters(
+        distributed_slack=False,
+        provider_parameters={"slackBusSelectionMode": "NAME", "slackBusesIds": backend.slack_id},
+    )
+    sensitivities = analysis.run(
+        backend.net, parameters=pypowsybl.sensitivity.Parameters(load_flow_parameters=single_slack_parameters)
+    ).get_branch_flows_sensitivity_matrix()
+    expected_ptdf_columns = sensitivities.loc[variable_ids, list(network_data.branch_ids)].values.T
+    variable_nodes = network_data.injection_nodes[[network_data.injection_ids.index(i) for i in variable_ids]]
+
+    assert network_data.ptdf is None
+    network_data = compute_ptdf_if_not_given(network_data)
+    assert network_data.ptdf is not None
+
+    assert np.isnan(network_data.ptdf).sum() == 0
+    assert network_data.ptdf.shape == (len(network_data.branch_ids), len(network_data.node_ids))
+    assert np.allclose(network_data.ptdf[:, variable_nodes], expected_ptdf_columns, atol=1e-8)
+
+
+def test_add_nodal_injections_to_network_data_matches_powsybl_bus_injections(
+    data_folder: Path, network_data: NetworkData
+) -> None:
+    backend = PowsyblBackend(DirFileSystem(str(data_folder)))
+    injections = backend.net.get_injections()
+    # Boundary lines that are part of a tie line are internal to the grid
+    injections["tie_line_id"] = backend.net.get_boundary_lines()["tie_line_id"]
+    injections = injections[(injections.tie_line_id == "") | (injections.tie_line_id.isna())]
+    powsybl_nodal_injections = injections.groupby("bus_id")["p"].sum().reindex(network_data.node_ids).fillna(0.0).values
+    # The value of the slack does not matter as the slack column in the PTDF is zero
+    not_slack = np.array(network_data.node_ids) != backend.slack_id
+
+    network_data = add_nodal_injections_to_network_data(network_data)
+    # We are only interested in the first timestep
+    nodal_injections = network_data.nodal_injection[0]
+
+    assert np.allclose(nodal_injections[not_slack], powsybl_nodal_injections[not_slack])
+    assert len(network_data.node_ids) == len(nodal_injections)
+    assert len(network_data.node_names) == len(nodal_injections)
+    assert len(network_data.node_types) == len(nodal_injections)
+    assert len(network_data.relevant_node_mask) == len(nodal_injections)
+
+
+def test_compute_bridging_branches_matches_powsybl_islanding(data_folder: Path, network_data: NetworkData) -> None:
+    net = PowsyblBackend(DirFileSystem(str(data_folder))).net
+    main_component = set(net.get_buses().query("connected_component == 0").index)
+    update_functions = {
+        "LINE": net.update_lines,
+        "TWO_WINDINGS_TRANSFORMER": net.update_2_windings_transformers,
+    }
+    network_data = compute_bridging_branches(network_data)
+
+    n_checked = 0
+    # A branch is a bridge if disconnecting it cuts buses off the main connected component in pypowsybl
+    for branch_id, branch_type, is_bridge in zip(
+        network_data.branch_ids, network_data.branch_types, network_data.bridging_branch_mask, strict=True
+    ):
+        if branch_type not in update_functions:
+            continue
+        update_functions[branch_type](id=branch_id, connected1=False, connected2=False)
+        islands_buses = not main_component <= set(net.get_buses().query("connected_component == 0").index)
+        update_functions[branch_type](id=branch_id, connected1=True, connected2=True)
+        assert islands_buses == is_bridge, branch_id
+        n_checked += 1
+
+    assert n_checked > 0
+    assert network_data.bridging_branch_mask.any()

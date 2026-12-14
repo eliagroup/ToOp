@@ -18,7 +18,7 @@ ToOp, short for *topology optimization*, looks for a cheaper and cleaner way out
 
 This repository holds the engine behind ToOp at Elia Group. It reads operational grid data through an importer, searches for good topologies in a fast DC optimization stage, and double-checks the best candidates with a full AC validation. It also contains the GPU-based DC load flow solver that makes the search fast. Today ToOp considers transmission line switching, busbar splitting, busbar reassignment and tap optimization of phase-shifting transformers (PSTs).
 
-<img src="./illustrations/TopoActions.jpg" alt="Topological actions: line switching, busbar splitting and busbar reassignment" width="70%">
+<img src="./illustrations/TopoActions.svg" alt="Topological actions: line switching, busbar splitting, busbar reassignment and PST tap optimization" width="70%" style="display: block; margin: 0 auto;">
 
 ## Take the interactive tour
 
@@ -33,7 +33,7 @@ Curious how it all fits together? The interactive tour walks you through a whole
 * [Usage](usage.md) – the packages, and the two ways to drive ToOp: from Python or through Kafka
 * [How it works](how_it_works.md) – the three stages of a run, the architecture and the GPU solver
 * Code reference – the API of every package, in the navigation on the left
-* Talks at LF Energy: <!-- markdown-link-check-disable -->[2025](https://www.youtube.com/watch?v=XteDpNsX75A) and [2024](https://lfenergy.org/lf-energy-summit-recap-and-video-a-gpu-native-approach-on-tackling-grid-topology-optimization/)<!-- markdown-link-check-enable -->
+* Talks at LF Energy: [2025](https://www.youtube.com/watch?v=XteDpNsX75A) and [2024](https://lfenergy.org/lf-energy-summit-recap-and-video-a-gpu-native-approach-on-tackling-grid-topology-optimization/)
 
 ToOp ships no GUI or system integration: you drive it from Python or through Kafka commands.
 
@@ -42,7 +42,7 @@ ToOp ships no GUI or system integration: you drive it from Python or through Kaf
 We believe topology optimization works best when it is developed jointly and applied to the grid as a whole, taking into account the operational constraints of different TSOs. So please try ToOp, ask questions, share your feedback and your constraints – and if you like it, contribute. We would also love to hear your ideas for combining ToOp with other open-source tools.
 
 * **Contributing:** have a look at our [contribution guide](contribution_guide.md).
-* **Roadmap:** current work broadens the supported controllable assets (wider range of asset topologies, fast AC validation). A more high-level roadmap will follow.
+* **Roadmap:** see the [open feature requests and planned work](roadmap.md).
 * **Contact:** do not hesitate to reach out if you are interested in the project or need help with the setup. Your first point of contact is <a href="mailto:ToOp@eliagroup.eu">ToOp@eliagroup.eu</a>.
 
 ## Citing ToOp
@@ -63,4 +63,4 @@ ToOp builds on JAX, and we gladly credit its authors:
 
 ## License
 
-Distributed under MPL 2.0. <!-- markdown-link-check-disable -->See [LICENSE](https://github.com/eliagroup/ToOp/blob/main/LICENSE).<!-- markdown-link-check-enable -->
+Distributed under MPL 2.0. See [LICENSE](https://github.com/eliagroup/ToOp/blob/main/LICENSE).

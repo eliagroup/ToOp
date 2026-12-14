@@ -62,10 +62,11 @@ class PSTRange(GridElement):
     UI, this is required."""
 
     low_tap: int
-    """The lowest tap the PST supports"""
+    """The lowest tap the PST supports, as an absolute tap position of the grid model"""
 
     high_tap: int
-    """The highest tap the PST supports"""
+    """The highest tap the PST supports, as an absolute tap position of the grid model. A PST can be set to every tap
+    from low_tap to high_tap, both included."""
 
     pst_group: str | None = None
     """The optimization group of the PST.

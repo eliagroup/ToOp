@@ -54,10 +54,10 @@ from toop_engine_dc_solver.preprocess.action_set import (
     pad_out_action_set,
 )
 from toop_engine_dc_solver.preprocess.network_data import NetworkData
-from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
+from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.filesystem_helper import save_pydantic_model_fs
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
@@ -203,8 +203,6 @@ def convert_to_jax(
 
     rel_stat_map = HashableArrayWrapper(np.flatnonzero(network_data.relevant_node_mask))
     max_mw_flows = jnp.array(network_data.max_mw_flows[0, branches_monitored])
-    optimized_mask = jnp.array(network_data.optimized_branch_mask[branches_monitored], dtype=bool)
-    non_worsening_mask = jnp.array(network_data.non_worsening_branch_mask[branches_monitored], dtype=bool)
     max_mw_flows_n_1 = jnp.array(network_data.max_mw_flows_n_1[0, branches_monitored])
     overload_weights = jnp.array(network_data.overload_weights[branches_monitored])
     n0_n1_max_diff_factors = jnp.array(network_data.n0_n1_max_diff_factors[branches_monitored])
@@ -259,8 +257,6 @@ def convert_to_jax(
             generators_per_sub=jnp.array(network_data.num_injections_per_node, dtype=int),
             branch_limits=BranchLimits(
                 max_mw_flow=max_mw_flows,
-                optimized_mask=optimized_mask,
-                non_worsening_mask=non_worsening_mask,
                 max_mw_flow_n_1=(max_mw_flows_n_1 if not jnp.allclose(max_mw_flows, max_mw_flows_n_1) else None),
                 overload_weight=(overload_weights if jnp.any(overload_weights != 1) else None),
                 # Store the factors first, extract_static_information will convert that to absolute
@@ -669,13 +665,10 @@ def convert_rel_bb_outage_data(  # noqa: C901, PLR0915
 
 def load_grid(
     data_folder_dirfs: AbstractFileSystem,
-    chronics_id: Optional[int] = None,
-    timesteps: Optional[slice] = None,
-    pandapower: bool = False,
     parameters: Optional[PreprocessParameters] = None,
     status_update_fn: Optional[StatusUpdateFn] = None,
     # TODO: Confusing naming with dc_params/LoadflowSolverParameters, consider renaming
-    lf_params: Optional[LoadflowParameters | dict] = None,
+    lf_params: Optional[LoadflowParameters] = None,
 ) -> tuple[DynamicInformationStats, StaticInformation, NetworkData]:
     """Load the grid and preprocess it
 
@@ -684,12 +677,6 @@ def load_grid(
     data_folder_dirfs : AbstractFileSystem
         A filesystem which is assumed to be a dirfs pointing to the root for this import job. I.e. the folder structure
         as defined in toop_engine_interfaces.folder_structure is expected to start at root in this filesystem.
-    chronics_id : Optional[int], optional
-        The chronics id to use, by default None. Note that powsybl does not support chronics yet
-    timesteps : Optional[slice], optional
-        The timesteps to use, by default None. Note that powsybl does not support timesteps yet
-    pandapower : bool, optional
-        Whether to use pandapower as backend, by default False
     parameters : Optional[PreprocessParameters], optional
         The parameters to use for the preprocess and convert_to_jax functions. If None, the default
         parameters are used.
@@ -697,7 +684,9 @@ def load_grid(
         A function to call to signal progress in the preprocessing pipeline. Takes a stage and an
         optional message as parameters, by default None
     lf_params : Optional[LoadflowParameters], optional
-        The loadflow parameters to use for the initial loadflow calculation. If None, the default parameters are used.
+        The loadflow parameters to use for the initial loadflow calculation. If None, the parameters saved in the
+        data folder (PREPROCESSING_PATHS["loadflow_parameters_file_path"]) are used, i.e. those the importer found to
+        converge, and get_cgmes_distributed_slack_parameters if none are saved.
 
     Returns
     -------
@@ -713,21 +702,20 @@ def load_grid(
         status_update_fn = empty_status_update_fn
     if parameters is None:
         parameters = PreprocessParameters()
-    if lf_params is None and not pandapower:
-        lf_params = CGMES_DISTRIBUTED_SLACK
-    elif lf_params is None and pandapower:
-        lf_params = {}
+    lf_params_path = Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+    if lf_params is None and data_folder_dirfs.exists(str(lf_params_path)):
+        # The DC preprocessing runs with the parameters of the importer, like every later loadflow on this grid
+        lf_params = load_lf_params_from_fs(data_folder_dirfs, lf_params_path)
+    elif lf_params is None:
+        lf_params = get_cgmes_distributed_slack_parameters()
 
-    if pandapower:
-        status_update_fn("load_grid_into_loadflow_solver_backend", "load into PandaPower backend")
-        backend = PandaPowerBackend(data_folder_dirfs=data_folder_dirfs, chronics_id=chronics_id, chronics_slice=timesteps)
-    else:
-        status_update_fn("load_grid_into_loadflow_solver_backend", "load into Powsybl backend")
-        backend = PowsyblBackend(
-            data_folder_dirfs=data_folder_dirfs,
-            lf_params=lf_params,
-            fail_on_non_convergence=parameters.fail_on_non_convergence,
-        )
+    status_update_fn("load_grid_into_loadflow_solver_backend", "load into Powsybl backend")
+    backend = PowsyblBackend(
+        data_folder_dirfs=data_folder_dirfs,
+        lf_params=lf_params,
+        fail_on_non_convergence=parameters.fail_on_non_convergence,
+        zero_reactances_threshold=parameters.zero_reactances_threshold,
+    )
     network_data = preprocess(backend, logging_fn=status_update_fn, parameters=parameters)
     static_information = convert_to_jax(
         network_data=network_data,
@@ -818,8 +806,6 @@ def extract_dynamic_information_stats(
     bb_outage_size_bytes = get_tree_size_bytes(
         (di.action_set.rel_bb_outage_data, di.non_rel_bb_outage_data, di.bb_outage_baseline_analysis)
     )
-    optimized_mask = di.branch_limits.optimized_mask
-    non_worsening_mask = di.branch_limits.non_worsening_mask
 
     return DynamicInformationStats(
         time=time,
@@ -838,8 +824,6 @@ def extract_dynamic_information_stats(
         n_controllable_psts=di.n_controllable_pst,
         n_nminus1_cases=di.n_nminus1_cases,
         n_branches_monitored=di.n_branches_monitored,
-        n_branches_optimized=int(optimized_mask.sum()),
-        n_branches_non_worsening=int(non_worsening_mask.sum()),
         n_timesteps=di.n_timesteps,
         n_relevant_subs=di.n_sub_relevant,
         n_disc_branches=di.n_disconnectable_branches,

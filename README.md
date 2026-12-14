@@ -5,20 +5,14 @@
 
 # Topology optimization for power grids, on the GPU
 
-<!-- markdown-link-check-disable -->
 <p align="center">
   <a href="https://eliagroup.github.io/ToOp/latest/tour/"><img src="./docs/illustrations/interactive-tour.gif" alt="The interactive tour: ToOp's genetic search filling its repertoire of topologies, scored on the GPU" width="760"></a>
   <br>
   <a href="https://eliagroup.github.io/ToOp/latest/tour/"><img src="https://img.shields.io/badge/%E2%96%B6-Take%20the%20interactive%20tour-F0801A?style=for-the-badge" alt="Take the interactive tour"></a>
 </p>
-<!-- markdown-link-check-enable -->
 
-<!-- markdown-link-check-disable -->
 [![CI](https://github.com/eliagroup/ToOp/actions/workflows/ci.yaml/badge.svg)](https://github.com/eliagroup/ToOp/actions/workflows/ci.yaml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eliagroup/ToOp/badge)](https://scorecard.dev/viewer/?uri=github.com/eliagroup/ToOp)
-[![Quality Gate Status](https://sonarqube.consumercentricity.io/api/project_badges/measure?project=gras-gridanalysis-toop-engine&metric=alert_status&token=sqb_ef169a74b3d4e0c7da3da0aa2ca3e4db85aafe3c)](https://sonarqube.consumercentricity.io/dashboard?id=gras-gridanalysis-toop-engine)
-[![Coverage](https://sonarqube.consumercentricity.io/api/project_badges/measure?project=gras-gridanalysis-toop-engine&metric=coverage&token=sqb_ef169a74b3d4e0c7da3da0aa2ca3e4db85aafe3c)](https://sonarqube.consumercentricity.io/dashboard?id=gras-gridanalysis-toop-engine)
-[![Duplicated Lines (%)](https://sonarqube.consumercentricity.io/api/project_badges/measure?project=gras-gridanalysis-toop-engine&metric=duplicated_lines_density&token=sqb_ef169a74b3d4e0c7da3da0aa2ca3e4db85aafe3c)](https://sonarqube.consumercentricity.io/dashboard?id=gras-gridanalysis-toop-engine)
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
 [![Python 3.14](https://img.shields.io/badge/python-3.14-blue.svg)](https://www.python.org/downloads/release/python-3140/)
 
@@ -27,7 +21,6 @@
 | [**How it works**](#how-it-works)
 | [**Installation**](#installation)
 | [**Documentation**](https://eliagroup.github.io/ToOp)
-<!-- markdown-link-check-enable -->
 
 ## What is ToOp?
 
@@ -37,15 +30,15 @@ ToOp, short for *topology optimization*, looks for a cheaper and cleaner way out
 
 > Our goal: help grid operators relieve congestion with clever switching instead of costly redispatch – saving money and CO₂ along the way.
 
-This repository holds the engine behind ToOp at Elia Group. It reads operational grid data through an importer, searches for good topologies in a fast DC optimization stage, and double-checks the best candidates with a full AC validation. It also contains the GPU-based DC load flow solver that makes the search fast. Today ToOp considers transmission line switching, busbar splitting, busbar reassignment and linear tap optimization of phase-shifting transformers (PSTs); for grids imported with PowSyBl, it can also optimize groups of PSTs together.
+This repository holds the engine behind ToOp at Elia Group. It reads operational grid data through an importer, searches for good topologies in a fast DC optimization stage, and double-checks the best candidates with a full AC validation. It also contains the GPU-based DC load flow solver that makes the search fast. Today ToOp considers transmission line switching, busbar splitting, busbar reassignment and phase-shifting tap optimization; for grids imported with PowSyBl, it can also optimize groups of phase-shifting transformers (PSTs) together.
 
-<img src="./docs/illustrations/TopoActions.jpg" alt="Topological actions: line switching, busbar splitting and busbar reassignment" width="70%">
+<p align="center">
+  <img src="docs/illustrations/TopoActions.svg" alt="TopoActions" width="80%">
+</p>
 
-<!-- markdown-link-check-disable -->
 Curious how it all fits together? The interactive tour walks you through a whole run – from the grid file to the proposals shown to the operator – with a small animated sketch for every component.
 
 [![▶ Take the interactive tour](https://img.shields.io/badge/%E2%96%B6-Take%20the%20interactive%20tour-F0801A?style=for-the-badge)](https://eliagroup.github.io/ToOp/latest/tour/)
-<!-- markdown-link-check-enable -->
 
 ### Contents
 
@@ -88,11 +81,6 @@ print(static_information.dynamic_information.unsplit_flow.shape)  # (timesteps, 
 | [`example4_data_contracts`](./notebooks/example4_data_contracts.ipynb) | the same journey with the packages called directly, so every hand-over is visible |
 | [`example5_e2e_ac_validation`](./notebooks/example5_e2e_ac_validation.ipynb) | the whole pipeline called by hand, AC-validated end to end |
 
-<!-- markdown-link-check-disable -->
-To see how the stages of a run fit together, take the interactive tour:
-
-[![▶ Take the interactive tour](https://img.shields.io/badge/%E2%96%B6-Take%20the%20interactive%20tour-F0801A?style=for-the-badge)](https://eliagroup.github.io/ToOp/latest/tour/)
-<!-- markdown-link-check-enable -->
 
 ## How it works
 
@@ -102,11 +90,9 @@ A ToOp run passes through three stages, each a worker that can run on its own:
 2. **DC-Optimizer** – a genetic, quality-diversity search on the GPU; every candidate topology is scored with a batched DC load flow.
 3. **AC-Validator** – picks the most promising candidates and checks them with a full AC contingency analysis before they reach the operator.
 
-<!-- markdown-link-check-disable -->
 For a visual, step-by-step tour of this pipeline – what every component does and which package implements it – take the interactive tour (or open `docs/tour/index.html` locally in your browser). The C4 architecture model lives in [`docs/architecture`](./docs/architecture/README.md).
 
 [![▶ Take the interactive tour](https://img.shields.io/badge/%E2%96%B6-Take%20the%20interactive%20tour-F0801A?style=for-the-badge)](https://eliagroup.github.io/ToOp/latest/tour/)
-<!-- markdown-link-check-enable -->
 
 ToOp ships no GUI or system integration: you drive it from Python or through Kafka commands.
 
@@ -130,9 +116,7 @@ If you would like to contribute, we recommend the VS Code devcontainer, so every
 
 ## Documentation and further reading
 
-<!-- markdown-link-check-disable -->
 The full documentation lives at **[eliagroup.github.io/ToOp](https://eliagroup.github.io/ToOp)**. To read it locally, run `uv run zensical serve`.
-<!-- markdown-link-check-enable -->
 
 * [Quickstart](./docs/quickstart.md) – the basics, with examples to follow along
 * [Usage](./docs/usage.md) – the two ways to use ToOp: from Python or through Kafka
@@ -145,12 +129,13 @@ The full documentation lives at **[eliagroup.github.io/ToOp](https://eliagroup.g
 We believe topology optimization works best when it is developed jointly and applied to the grid as a whole, taking into account the operational constraints of different TSOs. So please try ToOp, ask questions, share your feedback and your constraints – and if you like it, contribute. We would also love to hear your ideas for combining ToOp with other open-source tools.
 
 * **Contributing:** have a look at our [contribution guide](./docs/contribution_guide.md).
-* **Roadmap:** current work broadens the supported controllable assets, improves preprocessing fidelity and hardens the end-to-end workflow. A more high-level roadmap will follow.
+* **Bugs and enhancements:** open a [GitHub issue](https://github.com/eliagroup/ToOp/issues). Larger changes start as an [architecture decision record](./docs/architecture/README.md#design-decisions); the [contribution guide](./docs/contribution_guide.md#reporting-bugs-and-proposing-enhancements) explains both.
+* **Roadmap:** see the [open feature requests and planned work](docs/roadmap.md).
 * **Contact:** do not hesitate to reach out if you are interested in the project or need help with the setup. Your first point of contact is <a href="mailto:ToOp@eliagroup.eu">ToOp@eliagroup.eu</a>.
 
 ## Citing ToOp
 
-If you use our work in scientific research, please cite [our paper on load flow solving](https://arxiv.org/abs/2501.17529). The paper on the optimizer architecture will follow soon.
+If you use our work in scientific research, please cite [our paper on load flow solving](https://doi.org/10.1109/PowerTech59965.2025.11180422) and/or [our paper on the optimizer structure](https://energy.acm.org/eir/transmission-topology-optimization-using-accelerated-mapelites/).
 
 ToOp builds on JAX, and we gladly credit its authors:
 
@@ -166,6 +151,4 @@ ToOp builds on JAX, and we gladly credit its authors:
 
 ## License
 
-<!-- markdown-link-check-disable -->
 Distributed under MPL 2.0. See [LICENSE](./LICENSE).
-<!-- markdown-link-check-enable -->

@@ -10,7 +10,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-import pandapower
 import pandas as pd
 import pypowsybl
 from beartype.typing import Optional
@@ -23,7 +22,6 @@ from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     get_bus_breaker_master_asset_topology,
     materialize_runtime_bus_groups_from_network_state,
 )
-from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_pandapower_net_for_powsybl
 from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import get_node_breaker_master_asset_topology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology
 from toop_engine_interfaces.folder_structure import NETWORK_MASK_NAMES, PREPROCESSING_PATHS
@@ -857,34 +855,6 @@ def basic_node_breaker_network_powsybl_v2() -> Network:
     return net
 
 
-def powsybl_case9241() -> pypowsybl.network.Network:
-    """Load the Powsybl case9241 grid.
-
-    Returns
-    -------
-    pypowsybl.network.Network
-        The loaded Powsybl pegase case9241 network.
-    """
-    pandapower_net = pandapower.networks.case9241pegase()
-    net = load_pandapower_net_for_powsybl(pandapower_net, check_trafo_resistance=False)
-
-    return net
-
-
-def powsybl_case1354() -> pypowsybl.network.Network:
-    """Load the Powsybl case1354 grid.
-
-    Returns
-    -------
-    pypowsybl.network.Network
-        The loaded Powsybl pegase case1354 network.
-    """
-    pandapower_net = pandapower.networks.case1354pegase()
-    net = load_pandapower_net_for_powsybl(pandapower_net, check_trafo_resistance=False)
-
-    return net
-
-
 def create_busbar_b_in_ieee(net: pypowsybl.network.Network) -> None:
     """Create busbar B in the IEEE grid
 
@@ -971,10 +941,10 @@ def case14_matching_asset_topo_powsybl(folder: Path) -> None:
     rel_sub_mask = np.ones(len(net.get_buses()), dtype=bool)
     np.save(output_path_masks / NETWORK_MASK_NAMES["relevant_subs"], rel_sub_mask)
     line_mask = np.ones(len(net.get_lines()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_optimized"], line_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
     trafo_mask = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
-    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_optimized"], trafo_mask)
+    np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
     np.save(output_path_masks / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
     gen_mask = np.ones(len(net.get_generators()), dtype=bool)
     np.save(output_path_masks / NETWORK_MASK_NAMES["generator_for_nminus1"], gen_mask)
@@ -1035,6 +1005,13 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
     -> if reduced via the powsybl net.reduce_by_ids_and_depths() function, the loadflow will not match
     -> solution: set first the p0 and q0 of the boundary nodes to match the actual flow over the tie line,
        then reduce the network
+
+    GEN_NL_deep_island (VL_NL_6_380):
+    - an NL generator on a radial line (L_NL_6_GB_7, without limits) at the end of the GB deep island chain
+    - far from every monitored branch, so the DC solver's node reduction merges its node into REDUCED_NODE
+      unless the node of an outaged injection is kept
+    -> the data folder builder of the DC solver puts L_NL_6_GB_7 and VL_NL_6_380 on the ignore list, so neither the
+       line nor the busbar is an N-1 case and the generator outage is the only reason to keep the node
 
     Parameters
     ----------
@@ -1108,6 +1085,7 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
             {"id": "S_GB_5", "name": "S_GB_5", "tso": "TSO", "country": "GB"},
             {"id": "S_GB_6", "name": "S_GB_6", "tso": "TSO", "country": "GB"},
             {"id": "S_GB_7", "name": "S_GB_7", "tso": "TSO", "country": "GB"},
+            {"id": "S_NL_6", "name": "S_NL_6", "tso": "TSO", "country": "NL"},
         ]
     ).set_index("id")
     n.create_substations(df=substations_df)
@@ -1391,6 +1369,13 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
                 "nominal_v": 380.0,
                 "topology_kind": "NODE_BREAKER",
             },
+            {
+                "id": "VL_NL_6_380",
+                "name": "VL_NL_6_380",
+                "substation_id": "S_NL_6",
+                "nominal_v": 380.0,
+                "topology_kind": "NODE_BREAKER",
+            },
         ]
     ).set_index("id")
     n.create_voltage_levels(df=vls_df)
@@ -1427,6 +1412,7 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
         "VL_GB_5_380",
         "VL_GB_6_380",
         "VL_GB_7_380",
+        "VL_NL_6_380",
     ]
     basic_layout_list = ["VL_2W_MV_LV_LV", "VL_3W_LV", "VL_DE_1", "VL_FR_1", "VL_NL_3_MV", "VL_NL_2_MV"]
     two_busbar_layout_list = [
@@ -1817,6 +1803,14 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
                 "bus_or_busbar_section_id_2": "VL_GB_7_380_1_1",
                 **hv_long,
                 "position_order_1": 20,
+                "position_order_2": 10,
+            },
+            {
+                "id": "L_NL_6_GB_7",
+                "bus_or_busbar_section_id_1": "VL_GB_7_380_1_1",
+                "bus_or_busbar_section_id_2": "VL_NL_6_380_1_1",
+                **hv_long,
+                "position_order_1": 30,
                 "position_order_2": 10,
             },
         ]
@@ -2529,6 +2523,19 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
                 "position_order": 20,
                 "direction": "BOTTOM",
             },
+            {
+                "id": "GEN_NL_deep_island",
+                "name": "NL generator behind the GB deep island",
+                "energy_source": "THERMAL",
+                "min_p": 5.0,
+                "max_p": 5.0,
+                "target_p": 5.0,
+                "voltage_regulator_on": False,
+                "target_q": 0.0,
+                "bus_or_busbar_section_id": "VL_NL_6_380_1_1",
+                "position_order": 20,
+                "direction": "BOTTOM",
+            },
         ]
     ).set_index("id")
     pypowsybl.network.create_generator_bay(n, df=gens_df)
@@ -2920,6 +2927,8 @@ def create_complex_grid_battery_hvdc_svc_3w_trafo(
     limits["type"] = "CURRENT"
     limits["acceptable_duration"] = -1
     limits.loc[limits["value"] <= 0, "value"] = 1000
+    # Without limits the radial line is not monitored, so only its injection outage keeps the node out of the reduction
+    limits = limits.drop("L_NL_6_GB_7")
     n.create_operational_limits(limits)
 
     boundary_limits = pd.DataFrame.from_records(

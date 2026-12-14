@@ -17,24 +17,25 @@ from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
+import pandera.typing as pat
 import pypowsybl
 import structlog
-from beartype.typing import Iterator, Literal, Optional
+from beartype.typing import Iterator, Literal, Optional, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float
-from overrides import overrides
 from pypowsybl.network import Network
 from toop_engine_contingency_analysis.pypowsybl import (
     PowsyblBranchLimitCache,
     build_branch_limit_cache,
+    propagate_busbar_contingencies,
     run_contingency_analysis_powsybl,
 )
 from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     fingerprint_current_limits_for_powsybl,
     get_current_branch_limits_for_powsybl,
 )
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
+from toop_engine_contingency_analysis.pypowsybl_limit_table import run_contingency_analysis_powsybl_violation_table
 from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     _get_bus_group_voltage_level_id,
     apply_node_breaker_bus_groups,
@@ -42,16 +43,26 @@ from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     is_node_breaker_grid,
 )
 from toop_engine_grid_helpers.asset_topology_helpers import electrical_components
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
+    CONTINGENCY_PROPAGATION,
+    get_cgmes_distributed_slack_parameters,
+    get_default_security_analysis_parameters,
+)
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
+    balance_grid,
     extract_single_branch_loadflow_result,
     extract_single_injection_loadflow_result,
     load_powsybl_from_fs,
 )
+from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, Nminus1Definition
 from toop_engine_interfaces.stored_action_set import ActionSet
+from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
+
+# Additional information about the last applied action, e.g. to compute its switching distance
+AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]
 
 logger = structlog.get_logger(__name__)
 
@@ -294,10 +305,18 @@ def compute_cross_coupler_flows(
     return np.array(active_power, dtype=float), np.array(reactive_power, dtype=float), np.array(success, dtype=bool)
 
 
-class PowsyblRunner(AbstractLoadflowRunner):
-    """A runner for powsybl based networks which implements the AbstractLoadflowRunner interface.
+class PowsyblRunner:
+    """A loadflow runner for powsybl based networks, applying topologies and running AC and DC loadflows.
 
-    It can run in parallel using ray's remote mechanic.
+    Before it can run loadflows, the runner needs three inputs:
+
+    - the base grid, through :meth:`load_base_grid`, :meth:`load_base_grid_fs` or :meth:`replace_grid`;
+    - the action set, through :meth:`store_action_set`;
+    - the N-1 definition, through :meth:`store_nminus1_definition`.
+
+    :meth:`run_ac_loadflow` and :meth:`run_dc_loadflow` then apply a topology (actions, disconnections and PST
+    setpoints) to a temporary variant of the base grid and run the N-1 analysis on it, so the base grid itself is never
+    modified. The N-1 analysis runs in ``n_processes`` threads of the powsybl security analysis.
     """
 
     def __init__(
@@ -306,8 +325,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
         batch_size: Optional[int] = None,
         lf_params: pypowsybl.loadflow.Parameters | None = None,
         result_filter: Optional[LoadflowResultFilter] = None,
+        use_limit_violations: bool = False,
+        dc_solver_propagation: bool = False,
     ) -> None:
         """Initialize the runner
+
+        The runner owns the security analysis parameters of its loadflows: they are built here once from the loadflow
+        parameters and the number of processes, see ``security_analysis_params``.
 
         Parameters
         ----------
@@ -320,9 +344,25 @@ class PowsyblRunner(AbstractLoadflowRunner):
         result_filter: Optional[LoadflowResultFilter], optional
             Policy for dropping result rows that carry no decision value, applied to every full N-1 loadflow this runner
             runs. By default None, which keeps every row. Deliberately not applied to :meth:`run_dc_n_0`, whose whole
-            output is the N-0 reference.
+            output is the N-0 reference. With ``use_limit_violations``, the N-1 loadflows only use
+            ``branch_filters.loading_above``, as the current limit reduction of the limit violation table.
+        use_limit_violations : bool, optional
+            Whether the N-1 loadflows, AC and DC, read the limit violation table of powsybl instead of monitoring the
+            elements for every contingency, see run_contingency_analysis_powsybl_violation_table. By default False.
+            The contingencies are then only known by the branches beyond a limit, so a caller that reads the full
+            N-1 flows, like validate_loadflow_results, has to use a runner without it. :meth:`run_dc_n_0` is not
+            affected, the base case is fully monitored either way.
+        dc_solver_propagation : bool, optional
+            Whether the busbar contingencies are propagated like the DC solver models busbar outages instead of by
+            powsybl, see propagate_busbar_contingencies. By default False, powsybl isolates every contingency with its
+            contingency propagation. The AC optimizer sets it from its ``contingency_propagation`` parameter, and it is
+            used to compare powsybl with the DC solver, e.g. validate_loadflow_results:
+            the contingencies are then propagated after the topology changes of every loadflow, and the contingency
+            propagation of powsybl is switched off.
         """
         self.n_processes = n_processes
+        self.use_limit_violations = use_limit_violations
+        self.dc_solver_propagation = dc_solver_propagation
         self.batch_size = batch_size
         self.result_filter = LoadflowResultFilter() if result_filter is None else result_filter
 
@@ -334,8 +374,15 @@ class PowsyblRunner(AbstractLoadflowRunner):
         self.variant_id = "InitialState"
         self._variant_counter = 0
         if lf_params is None:
-            lf_params = CGMES_DISTRIBUTED_SLACK
+            lf_params = get_cgmes_distributed_slack_parameters()
         self.lf_params = deepcopy(lf_params)
+        self.security_analysis_params = get_default_security_analysis_parameters(self.lf_params)
+        self.security_analysis_params.provider_parameters = {
+            **self.security_analysis_params.provider_parameters,
+            "threadCount": str(n_processes),
+        }
+        if dc_solver_propagation:
+            self.security_analysis_params.provider_parameters[CONTINGENCY_PROPAGATION] = "false"
 
     def _refresh_branch_limit_cache(self) -> Optional[PowsyblBranchLimitCache]:
         """Build or clear the cached branch-limit translation for the runner's current state.
@@ -480,7 +527,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
             apply_pst_setpoints(net, pst_setpoints, self.action_set)
         return net
 
-    @overrides
     def load_base_grid_fs(self, filesystem: AbstractFileSystem, grid_path: Path) -> None:
         """Load the base grid into the loadflow runner, loading from a file system.
 
@@ -493,7 +539,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
         """
         self.replace_grid(load_powsybl_from_fs(filesystem=filesystem, file_path=grid_path))
 
-    @overrides
     def load_base_grid(self, grid_path: Path) -> None:
         """Load the base grid into the loadflow runner.
 
@@ -516,13 +561,14 @@ class PowsyblRunner(AbstractLoadflowRunner):
         self.branch_limit_cache = None
         _ = self._refresh_branch_limit_cache()
 
-    @overrides
     def store_nminus1_definition(self, nminus1_definition: Nminus1Definition) -> None:
-        """Store the N-1 definition in the runner."""
+        """Store the N-1 definition in the loadflow runner.
+
+        Note that the N-1 definition needs to correspond to the grid file.
+        """
         self.nminus1_definition = nminus1_definition
         _ = self._refresh_branch_limit_cache()
 
-    @overrides
     def get_nminus1_definition(self) -> Nminus1Definition:
         """Get the N-1 definition from the runner.
 
@@ -534,12 +580,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
         assert self.nminus1_definition is not None, "N-1 definition must be set before getting it"
         return self.nminus1_definition
 
-    @overrides
     def store_action_set(self, action_set: ActionSet) -> None:
-        """Store the action set in the runner"""
+        """Store the action set in the loadflow runner.
+
+        Note that the action set needs to correspond to the grid file.
+        """
         self.action_set = action_set
 
-    @overrides
     def run_dc_n_0(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
@@ -571,6 +618,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
         )
         with self.temp_grid() as net:
             self._apply_requested_changes(net, actions, disconnections, pst_setpoints)
+            balance_grid(net, "dc", self.lf_params)
             return run_contingency_analysis_powsybl(
                 net=net,
                 n_minus_1_definition=nminus1_definition,
@@ -578,17 +626,14 @@ class PowsyblRunner(AbstractLoadflowRunner):
                 timestep=0,
                 method="dc",
                 polars=True,
-                lf_params=self.lf_params,
+                security_analysis_params=self.security_analysis_params,
                 branch_limit_cache=self.branch_limit_cache,
             )
 
-    @overrides
     def run_dc_loadflow(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
         """Run the DC loadflow on the grid.
-
-        Implements run_dc_loadflow from the abstract_runner interface
 
         Note that this will currently always return n_timesteps=1, as multi-timesteps haven't been
         implemented yet
@@ -611,13 +656,10 @@ class PowsyblRunner(AbstractLoadflowRunner):
         """
         return self.run_loadflow_single_timestep(actions, disconnections, pst_setpoints, method="dc")
 
-    @overrides
     def run_ac_loadflow(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
     ) -> LoadflowResultsPolars:
         """Run the AC loadflow on the grid.
-
-        Implements run_ac_loadflow from the abstract runner interface.
 
         Note that this will currently always return n_timesteps=1, as multi-timesteps haven't been
         implemented yet
@@ -665,25 +707,52 @@ class PowsyblRunner(AbstractLoadflowRunner):
         Returns
         -------
         LoadflowResultsPolars
-            The results of the loadflow computation
+            The results of the loadflow computation. With ``use_limit_violations``, the contingencies are in the
+            limit violation tables only.
         """
         assert self.net is not None, "Base grid must be loaded before running loadflow"
         with self.temp_grid() as net:
             self._apply_requested_changes(net, actions, disconnections, pst_setpoints)
+            # Both runners balance the working copy after the topology changes, so they start from the same N-0. The DC
+            # solver distributes the slack in N-0 only and leaves the lost injection of a contingency to the slack bus,
+            # so the DC contingencies then run without a distributed slack.
+            balance_grid(net, method, self.lf_params)
+            nminus1_definition = self.nminus1_definition
+            if self.dc_solver_propagation:
+                # The propagation depends on the switch states, so it follows the topology of this loadflow
+                nminus1_definition = propagate_busbar_contingencies(nminus1_definition, net)
+            if self.use_limit_violations:
+                loading_above = self.result_filter.branch_filters.loading_above
+                security_analysis_params = self.security_analysis_params
+                if method == "dc":
+                    security_analysis_params = deepcopy(security_analysis_params)
+                    security_analysis_params.load_flow_parameters.distributed_slack = False
+                return run_contingency_analysis_powsybl_violation_table(
+                    net=net,
+                    n_minus_1_definition=nminus1_definition,
+                    job_id="",
+                    timestep=0,
+                    security_analysis_params=security_analysis_params,
+                    # A branch side is reported if its loading is above the reduction, like the filter keeps it
+                    current_limit_reduction=1.0 if loading_above is None else loading_above,
+                    method=method,
+                    polars=True,
+                    batch_size=self.batch_size,
+                    branch_limit_cache=self.branch_limit_cache,
+                )
             return run_contingency_analysis_powsybl(
                 net=net,
-                n_minus_1_definition=self.nminus1_definition,
+                n_minus_1_definition=nminus1_definition,
                 job_id="",
                 timestep=0,
                 method=method,
                 polars=True,
-                lf_params=self.lf_params,
-                n_processes=self.n_processes,
+                security_analysis_params=self.security_analysis_params,
                 branch_limit_cache=self.branch_limit_cache,
                 result_filter=self.result_filter,
+                batch_size=self.batch_size,
             )
 
-    @overrides
     def get_last_action_info(self) -> Optional[AdditionalActionInfo]:
         """Get the additional action info from the last run.
 
@@ -694,3 +763,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
             If no action was run yet, None is returned.
         """
         return self.last_action_info
+
+    def copy(self) -> "PowsyblRunner":
+        """Create a deep copy of the loadflow runner
+
+        Returns
+        -------
+        PowsyblRunner
+            A deep copy of the loadflow runner
+        """
+        return deepcopy(self)

@@ -15,7 +15,7 @@ import pandas as pd
 import pandera.typing as pat
 import pypowsybl as pp
 import structlog
-from beartype.typing import Literal, Optional, Sequence, Union
+from beartype.typing import Optional, Sequence, Union
 from fsspec import AbstractFileSystem
 from jaxtyping import Bool, Float, Int
 from toop_engine_dc_solver.preprocess.parallel_pst_groups import build_2d_pst_group_mask_and_labels
@@ -26,8 +26,9 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_p_max,
     get_tie_lines,
     get_trafos,
+    replace_small_reactances,
 )
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     materialize_runtime_bus_groups_from_network_state,
 )
@@ -35,13 +36,17 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_powsybl_from_f
 from toop_engine_grid_helpers.powsybl.trafo3w_legs import get_trafo3w_id, get_trafo3w_leg_ids
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetTopology, RuntimeBusGroup
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.filesystem_helper import load_numpy_filesystem, load_pydantic_model_fs
 from toop_engine_interfaces.folder_structure import (
     NETWORK_MASK_NAMES,
     PREPROCESSING_PATHS,
 )
-from toop_engine_interfaces.nminus1_definition import Contingency, load_nminus1_definition_fs
+from toop_engine_interfaces.nminus1_definition import (
+    MONITORED_CONSTRAINTS,
+    Contingency,
+    LoadingConstraint,
+    load_nminus1_definition_fs,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -78,8 +83,11 @@ def _runtime_stations_preserve_master_asset_topology_connectivity(
     return not narrowed_station_ids, narrowed_station_ids
 
 
-class PowsyblBackend(BackendInterface):
-    """Interface for a net using powsybl
+class PowsyblBackend:
+    """Read the bus-branch data of a powsybl grid as raw numeric inputs for the DC solver.
+
+    Busbars are nodes; lines, transformers and similar elements are branches. Injections (generators, loads, ...)
+    inject onto a node. The backend only reads data; validating or processing it is the task of the preprocessing.
 
     This assumes
     - single slack bus
@@ -89,7 +97,7 @@ class PowsyblBackend(BackendInterface):
     - no shunt compensators with active power
 
     These constraints should be met when loading from ucte.
-    Furthermore, it expects a similar file structure as the pandapower backend with:
+    Furthermore, it expects a preprocessing folder with:
     - grid.xiidm (the gridfile)
     - relevant_subs.npy (a boolean mask of relevant nodes)
     - line_disconnectable.npy (a boolean mask of lines that can be disconnected)
@@ -99,8 +107,12 @@ class PowsyblBackend(BackendInterface):
     - trafo_controllable.npy (a boolean mask of transformers whose phase shift can be controlled)
     - cross_coupler_limits.npy (a float mask of the cross coupler limits per node)
 
-    The outaged elements (contingencies), the optimized and non-worsening branches and the overload weights are
+    The outaged elements (contingencies), the loading constraints of the branches and the overload weights are
     read from the N-1 definition, not from masks. Tie lines have no mask files.
+
+    Positive values flow from ``get_from_nodes()`` to ``get_to_nodes()``. The returned
+    values must be ordered consistently with ``get_branch_ids()`` and contain one row per
+    timestep.
 
     Currently, the backend doesn't accept chronics, i.e. only a single timestep.
     """
@@ -110,6 +122,7 @@ class PowsyblBackend(BackendInterface):
         data_folder_dirfs: AbstractFileSystem,
         lf_params: Optional[pp.loadflow.Parameters] = None,
         fail_on_non_convergence: bool = True,
+        zero_reactances_threshold: float = 1e-6,
     ) -> None:
         """Initiate the powsybl model by a given AbstractFileSystem.
 
@@ -123,6 +136,9 @@ class PowsyblBackend(BackendInterface):
         fail_on_non_convergence: bool
             Whether to raise an error if the initial loadflow does not converge.
             If False, a warning is logged instead and the backend is initialized with the dc loadflow results
+        zero_reactances_threshold: float
+            Branch reactances whose magnitude is below this value (in per unit) are set to it after the initial AC
+            loadflow, to keep the PTDF finite. If set to 0, no replacement is done.
 
         Raises
         ------
@@ -139,7 +155,7 @@ class PowsyblBackend(BackendInterface):
         )
 
         if lf_params is None:
-            lf_params = CGMES_DISTRIBUTED_SLACK
+            lf_params = get_cgmes_distributed_slack_parameters()
         self.lf_params = lf_params
         ac_results, *_ = pp.loadflow.run_ac(net, lf_params)
         if ac_results.status != pp.loadflow.ComponentStatus.CONVERGED:
@@ -151,6 +167,9 @@ class PowsyblBackend(BackendInterface):
         else:
             self.ac_p_values = net.get_branches(attributes=["p1"])["p1"]
 
+        # After the AC loadflow, so the AC reference stays untouched, and before the DC loadflow, so that its flows
+        # stem from the same reactances as the PTDF
+        replace_small_reactances(net, zero_reactances_threshold)
         dc_results = pp.loadflow.run_dc(net, lf_params)
         slack_terminal = net.get_extensions("slackTerminal")
         self.slack_id = slack_terminal.iloc[0].bus_id if not slack_terminal.empty else dc_results[0].reference_bus_id
@@ -195,7 +214,7 @@ class PowsyblBackend(BackendInterface):
     def _get_branches(self) -> pd.DataFrame:
         """Merge information into the branches list
 
-        This gathers informations from lines, trafos and tie lines into a unified dataframe.
+        This gathers information from lines, trafos and tie lines into a unified dataframe.
         It also only displays branches which are connected to the nodes from _get_nodes().
 
         Doesn't know about 3 winding transformers yet
@@ -248,7 +267,7 @@ class PowsyblBackend(BackendInterface):
         mask_filename: str
             The filename of the mask to load
         default_value: Union[bool, float]
-            The default value to set, if the mask file cant be loaded
+            The default value to set, if the mask file can't be loaded
         default_shape: np._ShapeType
             The shape of the returned default mask
 
@@ -343,16 +362,14 @@ class PowsyblBackend(BackendInterface):
         """Mask elements outaged alone; multi-outages are carried by :meth:`get_multi_outage_branches` only."""
         return element_ids.isin(self._project_contingencies_to_dc()[0])
 
-    def _get_monitored_flag_mask(
-        self, element_ids: pd.Index, flag: Literal["optimized", "non_worsening"]
-    ) -> Bool[np.ndarray, " n_element"]:
-        """Mask the branches that are monitored in the N-1 definition with the given flag set."""
-        flagged_ids = {
-            element.id
+    def _get_loading_constraint_values(self, element_ids: pd.Index) -> list[str]:
+        """Get the loading constraint value of the branches from the N-1 definition, unconstrained if not monitored."""
+        constraint_by_id = {
+            element.id: element.loading_constraint
             for element in self.nminus1_definition.monitored_elements
-            if element.kind == "branch" and getattr(element, flag)
+            if element.kind == "branch"
         }
-        return element_ids.isin(flagged_ids)
+        return [constraint_by_id.get(element_id, LoadingConstraint.UNCONSTRAINED).value for element_id in element_ids]
 
     def _get_monitored_weight(self, element_ids: pd.Index) -> Float[np.ndarray, " n_element"]:
         """Get the overload weight of the branches from the N-1 definition, 1.0 for unmonitored branches."""
@@ -370,8 +387,7 @@ class PowsyblBackend(BackendInterface):
 
         n_lines = len(lines)
         # Add N-1 and observation masks
-        lines["for_optimized"] = self._get_monitored_flag_mask(lines.index, "optimized")
-        lines["for_non_worsening"] = self._get_monitored_flag_mask(lines.index, "non_worsening")
+        lines["loading_constraint"] = self._get_loading_constraint_values(lines.index)
         lines["for_nminus1"] = self._get_single_outage_mask(lines.index)
         lines["overload_weight"] = self._get_monitored_weight(lines.index)
         lines["disconnectable"] = self._get_mask(NETWORK_MASK_NAMES["line_disconnectable"], False, n_lines)
@@ -382,7 +398,7 @@ class PowsyblBackend(BackendInterface):
 
     @functools.lru_cache
     def _get_trafos(self) -> pat.DataFrame[BranchModel]:
-        """Ddd N-1 and observation masks to the transformers
+        """Add N-1 and observation masks to the transformers
 
         also corrects the x and r values for phase and ratio tap changers according to the math in
         https://www.powsybl.org/pages/documentation/grid/model/#transformers
@@ -395,8 +411,7 @@ class PowsyblBackend(BackendInterface):
         n_trafos = len(trafos)
 
         # Add N-1 and observation masks
-        trafos["for_optimized"] = self._get_monitored_flag_mask(trafos.index, "optimized")
-        trafos["for_non_worsening"] = self._get_monitored_flag_mask(trafos.index, "non_worsening")
+        trafos["loading_constraint"] = self._get_loading_constraint_values(trafos.index)
         trafos["for_nminus1"] = self._get_single_outage_mask(trafos.index)
         trafos["overload_weight"] = self._get_monitored_weight(trafos.index)
         trafos["disconnectable"] = self._get_mask(NETWORK_MASK_NAMES["trafo_disconnectable"], False, n_trafos)
@@ -415,8 +430,7 @@ class PowsyblBackend(BackendInterface):
             return tie_lines
 
         n_tie_lines = len(tie_lines)
-        tie_lines["for_optimized"] = self._get_monitored_flag_mask(tie_lines.index, "optimized")
-        tie_lines["for_non_worsening"] = self._get_monitored_flag_mask(tie_lines.index, "non_worsening")
+        tie_lines["loading_constraint"] = self._get_loading_constraint_values(tie_lines.index)
         tie_lines["for_nminus1"] = self._get_single_outage_mask(tie_lines.index)
         tie_lines["overload_weight"] = self._get_monitored_weight(tie_lines.index)
         tie_lines["disconnectable"] = np.zeros(n_tie_lines, dtype=bool)
@@ -538,23 +552,67 @@ class PowsyblBackend(BackendInterface):
         return Path(PREPROCESSING_PATHS["logs_path"])
 
     def get_slack(self) -> int:
-        """Get the index of the slack node"""
+        """Get the index of the slack node
+
+        Note that the solver does not support distributed slack nodes, if you have a
+        distributed slack, replace all but one slack node by their injections or create
+        a virtual slack node that is connected with same-impedance lines to the other
+        slack nodes.
+
+        Returns
+        -------
+        int
+            The index of the slack node
+        """
         return int(self._get_nodes().loc[self.slack_id, "int_id"])
 
     def get_susceptances(self) -> Float[np.ndarray, " n_branch"]:
-        """Get the susceptances of the branches"""
+        """Get the susceptances of the branches
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch"]
+            The susceptances of the branches
+        """
         return 1 / self._get_branches()["x"].values
 
     def get_from_nodes(self) -> Int[np.ndarray, " n_branch"]:
-        """Get the integer indices of the from nodes"""
+        """Get the from nodes of the branches
+
+        Returns
+        -------
+        Int[np.ndarray, " n_branch"]
+            The from nodes of the branches
+        """
         return self._get_branches()["from_index"].values
 
     def get_to_nodes(self) -> Int[np.ndarray, " n_branch"]:
-        """Get the integer indices of the to nodes"""
+        """Get the to nodes of the branches
+
+        Returns
+        -------
+        Int[np.ndarray, " n_branch"]
+            The to nodes of the branches
+        """
         return self._get_branches()["to_index"].values
 
     def get_ac_dc_mismatch(self) -> Float[np.ndarray, " n_timestep n_branch"]:
-        """Return the mismatch between the computed AC and DC power flows."""
+        """Get the AC-DC mismatch for each branch
+
+        This is the difference between the AC and DC flow on each branch, i.e. the
+        difference between the AC and DC loadflow results.
+
+        This is used in the solver to adjust the DC flow to match the AC flow in the N-0 case.
+        If all zeros are returned, the solver will return pure DC flows.
+
+        Positive values mean the AC flow is higher than the DC flow, negative values mean the
+        AC flow is lower than the DC flow.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_branch"]
+            The AC-DC mismatch for each branch and per timestep
+        """
         if self.ac_p_values is None:
             return np.zeros((1, len(self._get_branches())), dtype=float)
         merged = pd.merge(
@@ -570,37 +628,121 @@ class PowsyblBackend(BackendInterface):
         return np.expand_dims(diff.values, axis=0)
 
     def get_basecase_dc_branch_flows(self) -> Float[np.ndarray, " n_timestep n_branch"]:
-        """Return base-case DC flows in the solver branch orientation."""
+        """Return base-case DC branch flows in the solver's branch orientation.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_branch"]
+            Base-case DC active branch flows in MW.
+        """
         # Powsybl's p1 convention is opposite to the solver's from-node to to-node orientation.
         return -np.expand_dims(self._get_branches()["p1"].values, axis=0)
 
     def get_max_mw_flows(self) -> Float[np.ndarray, " n_timestep n_branch"]:
-        """Get the maximum power flows in MW per branch"""
+        """Get the maximum flow per branch
+
+        The limit is the branch's artificial DC N-0 limit, or its artificial N-0 limit if it has no DC one, converted
+        to MW (see :func:`get_p_max`). Branches without either limit get 99999 MW. The backend reads a single
+        timestep, so the timestep dimension has length 1.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_branch"]
+            The maximum flow per branch and per timestep
+        """
         return np.expand_dims(self._get_branches()["p_max_mw"].values, axis=0)
 
     def get_max_mw_flows_n_1(self) -> Float[np.ndarray, " n_timestep n_branch"]:
-        """Get the maximum power flows in MW per branch for N-1"""
+        """Get a varying max flow for N-1 if there is a difference or NaN.
+
+        In some circumstances, a higher N-1 load is allowed than N-0 as N-1 leaves some time to
+        address an overload in practice - a line won't melt right away if it's overloaded for a
+        few seconds until the operators can react.
+
+        The limit is the branch's artificial DC N-1 limit, or its artificial N-1 limit if it has no DC one, converted
+        to MW (see :func:`get_p_max`). The importer sets these limits on the monitored branches. Branches without
+        either limit get 99999 MW, so they are effectively unlimited in N-1.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_branch"]
+            The maximum N-1 flow per branch and per timestep
+        """
         return np.expand_dims(self._get_branches()["p_max_mw_n_1"].values, axis=0)
 
     def get_overload_weights(self) -> Float[np.ndarray, " n_branch"]:
-        """Get the overload weights for each branch"""
+        """Get a factor that the overloads are multiplied with for each branch
+
+        This can be used to penalize overloads on certain branches more than on others.
+
+        The weights come from the monitored elements of the N-1 definition. Branches that are not monitored get 1.0.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch"]
+            The overload weights for each branch
+        """
         return self._get_branches()["overload_weight"].values
 
     def get_n0_n1_max_diff_factors(self) -> Float[np.ndarray, " n_branch"]:
-        """Get the N0-N1 max diff factors for each branch"""
+        """Get limits for the relative difference between N-0 and N-1 flows.
+
+        This is an array of factors to the base case flows. Negative factors or NaN values mean the
+        branch will be ignored and always have a penalty of 0.
+        For example if a branch has a 20 MW diff between N-0 and N-1 in the base case (in the
+        unsplit configuration) and the factor is 2, then the maximum allowed diff for the
+        n0_n1_delta penalty would be 40 MW. If a negative factor is used, this branch has no
+        N-0 to N-1 maximum delta and will always incur a penalty of 0. See
+        dc_solver.jax.aggregate_results.compute_n0_n1_max_diff for how these factors are used
+
+        Only two-winding transformers can have a factor, read from the ``trafo_n0_n1_max_diff_factor`` mask. All
+        other branches, and transformers without the mask, get -1.0, i.e. no limit.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch"]
+            The N-0 to N-1 maximum difference factor per branch
+        """
         return self._get_branches()["n0_n1_max_diff_factor"].values
 
     def get_shift_angles(self) -> Float[np.ndarray, " n_timestep n_branch"]:
-        """Get the shift angles in degrees per branch"""
+        """Get the shift angles of the branches in degree
+
+        Branches without a phase tap changer get 0. The backend reads a single timestep, so the timestep dimension has
+        length 1.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_branch"]
+            The shift angles of the branches
+        """
         # TODO find out where this minus comes from...
         return -np.expand_dims(self._get_branches()["alpha"].fillna(0.0).values, axis=0)
 
     def get_phase_shift_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that can have a phase shift"""
+        """Get the mask of phase shifters
+
+        True means a branch is a phase shifter, i.e. can have shift_degree != 0
+        False means it is not a phase shifter. Note that the controllable phase shifters are a subset of this, i.e. not every
+        phase shifter is controllable.
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_branch"]
+            The mask of phase shifters
+        """
         return self._get_branches()["has_pst_tap"].values
 
     def get_controllable_phase_shift_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of controllable PSTs"""
+        """Which of the phase shifters are controllable
+
+        This must be a subset of get_phase_shift_mask()
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_branch"]
+            The mask of controllable phase shifters
+        """
         return self._get_branches()["controllable"].astype(bool).values & self.get_phase_shift_mask()
 
     def get_phase_shift_linearity(self) -> Bool[np.ndarray, " n_controllable_psts"]:
@@ -611,7 +753,13 @@ class PowsyblBackend(BackendInterface):
         return self._get_branches()[self.get_controllable_phase_shift_mask()]["pst_linear"].values
 
     def get_phase_shift_taps(self) -> list[Float[np.ndarray, " n_controllable_psts"]]:
-        """Get a list of taps for each controllable PST"""
+        """Return the possible tap positions of each controllable PST.
+
+        The outer list has as many entries as there are controllable PSTs (see
+        controllable_phase_shift_mask). The inner np array has as many entries as there are taps for the given PST with each
+        value representing the angle shift for the given tap position. The taps are ordered smallest to largest angle shift.
+        Each controllable PST must have at least one tap position.
+        """
         shift_taps = []
         steps = self.net.get_phase_tap_changer_steps(attributes=["alpha"])
 
@@ -622,7 +770,13 @@ class PowsyblBackend(BackendInterface):
         return shift_taps
 
     def get_phase_shift_susceptance_taps(self) -> list[Float[np.ndarray, " n_controllable_psts"]]:
-        """Get the effective branch susceptance for each controllable PST tap."""
+        """Return the effective branch susceptance at every controllable PST tap.
+
+        The returned lists must align with get_phase_shift_taps() and get_controllable_phase_shift_mask().
+        The susceptance at each tap scales the PST's current effective reactance with that tap's reactance and ratio
+        from the phase tap changer steps. If the current step cancels out the reactance, the current susceptance is
+        used for every tap.
+        """
         controllable_branches = self._get_branches()[self.get_controllable_phase_shift_mask()]
         if controllable_branches.empty:
             return []
@@ -658,7 +812,22 @@ class PowsyblBackend(BackendInterface):
         return susceptance_taps
 
     def get_phase_shift_starting_taps(self) -> Int[np.ndarray, " n_controllable_psts"]:
-        """Get the starting setpoint of each controllable PST as an integer index into the tap values"""
+        """Get the starting tap position for each controllable PST, given as an integer index into pst_tap_values.
+
+        Note that taps in the original grid model might not start at zero, while in our optimization we assume taps to always
+        be zero terminated. To translate back into original grid model, add get_phase_shift_low_taps.
+
+        The outer list has as many entries as there are controllable PSTs (see
+        controllable_phase_shift_mask). The inner np array has as many entries as there are taps for the given PST with each
+        value representing the angle shift for the given tap position. The taps are ordered smallest to largest angle shift.
+
+        The starting tap is the PST's current tap position in the grid model, minus its lowest tap.
+
+        Returns
+        -------
+        Int[np.ndarray, " n_controllable_psts"]
+            The starting tap index per controllable PST
+        """
         psts = self._get_branches()[self.get_controllable_phase_shift_mask()].index
         tap_changers = self.net.get_phase_tap_changers().loc[psts]
         return tap_changers["tap"].values.astype(int) - tap_changers["low_tap"].values.astype(int)
@@ -692,7 +861,13 @@ class PowsyblBackend(BackendInterface):
         )
 
     def get_parallel_pst_group_mask(self) -> Optional[Bool[np.ndarray, " n_parallel_pst_groups n_controllable_pst"]]:
-        """Get the parallel PST groups aligned with the controllable PST arrays."""
+        """Get a PST group mask aligned with the controllable PST arrays.
+
+        Returns
+        -------
+        Optional[Bool[np.ndarray, " n_parallel_pst_groups n_controllable_pst"]
+            The mask for parallel PST groups, or None if no explicit grouping metadata is available.
+        """
         return self._get_parallel_pst_groups()[0]
 
     def get_parallel_pst_group_ids(self) -> Optional[list[str]]:
@@ -703,39 +878,98 @@ class PowsyblBackend(BackendInterface):
         return self._get_parallel_pst_groups()[1]
 
     def get_relevant_node_mask(self) -> Bool[np.ndarray, " n_node"]:
-        """Get a mask of relevant nodes"""
+        """Get true if a node is part of the relevant nodes
+
+        This refers to the node A (the node that is present in the un-extended PTDF) of the
+        relevant substations. The relevant nodes are those that can be split later on
+        in the solver.
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_node"]
+            The mask over nodes, indicating if they are relevant (splittable)
+        """
         return self._get_nodes()["relevant"].values
 
     def get_cross_coupler_limits(self) -> Float[np.ndarray, " n_node"]:
-        """Get the cross coupler limits for each node"""
+        """Get the cross-coupler limits for each relevant substation.
+
+        Returns over all buses to match conventions and if relevant substations are modified
+        independently of the cross-coupler limits.
+
+        The limits are a P[MW] Value for each coupler.
+        """
         return self._get_nodes()["coupler_limit"].values
 
-    def get_optimized_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that are optimized"""
-        return self._get_branches()["for_optimized"].values.astype(bool)
+    def get_branch_loading_constraints(self) -> Sequence[LoadingConstraint]:
+        """Get the loading constraint of every branch
 
-    def get_non_worsening_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that are non-worsening, i.e. not to be made worse but not healed"""
-        return self._get_branches()["for_non_worsening"].values.astype(bool)
+        A branch is monitored, i.e. appears in the loadflow results, if its loading constraint is not unconstrained.
+        The loading constraint itself is only informative for the solver: the importer has already turned it into
+        the artificial limit of the branch.
+
+        Returns
+        -------
+        Sequence[LoadingConstraint]
+            The loading constraint of every branch, in branch order
+        """
+        return [LoadingConstraint(value) for value in self._get_branches()["loading_constraint"]]
 
     def get_branches_in_maintenance(
         self,
     ) -> Bool[np.ndarray, " n_timestep n_branch"]:
-        """Get a mask of branches that are in maintenance, currently always empty"""
+        """Get the mask of branches in maintenance
+
+        True means a branch is in maintenance, False means it is not in maintenance
+
+        The backend has no maintenance schedules, so no branch is in maintenance. The timestep dimension has length 1.
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_timestep n_branch"]
+            The mask of branches in maintenance
+        """
         return np.zeros((1, len(self._get_branches())), dtype=bool)
 
     def get_disconnectable_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that can be disconnected"""
+        """Get the mask of disconnectable branches
+
+        True means a branch is disconnectable as a remedial action, False means it must stay online
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_branch"]
+            The mask of disconnectable branches
+        """
         return self._get_branches()["disconnectable"].values.astype(bool)
 
     def get_outaged_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get a mask of branches that are part of the N-1 definition"""
+        """Get the mask of outaged branches for the N-1 computation
+
+        True means a branch is outaged, False means it is not outaged
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_branch"]
+            The mask of outaged branches
+        """
         return self._get_branches()["for_nminus1"].values.astype(bool)
 
     def get_multi_outage_branches(
         self,
     ) -> Bool[np.ndarray, " n_multi_outages n_branch"]:
-        """Get a mask of branches that are part of the multi-outage definition."""
+        """Get the mask of outaged branches for potential multi-outages
+
+        True means a branch is outaged, False means it is not outaged.
+
+        get_multi_outage_branches and get_multi_outage_names have to return the same first
+        dimension, i.e. the same number of multi-outages.
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_multi_outages n_branch"]
+            The mask of outaged branches for every multi-outage
+        """
         branch_ids = pd.Index(self.get_branch_ids())
         masks = [
             branch_ids.isin([element.id for element in contingency.elements if element.kind == "branch"])
@@ -744,63 +978,160 @@ class PowsyblBackend(BackendInterface):
         return np.asarray(masks, dtype=bool).reshape((-1, len(branch_ids)))
 
     def get_injection_nodes(self) -> Int[np.ndarray, " n_injection"]:
-        """Get the integer busbar indices of the injections"""
+        """Get the node index of the injections
+
+        Returns
+        -------
+        Int[np.ndarray, " n_injection"]
+            The node index that the injection injects onto
+        """
         return self._get_injections()["bus_id_int"].values
 
     def get_mw_injections(self) -> Float[np.ndarray, " n_timestep n_injection"]:
-        """Get the MW active power of the injections"""
+        """Get the MW injections of the injections
+
+        The values are the active powers of the injections after the DC loadflow that the backend runs on
+        initialisation. The backend reads a single timestep, so the timestep dimension has length 1.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_timestep n_injection"]
+            The MW injections of the injections
+        """
         return np.expand_dims(self._get_injections()["p"].values, axis=0)
 
     def get_outaged_injection_mask(self) -> Bool[np.ndarray, " n_injection"]:
-        """Get a mask of injections that are part of the N-1 definition"""
+        """Get the mask of outaged injections for the N-1 computation
+
+        True means an injection is outaged, False means it is not outaged
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_injection"]
+            The mask of outaged injections
+        """
         return self._get_injections()["for_nminus1"].values.astype(bool)
 
     def get_base_mva(self) -> float:
-        """Get the base MVA of the grid to compensate the psdf as susceptances are in per unit"""
+        """Get the baseMVA of the grid
+
+        Returns
+        -------
+        float
+            The base MVA of the grid
+        """
         return float(self.net.nominal_apparent_power)
 
     def get_node_ids(self) -> Sequence[str]:
-        """Node ids are powsybl indices"""
+        """Get the ids of the nodes as a Sequence of length N_node
+
+        Returns
+        -------
+        Sequence[str]
+            The powsybl bus ids of the nodes, from the bus view
+        """
         return self._get_nodes().index.to_list()
 
     def get_branch_ids(self) -> Sequence[str]:
-        """Branch ids are powsybl indices"""
+        """Get the ids of the branches as a Sequence of length N_branch
+
+        Returns
+        -------
+        Sequence[str]
+            The powsybl ids of the lines, transformers and tie lines
+        """
         return self._get_branches().index.to_list()
 
     def get_injection_ids(self) -> Sequence[str]:
-        """Injection ids are powsybl indices"""
+        """Get the ids of the injections as a Sequence of length N_injection
+
+        Returns
+        -------
+        Sequence[str]
+            The powsybl ids of the generators, loads, boundary lines, batteries and HVDC converter stations
+        """
         return self._get_injections().index.to_list()
 
     def get_multi_outage_ids(self) -> Sequence[str]:
-        """Get IDs of contingencies containing multiple elements."""
+        """Get the ids of the multi-outages as a Sequence of length N_multi_outages
+
+        Returns
+        -------
+        Sequence[str]
+            The ids of the N-1 contingencies that outage several branches at once
+        """
         return [contingency.id for contingency in self._project_contingencies_to_dc()[1]]
 
     def get_node_names(self) -> Sequence[str]:
-        """Node names are pulled from powsybl and roughly match their original names"""
+        """Get the names of the nodes as a Sequence of length N_node
+
+        Returns
+        -------
+        Sequence[str]
+            The names of the nodes
+        """
         return self._get_nodes()["name"].to_list()
 
     def get_branch_names(self) -> Sequence[str]:
-        """Branch names are in the format of "from - to" voltage levels"""
+        """Get the names of the branches as a Sequence of length N_branch
+
+        Returns
+        -------
+        Sequence[str]
+            The names of the branches
+        """
         return self._get_branches()["name"].to_list()
 
     def get_injection_names(self) -> Sequence[str]:
-        """Injection names are powsybl names"""
+        """Get the names of the injections
+
+        Returns
+        -------
+        Sequence[str]
+            The names of the injections
+        """
         return self._get_injections()["name"].to_list()
 
     def get_multi_outage_names(self) -> Sequence[str]:
-        """Get names of contingencies containing multiple elements."""
+        """Get the names of the multi-outages as a Sequence of length N_multi_outages
+
+        If more than one element are involved in a multi-outage you can return a concatenated name
+
+        Returns
+        -------
+        Sequence[str]
+            The names of the multi-outages
+        """
         return [contingency.name for contingency in self._project_contingencies_to_dc()[1]]
 
     def get_node_types(self) -> Sequence[str]:
-        """We only have busbars, so we can return a constant BUS for every node"""
+        """Get the type of the nodes
+
+        Returns
+        -------
+        Sequence[str]
+            The type of the nodes
+        """
         return ["BUS"] * len(self._get_nodes())
 
     def get_branch_types(self) -> Sequence[str]:
-        """Branch types can be LINE, TWO_WINDINGS_TRANSFORMER or TIE_LINE"""
+        """Get the type of the branches
+
+        Returns
+        -------
+        Sequence[str]
+            The type of the branches
+        """
         return self._get_branches()["type"].to_list()
 
     def get_injection_types(self) -> Sequence[str]:
-        """Injection types can be GENERATOR, LOAD or BOUNDARY_LINE"""
+        """Get the type of the injections
+
+        Returns
+        -------
+        Sequence[str]
+            The type of the injections
+        """
         return self._get_injections()["type"].to_list()
 
     def get_multi_outage_types(self) -> Sequence[str]:
@@ -808,7 +1139,7 @@ class PowsyblBackend(BackendInterface):
 
         The importer converts a 3W transformer into three legs (see :mod:`toop_engine_grid_helpers.powsybl.trafo3w_legs`)
         whose star node islands the grid by construction. Without the type, ``exclude_bridges_from_outage_masks`` would
-        drop the group instead of sparing one leg. The PandaPower backend labels its 3W groups the same way.
+        drop the group instead of sparing one leg.
         """
         supported_branch_ids = self._get_dc_supported_branch_ids()
         types = []
@@ -828,7 +1159,7 @@ class PowsyblBackend(BackendInterface):
 
     @functools.lru_cache
     def get_master_asset_topology(self) -> Optional[MasterAssetTopology]:
-        """Get canonical asset-topology master data if it exists."""
+        """Get canonical asset-topology master data for the grid, if available."""
         if self.data_folder_dirfs.exists(PREPROCESSING_PATHS["asset_topology_master_data_file_path"]):
             return load_pydantic_model_fs(
                 filesystem=self.data_folder_dirfs,
@@ -895,8 +1226,78 @@ class PowsyblBackend(BackendInterface):
         return outage_map
 
     def get_metadata(self) -> dict:
-        """Get the path to the data_folder, masks_folder and the start datetime of the case"""
+        """Can be used to return metadata or additional information about the grid.
+
+        This is not used by the solver but rather to easy postprocessing and validation. You can
+        return an empty dict if you don't want to use this field.
+
+        Returns
+        -------
+        dict
+            The metadata of the grid
+        """
         return {
             "masks_folder": self._get_masks_path(),
             "start_datetime": str(self.net.case_date),
         }
+
+    def get_ptdf(self) -> Optional[Float[np.ndarray, " n_branch n_node"]]:
+        """Get the PTDF matrix, if it was computed already
+
+        For the relevant substations it is important that only node A is given
+        as a column in the reference topology. This is to ensure node A and B
+        are treated properly by the algorithm.
+
+        If None is returned, the PTDF matrix will be computed by the solver based on
+        from_node, to_node and susceptance.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch n_node"]
+            The unextended PTDF matrix, not including second nodes for the relevant
+            substations, and not including the PSDF.
+        """
+        return None
+
+    def get_psdf(self) -> Optional[Float[np.ndarray, " n_branch n_phaseshifters"]]:
+        """Get the PSDF matrix, if it was computed already
+
+        If None is returned, the PSDF matrix will be computed by the solver based on
+        shift_angle and susceptance.
+
+        This refers to the already reduced PSDF matrix, i.e. without elements that will
+        never have a shift angle. See get_phase_shifters for more information.
+
+        Returns
+        -------
+        Float[np.ndarray, " n_branch n_phaseshifters"]
+            The PSDF matrix, not including the PTDF.
+        """
+        return None
+
+    def get_controllable_phase_shift_ids(self) -> list[str]:
+        """Get branch ids of controllable PSTs aligned with controllable PST arrays."""
+        branch_ids = self.get_branch_ids()
+        controllable_pst_mask = self.get_controllable_phase_shift_mask()
+        return [
+            str(branch_id)
+            for branch_id, is_controllable in zip(branch_ids, controllable_pst_mask, strict=True)
+            if is_controllable
+        ]
+
+    def get_monitored_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
+        """Get the mask of monitored branches, i.e. all branches whose loading constraint is in MONITORED_CONSTRAINTS
+
+        A convenience for callers that work on the backend's branches directly, without building NetworkData.
+        The preprocessing uses NetworkData.monitored_branch_mask instead, which applies the same MONITORED_CONSTRAINTS
+        rule but follows the branch reduction.
+
+        Returns
+        -------
+        Bool[np.ndarray, " n_branch"]
+            The mask of monitored branches
+        """
+        return np.array(
+            [constraint in MONITORED_CONSTRAINTS for constraint in self.get_branch_loading_constraints()],
+            dtype=bool,
+        )

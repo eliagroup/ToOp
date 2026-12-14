@@ -14,7 +14,7 @@ filtered — so a row that is absent by policy can be told apart from one that w
 ## What it filters
 
 Branch results and node results. Every other table — convergence, voltage-angle differences,
-regulating elements, SpPS, cascade, connectivity — is small and passes through untouched.
+regulating elements — is small and passes through untouched.
 
 ## How a row is judged
 
@@ -27,7 +27,7 @@ regulating elements, SpPS, cascade, connectivity — is small and passes through
 ## Using it
 
 ```python
-from toop_engine_contingency_analysis.ac_loadflow_service import get_ac_loadflow_results
+from toop_engine_contingency_analysis.ac_loadflow_service import get_security_analysis_results
 from toop_engine_interfaces.loadflow_result_filter import (
     BranchLoadflowResultFilter,
     LoadflowResultFilter,
@@ -42,19 +42,12 @@ result_filter = LoadflowResultFilter(
     node_filters=NodeLoadflowResultFilter(vm_loading_above=0.7, vm_basecase_deviation_above=5.0),
 )
 
-results = get_ac_loadflow_results(net, nminus1_definition, result_filter=result_filter)
+results = get_security_analysis_results(net, nminus1_definition, result_filter=result_filter)
 ```
 
-The two backends take the same policy directly:
+The powsybl runner takes the same policy directly:
 
 ```python
-# pandapower
-run_contingency_analysis_pandapower(
-    net, nminus1_definition, job_id, timestep,
-    cfg=ContingencyAnalysisConfig(method="ac", polars=True, result_filter=result_filter),
-)
-
-# powsybl
 run_contingency_analysis_powsybl(
     net, nminus1_definition, job_id, timestep, method="ac", polars=True, result_filter=result_filter,
 )

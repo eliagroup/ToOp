@@ -5,7 +5,6 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
-import bz2
 import json
 import os
 import shutil
@@ -25,13 +24,11 @@ import h5py
 import jax
 import jax.numpy as jnp
 import numpy as np
-import pandapower as pp
 import pandera
 import pypowsybl
 import pytest
-import ray
 import yaml
-from beartype.typing import Generator, List, Literal
+from beartype.typing import Generator
 from docker import DockerClient
 from docker.models.containers import Container
 from fsspec.implementations.dirfs import DirFileSystem
@@ -43,26 +40,21 @@ from toop_engine_dc_solver.example_classes import (
 )
 from toop_engine_dc_solver.example_grids import (
     busbar_outage_always_articulation_data_folder,
-    case14_pandapower,
-    case30_with_psts_pandapower,
+    case14_powsybl,
     case57_data_powsybl,
     case57_data_powsybl_xiidm,
     complex_grid_battery_hvdc_svc_3w_trafo_data_folder,
     node_breaker_folder_powsybl,
-    oberrhein_data,
     save_artificial_limits,
     save_nminus1_definition_from_masks,
     three_node_pst_example_folder_powsybl,
 )
 from toop_engine_dc_solver.jax.injections import (
-    convert_action_index_to_numpy,
     random_injection,
 )
 from toop_engine_dc_solver.jax.inputs import save_static_information
 from toop_engine_dc_solver.jax.inspector import is_valid_batch
 from toop_engine_dc_solver.jax.topology_computations import (
-    convert_action_set_index_to_topo,
-    convert_branch_topo_vect,
     get_random_topology_results,
     product_action_set,
     random_topology,
@@ -84,7 +76,6 @@ from toop_engine_dc_solver.preprocess.network_data import (
     NetworkData,
     extract_network_data_from_interface,
 )
-from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import (
     add_nodal_injections_to_network_data,
@@ -93,20 +84,18 @@ from toop_engine_dc_solver.preprocess.preprocess import (
     compute_ptdf_if_not_given,
     preprocess,
 )
-from toop_engine_grid_helpers.pandapower.pandapower_id_helpers import table_id
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     case14_matching_asset_topo_powsybl,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
-    CGMES_DISTRIBUTED_SLACK,
-    SINGLE_SLACK,
-    UCTE_DISTRIBUTED_SLACK,
+    get_cgmes_distributed_slack_parameters,
+    get_single_slack_parameters,
+    get_ucte_distributed_slack_parameters,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import save_lf_params_to_fs
 from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_interfaces.folder_structure import (
-    NETWORK_MASK_NAMES,
     OUTPUT_FILE_NAMES,
     POSTPROCESSING_PATHS,
     PREPROCESSING_PATHS,
@@ -118,6 +107,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     PreprocessParameters,
     UcteImporterParameters,
 )
+from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 
 chex.set_n_cpu_devices(2)
 jax.config.update("jax_enable_x64", True)
@@ -132,32 +122,10 @@ config = pandera.config.PanderaConfig(
 pandera.config.reset_config_context(config)
 
 
-@pytest.fixture(scope="module")
-def init_ray(worker_id) -> Generator[bool, None, None]:
-    path_to_ray_tmp = Path("/tmp") / f"tr-{worker_id}"
-    path_to_ray_tmp.mkdir(parents=True, exist_ok=True)
-    ray.init(
-        _temp_dir=str(path_to_ray_tmp),
-        ignore_reinit_error=True,
-        include_dashboard=False,
-        namespace=f"pytest-{os.environ.get('PYTEST_XDIST_WORKER', 'local')}",
-        # optional (works too): _temp_dir=str(ray_tmp),
-    )
-    # Return a dummy bool so it can be used as a fixture on only those tests that need ray, autouse is a bit overkill
-    yield True
-    ray.shutdown()
-
-
 @pytest.fixture(scope="session")
 def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("case14")
-    case14_pandapower(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def case14_data_folder(_case14_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_case14_data_folder, tmp_path, dirs_exist_ok=True)
+    case14_powsybl(tmp_path)
     return tmp_path
 
 
@@ -174,7 +142,7 @@ def case14_topologies() -> np.ndarray:
 @pytest.fixture(scope="session")
 def case14_network_data(_case14_data_folder: Path) -> NetworkData:
     fs_dir = DirFileSystem(str(_case14_data_folder))
-    backend = PandaPowerBackend(fs_dir)
+    backend = PowsyblBackend(fs_dir)
     network_data = preprocess(backend)
 
     return network_data
@@ -254,208 +222,6 @@ def static_information_with_multi_outages(
     return static_information
 
 
-def compress_bz2(source_file: str) -> None:
-    """Compress a file with bz2 and remove the original file
-
-    Parameters
-    ----------
-        source_file (str): The file to compress
-    """
-    dest_path = source_file + ".bz2"
-    with open(source_file, "rb") as source, bz2.BZ2File(dest_path, "wb") as dest:
-        dest.writelines(source)
-    os.remove(source_file)
-
-
-def save_timestep_data(
-    timestep_nets: List[pp.pandapowerNet],
-    folder: str,
-    filename_without_ext: str,
-    element_type: Literal["gen", "sgen", "load"],
-    attribute: Literal["p_mw", "q_mvar", "vm_pu"],
-) -> None:
-    """Saves the prod_p values of a list of pandapower networks to a csv file
-
-    Parameters
-    ----------
-        timestep_nets (List[pp.pandapowerNet]): The pandapower networks to save
-        folder (str): Where to save to
-    """
-    base_net = timestep_nets[0]
-    timestep_nets = timestep_nets[1:]
-
-    # Export the wished attribute
-    values = base_net[element_type][["name", attribute]].transpose()
-    # Make the first row the header row
-    values.columns = values.iloc[0]
-    values.drop("name", inplace=True)
-
-    # Append the value for the timestep
-    for timestep_net in timestep_nets:
-        values.loc[len(values)] = timestep_net[element_type][attribute].values
-
-    if attribute == "vm_pu":
-        # The grid2op format wishes for voltage in MW not in pu
-        values = base_net.bus.loc[base_net[element_type].bus]["vn_kv"].values * values
-
-    os.makedirs(folder, exist_ok=True)
-    values.to_csv(os.path.join(folder, f"{filename_without_ext}.csv"), index=False, sep=";")
-
-    # Compress with bz2
-    compress_bz2(os.path.join(folder, f"{filename_without_ext}.csv"))
-    np.save(os.path.join(folder, f"{filename_without_ext}.npy"), values.values.astype(float))
-
-
-@pytest.fixture(scope="session")
-def _oberrhein_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("grid_oberrhein_data")
-    oberrhein_data(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
-def _data_folder(_oberrhein_data_folder: Path) -> Path:
-    return _oberrhein_data_folder
-
-
-@pytest.fixture(scope="function")
-def oberrhein_data_folder(_oberrhein_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_oberrhein_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def data_folder(_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
-def network_data(_data_folder: Path) -> NetworkData:
-    fs_dir = DirFileSystem(str(_data_folder))
-    backend = PandaPowerBackend(fs_dir)
-    network_data = extract_network_data_from_interface(backend)
-    return network_data
-
-
-@pytest.fixture(scope="session")
-def network_data_with_ptdf(network_data: NetworkData) -> NetworkData:
-    network_data = compute_ptdf_if_not_given(network_data)
-    return network_data
-
-
-@pytest.fixture(scope="session")
-def network_data_filled(network_data_with_ptdf: NetworkData) -> NetworkData:
-    network_data = compute_psdf_if_not_given(network_data_with_ptdf)
-    network_data = add_nodal_injections_to_network_data(network_data)
-    network_data = compute_bridging_branches(network_data)
-    return network_data
-
-
-@pytest.fixture(scope="session")
-def network_data_preprocessed(_data_folder: Path, oberrhein_outage_station_busbars_map: dict) -> NetworkData:
-    class TestBackend(PandaPowerBackend):
-        def get_busbar_outage_map(self):
-            return oberrhein_outage_station_busbars_map
-
-    fs_dir = DirFileSystem(str(_data_folder))
-    backend = TestBackend(fs_dir)
-    network_data = preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
-    return network_data
-
-
-@pytest.fixture(scope="session")
-def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("result")
-    tmp_grid_file_path_pandapower = tmp_path / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    tmp_grid_file_path_pandapower.parent.mkdir(parents=True, exist_ok=True)
-    temp_static_information_file_path = tmp_path / PREPROCESSING_PATHS["static_information_file_path"]
-    temp_static_information_file_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Copy over the grid file
-    shutil.copy(
-        _data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"],
-        tmp_grid_file_path_pandapower,
-    )
-
-    # Extract data from the backend, run preprocessing
-    fs_dir = DirFileSystem(str(_data_folder))
-    backend = PandaPowerBackend(fs_dir)
-    network_data = preprocess(backend)
-    save_network_data(tmp_path / "network_data.pkl", network_data)
-    static_information = convert_to_jax(network_data, preprocess_bb_outages=False)
-    save_static_information(temp_static_information_file_path, static_information)
-    write_aux_data(data_folder=tmp_path, network_data=network_data)
-
-    # Generate random "optimization results"
-    static_information = replace(
-        static_information,
-        solver_config=replace(static_information.solver_config, batch_size_bsdf=10),
-    )
-    best_actions = random_topology(
-        jax.random.PRNGKey(19),
-        branch_action_set=static_information.dynamic_information.action_set,
-        limit_n_subs=2,
-        batch_size=10,
-        unsplit_prob=0.0,
-        topo_vect_format=False,
-    )
-    best_branch = convert_action_set_index_to_topo(
-        topologies=best_actions,
-        action_set=static_information.dynamic_information.action_set,
-    )
-    best_branch = convert_branch_topo_vect(
-        best_branch.topologies,
-        best_branch.sub_ids,
-        static_information.solver_config.branches_per_sub,
-    )
-    best_injections = convert_action_index_to_numpy(
-        action_index=best_actions.action,
-        action_set=static_information.dynamic_information.action_set,
-        n_generators_per_sub=static_information.dynamic_information.generators_per_sub,
-    )
-    best_disconnections = jax.random.choice(
-        jax.random.PRNGKey(0),
-        len(static_information.dynamic_information.disconnectable_branches),
-        shape=(10, 1),
-    )
-
-    # Then save in a json file similar to the optimizer output
-    best = [
-        {
-            "branch": b.tolist(),
-            "injection": i.tolist(),
-            "disconnection": d.tolist(),
-            "actions": [int(x) for x in a if x < static_information.n_actions],
-            "metrics": {"n_failures": 0},
-        }
-        for a, b, i, d in zip(best_actions.action, best_branch, best_injections, best_disconnections)
-    ]
-
-    post_process_file_path = (
-        tmp_path / POSTPROCESSING_PATHS["dc_optimizer_snapshots_path"] / OUTPUT_FILE_NAMES["multiple_topologies"]
-    )
-    post_process_file_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(post_process_file_path, "w") as f:
-        json.dump({"best_topos": best, "initial_metrics": {"n_failures": 0}}, f)
-
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def preprocessed_data_folder(_preprocessed_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_preprocessed_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
-def loaded_net(_data_folder: Path) -> pp.pandapowerNet:
-    grid_file_path = _data_folder / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    net = pp.from_json(grid_file_path)
-    pp.rundcpp(net)
-    return net
-
-
 @pytest.fixture(scope="session")
 def benchmark_config_file(
     tmp_path_factory: pytest.TempPathFactory,
@@ -484,59 +250,6 @@ def benchmark_config(benchmark_config_file: Path) -> dict:
     with open(benchmark_config_file, "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
     return config
-
-
-@pytest.fixture(scope="session")
-def _data_folder_with_more_branches(
-    _data_folder: Path,
-    network_data_preprocessed: NetworkData,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> Path:
-    temp_dir = tmp_path_factory.mktemp("more_branches")
-    # Copy everything over
-    shutil.copytree(_data_folder, temp_dir, dirs_exist_ok=True)
-    grid_file_path = temp_dir / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    mask_path = temp_dir / PREPROCESSING_PATHS["masks_path"]
-
-    # Redo the same network data object but with one more branch that ends in a relevant substation
-    # Find a suitable branch
-    nd = network_data_preprocessed
-    net = pp.from_json(grid_file_path)
-    relevant_nodes = [table_id(nd.node_ids[i]) for i in np.flatnonzero(nd.relevant_node_mask)]
-
-    def _try_add_to_mask(filename: str, index: int, value: bool) -> None:
-        try:
-            data = np.load(mask_path / filename)
-            np.save(mask_path / filename, np.insert(data, index, value, axis=0))
-        except FileNotFoundError:
-            pass
-
-    np.random.seed(42)
-    for node in relevant_nodes:
-        other_buses = net.bus.index
-        other_buses = other_buses[~other_buses.isin(relevant_nodes)]
-        line_id = pp.create_line(
-            net=net,
-            from_bus=node,
-            to_bus=np.random.choice(other_buses),
-            std_type="NA2XS2Y 1x95 RM/25 12/20 kV",
-            length_km=1,
-        )
-        line_index = np.flatnonzero(net.line.index == line_id)[0]
-
-        _try_add_to_mask(NETWORK_MASK_NAMES["line_for_optimized"], line_index, True)
-        _try_add_to_mask(NETWORK_MASK_NAMES["line_for_nminus1"], line_index, True)
-        _try_add_to_mask(NETWORK_MASK_NAMES["line_disconnectable"], line_index, True)
-
-    pp.to_json(net, grid_file_path)
-
-    return temp_dir
-
-
-@pytest.fixture(scope="function")
-def data_folder_with_more_branches(_data_folder_with_more_branches: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_data_folder_with_more_branches, tmp_path, dirs_exist_ok=True)
-    return tmp_path
 
 
 @pytest.fixture(scope="session")
@@ -603,10 +316,12 @@ def _preprocessed_powsybl_data_folder(_powsybl_case57_folder: Path, tmp_path_fac
     # Extract data from the backend, run preprocessing
     fs_dir = DirFileSystem(str(case57_folder))
     save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(str(tmp_path)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(str(tmp_path)),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
 
-    backend = PowsyblBackend(fs_dir, CGMES_DISTRIBUTED_SLACK)
+    backend = PowsyblBackend(fs_dir, get_cgmes_distributed_slack_parameters())
     network_data = preprocess(backend)
     save_network_data(temp_network_data_file_path, network_data)
     static_information = convert_to_jax(network_data, preprocess_bb_outages=False)
@@ -639,37 +354,6 @@ def preprocessed_powsybl_data_folder(_preprocessed_powsybl_data_folder: Path, tm
 
 
 @pytest.fixture(scope="session")
-def oberrhein_outage_station_busbars_map(_oberrhein_data_folder: Path) -> dict:
-    stations_desired = ["71%%bus", "98%%bus", "130%%bus", "8%%bus", "58%%bus", "157%%bus", "165%%bus"]
-
-    asset_topology = PandaPowerBackend(DirFileSystem(str(_oberrhein_data_folder))).get_runtime_asset_topology()
-    assert asset_topology is not None
-    retval = {}
-    for station in asset_topology.bus_groups:
-        if station.bus_group_id in stations_desired:
-            # Get the busbar IDs for the station
-            busbars = [bb.grid_model_id for bb in station.busbars]
-            # Create a mapping of the station to its busbars
-            retval[station.bus_group_id] = busbars
-
-    # 71%%bus, 157%%bus, "165%%bus" are relevant subs
-    return retval
-
-
-@pytest.fixture(scope="session")
-def _case30_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("case30_with_psts")
-    case30_with_psts_pandapower(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def case30_data_folder(_case30_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_case30_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
 def basic_node_breaker_grid_v1() -> Network:
     return basic_node_breaker_network_powsybl()
 
@@ -679,7 +363,7 @@ def _node_breaker_grid_preprocessed_data_folder(tmp_path_factory: pytest.TempPat
     tmp_path = tmp_path_factory.mktemp("node_breaker_grid_preprocessed")
     node_breaker_folder_powsybl(tmp_path)
     filesystem_dir = DirFileSystem(str(tmp_path))
-    stats, static_information, network_data = load_grid(filesystem_dir, lf_params=CGMES_DISTRIBUTED_SLACK)
+    stats, static_information, network_data = load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
     save_network_data(tmp_path / "network_data.pkl", network_data)
     assert stats.n_relevant_subs > 0
 
@@ -744,10 +428,8 @@ def _node_breaker_grid_imported_data_folder(tmp_path_factory: pytest.TempPathFac
             border_line_weight=1.0,
         ),
     )
+    # The importer saves the loadflow parameters it found to converge
     _ = preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
-    save_lf_params_to_fs(
-        CGMES_DISTRIBUTED_SLACK, DirFileSystem(str(tmp_path)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    )
     return tmp_path
 
 
@@ -764,7 +446,9 @@ def _test_grid_folder_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("test_grid_node_breaker")
     node_breaker_folder_powsybl(tmp_path)
     # save_lf_params_to_fs(
-    #     SINGLE_SLACK, DirFileSystem(str(tmp_path)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+    #     get_single_slack_parameters(),
+    #     DirFileSystem(str(tmp_path)),
+    #     Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     # )
     return tmp_path
 
@@ -779,7 +463,7 @@ def test_grid_folder_path(_test_grid_folder_path: Path, tmp_path: Path) -> Path:
 def network_data_test_grid(_test_grid_folder_path: Path) -> NetworkData:
 
     fs_dir = DirFileSystem(str(_test_grid_folder_path))
-    backend = PowsyblBackend(fs_dir, lf_params=SINGLE_SLACK)
+    backend = PowsyblBackend(fs_dir, lf_params=get_single_slack_parameters())
     network_data = preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
     return network_data
 
@@ -795,22 +479,6 @@ def jax_inputs_test_grid(
         branch_action_set=static_information.dynamic_information.action_set,
         limit_n_subs=None,
         batch_size=1,
-        topo_vect_format=False,
-    )
-    return topo_indices, static_information
-
-
-@pytest.fixture(scope="session")
-def jax_inputs_oberrhein(network_data_preprocessed: NetworkData) -> tuple[ActionIndexComputations, StaticInformation]:
-    static_information = convert_to_jax(
-        network_data_preprocessed,
-        preprocess_bb_outages=True,
-    )
-    topo_indices: ActionIndexComputations = random_topology(
-        jax.random.PRNGKey(42),
-        branch_action_set=static_information.dynamic_information.action_set,
-        limit_n_subs=2,
-        batch_size=static_information.solver_config.batch_size_bsdf,
         topo_vect_format=False,
     )
     return topo_indices, static_information
@@ -886,10 +554,10 @@ def basic_node_breaker_topology():
 
 @pytest.fixture(scope="session")
 def mock_station() -> RuntimeBusGroup:
-    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="line")
-    asset2 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="line")
-    asset3 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="line")
-    asset4 = RuntimeBranchAsset(grid_model_id="branch_04", in_service=True, asset_type="line")
+    asset1 = RuntimeBranchAsset(grid_model_id="branch_01", in_service=True, asset_type="LINE")
+    asset2 = RuntimeBranchAsset(grid_model_id="branch_02", in_service=True, asset_type="LINE")
+    asset3 = RuntimeBranchAsset(grid_model_id="branch_03", in_service=True, asset_type="LINE")
+    asset4 = RuntimeBranchAsset(grid_model_id="branch_04", in_service=True, asset_type="LINE")
 
     # Create mock Busbar objects
     busbar_0 = RuntimeBusbar(grid_model_id="busbar_0", int_id=1)
@@ -1142,16 +810,19 @@ def overlapping_branch_data(
     outage_mask = network_data.outaged_branch_mask
     # Make sure all branch masks are identical
     updated_outage_mask = outage_mask
-    updated_optimized_branch_mask = outage_mask
+    updated_monitored_branch_mask = outage_mask
     updated_disconnection_mask = outage_mask
     assert np.sum(updated_outage_mask) > 10, "There should be at least 10 branches set to true"
     assert np.array_equal(updated_outage_mask, updated_disconnection_mask), "The branch masks should be equal"
-    assert np.array_equal(updated_outage_mask, updated_optimized_branch_mask), "The branch masks should be equal"
+    assert np.array_equal(updated_outage_mask, updated_monitored_branch_mask), "The branch masks should be equal"
     network_data = replace(
         network_data,
         disconnectable_branch_mask=updated_disconnection_mask,
         outaged_branch_mask=updated_outage_mask,
-        optimized_branch_mask=updated_optimized_branch_mask,
+        branch_loading_constraints=[
+            LoadingConstraint.RELIEVE if monitored else LoadingConstraint.UNCONSTRAINED
+            for monitored in updated_monitored_branch_mask
+        ],
     )
     static_information = convert_to_jax(network_data, preprocess_bb_outages=False, batch_size_bsdf=10, limit_n_subs=2)
     # Generate random "optimization results"
@@ -1188,32 +859,35 @@ def non_overlapping_branch_data(
     network_data = load_network_data(_preprocessed_powsybl_data_folder / "network_data.pkl")
     disconnection_mask = network_data.disconnectable_branch_mask
     outage_mask = network_data.outaged_branch_mask
-    optimized_branch_mask = network_data.optimized_branch_mask
+    monitored_branch_mask = network_data.monitored_branch_mask
 
     # Make sure there is no overlap between the branch masks
     # 1) Exclude the disconnections from the outage mask
     updated_outage_mask = outage_mask & ~disconnection_mask
     outaged_indizes = np.where(updated_outage_mask)[0]
     updated_outage_mask[outaged_indizes[10:]] = False
-    # 2) Exclude the outage branches from the optimized branches
-    updated_optimized_branch_mask = optimized_branch_mask & ~updated_outage_mask & ~disconnection_mask
+    # 2) Exclude the outage branches from the monitored branches
+    updated_monitored_branch_mask = monitored_branch_mask & ~updated_outage_mask & ~disconnection_mask
     assert np.any(disconnection_mask), "There should be at least one disconnectable branch"
     assert sum(updated_outage_mask) == 10, "There should be at least one outaged branch"
-    assert sum(updated_optimized_branch_mask) >= 20, "There should be at least 20 optimized branches"
+    assert sum(updated_monitored_branch_mask) >= 20, "There should be at least 20 monitored branches"
 
     assert not np.any(disconnection_mask & updated_outage_mask), "Disconnection and outage branches should not overlap"
-    assert not np.any(updated_outage_mask & updated_optimized_branch_mask), (
-        "Outage and optimized branches should not overlap"
+    assert not np.any(updated_outage_mask & updated_monitored_branch_mask), (
+        "Outage and monitored branches should not overlap"
     )
-    assert not np.any(disconnection_mask & updated_optimized_branch_mask), (
-        "Disconnection and optimized branches should not overlap"
+    assert not np.any(disconnection_mask & updated_monitored_branch_mask), (
+        "Disconnection and monitored branches should not overlap"
     )
 
     network_data = replace(
         network_data,
         disconnectable_branch_mask=disconnection_mask,
         outaged_branch_mask=updated_outage_mask,
-        optimized_branch_mask=updated_optimized_branch_mask,
+        branch_loading_constraints=[
+            LoadingConstraint.RELIEVE if monitored else LoadingConstraint.UNCONSTRAINED
+            for monitored in updated_monitored_branch_mask
+        ],
     )
     static_information = convert_to_jax(network_data, preprocess_bb_outages=False, batch_size_bsdf=10, limit_n_subs=2)
     # Generate random "optimization results"
@@ -1223,7 +897,7 @@ def non_overlapping_branch_data(
 
 
 @pytest.fixture(scope="module")
-def overlapping_optimized_and_disconnected_branch_data(
+def overlapping_relieve_and_disconnected_branch_data(
     _preprocessed_powsybl_data_folder: Path,
 ) -> tuple[NetworkData, StaticInformation, list[dict]]:
     """
@@ -1232,7 +906,7 @@ def overlapping_optimized_and_disconnected_branch_data(
     network_data = load_network_data(_preprocessed_powsybl_data_folder / "network_data.pkl")
     disconnection_mask = network_data.disconnectable_branch_mask
     outage_mask = network_data.outaged_branch_mask
-    optimized_branch_mask = network_data.optimized_branch_mask
+    monitored_branch_mask = network_data.monitored_branch_mask
 
     # Make sure there is no overlap between the branch masks
     # 1) Exclude the disconnections from the outage mask
@@ -1240,24 +914,27 @@ def overlapping_optimized_and_disconnected_branch_data(
     updated_outage_mask = outage_mask & ~disconnection_mask
     outaged_indizes = np.where(updated_outage_mask)[0]
     updated_outage_mask[outaged_indizes[10:]] = False
-    # 2) Exclude the outage branches from the optimized branches
-    # Make sure that the disconnection branches are included in the optimized branches
-    updated_optimized_branch_mask = (optimized_branch_mask & ~updated_outage_mask) | disconnection_mask
+    # 2) Exclude the outage branches from the monitored branches
+    # Make sure that the disconnection branches are included in the monitored branches
+    updated_monitored_branch_mask = (monitored_branch_mask & ~updated_outage_mask) | disconnection_mask
     assert np.any(disconnection_mask), "There should be at least one disconnectable branch"
     assert sum(updated_outage_mask) == 10, "There should be at least one outaged branch"
-    assert sum(updated_optimized_branch_mask) >= 20, "There should be at least 20 optimized branches"
+    assert sum(updated_monitored_branch_mask) >= 20, "There should be at least 20 monitored branches"
 
     assert not np.any(disconnection_mask & updated_outage_mask), "Disconnection and outage branches should not overlap"
-    assert not np.any(updated_outage_mask & updated_optimized_branch_mask), (
-        "Outage and optimized branches should not overlap"
+    assert not np.any(updated_outage_mask & updated_monitored_branch_mask), (
+        "Outage and monitored branches should not overlap"
     )
-    assert np.any(disconnection_mask & updated_optimized_branch_mask), "Disconnection and optimized branches should overlap"
+    assert np.any(disconnection_mask & updated_monitored_branch_mask), "Disconnection and monitored branches should overlap"
 
     network_data = replace(
         network_data,
         disconnectable_branch_mask=disconnection_mask,
         outaged_branch_mask=updated_outage_mask,
-        optimized_branch_mask=updated_optimized_branch_mask,
+        branch_loading_constraints=[
+            LoadingConstraint.RELIEVE if monitored else LoadingConstraint.UNCONSTRAINED
+            for monitored in updated_monitored_branch_mask
+        ],
     )
     static_information = convert_to_jax(network_data, preprocess_bb_outages=False, batch_size_bsdf=10, limit_n_subs=2)
     # Generate random "optimization results"
@@ -1272,6 +949,84 @@ def _create_complex_grid_battery_hvdc_svc_3w_trafo_linear_0_0_data_path(tmp_path
     network_data = complex_grid_battery_hvdc_svc_3w_trafo_data_folder(tmp_path, linear_pst=np.array([False, False, False]))
     save_network_data(tmp_path / "network_data.pkl", network_data)
     return tmp_path
+
+
+@pytest.fixture(scope="session")
+def _data_folder(_create_complex_grid_battery_hvdc_svc_3w_trafo_linear_0_0_data_path: Path) -> Path:
+    """The imported complex grid: the general-purpose grid of the preprocessing and busbar outage tests."""
+    return _create_complex_grid_battery_hvdc_svc_3w_trafo_linear_0_0_data_path
+
+
+@pytest.fixture(scope="function")
+def data_folder(_data_folder: Path, tmp_path: Path) -> Path:
+    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
+    return tmp_path
+
+
+@pytest.fixture(scope="session")
+def network_data(_data_folder: Path) -> NetworkData:
+    """The complex grid's network data straight from the backend, before any preprocessing step."""
+    return extract_network_data_from_interface(PowsyblBackend(DirFileSystem(str(_data_folder))))
+
+
+@pytest.fixture(scope="session")
+def network_data_with_ptdf(network_data: NetworkData) -> NetworkData:
+    return compute_ptdf_if_not_given(network_data)
+
+
+@pytest.fixture(scope="session")
+def network_data_filled(network_data_with_ptdf: NetworkData) -> NetworkData:
+    network_data = compute_psdf_if_not_given(network_data_with_ptdf)
+    network_data = add_nodal_injections_to_network_data(network_data)
+    return compute_bridging_branches(network_data)
+
+
+@pytest.fixture(scope="session")
+def network_data_preprocessed(_data_folder: Path) -> NetworkData:
+    """The complex grid fully preprocessed, including its declared busbar outages."""
+    backend = PowsyblBackend(DirFileSystem(str(_data_folder)))
+    return preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
+
+
+@pytest.fixture(scope="session")
+def outage_station_busbars_map(network_data_preprocessed: NetworkData) -> dict[str, list[str]]:
+    """The complex grid's busbar outages that survived preprocessing, as station id -> busbar ids.
+
+    The importer declares more; preprocessing drops busbars whose outage would island the grid.
+    """
+    assert network_data_preprocessed.busbar_outage_map is not None
+    return network_data_preprocessed.busbar_outage_map
+
+
+@pytest.fixture(scope="session")
+def _preprocessed_data_folder(_data_folder: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of the complex grid folder after load_grid wrote the static information and auxiliary data."""
+    tmp_path = tmp_path_factory.mktemp("complex_grid_preprocessed")
+    shutil.copytree(_data_folder, tmp_path, dirs_exist_ok=True)
+    load_grid(DirFileSystem(str(tmp_path)))
+    return tmp_path
+
+
+@pytest.fixture(scope="function")
+def preprocessed_data_folder(_preprocessed_data_folder: Path, tmp_path: Path) -> Path:
+    shutil.copytree(_preprocessed_data_folder, tmp_path, dirs_exist_ok=True)
+    return tmp_path
+
+
+@pytest.fixture(scope="session")
+def jax_inputs_complex_grid_bb_outage(
+    network_data_preprocessed: NetworkData,
+) -> tuple[ActionIndexComputations, StaticInformation]:
+    """The complex grid preprocessed with busbar outages, and a batch of random topologies splitting up to 2 stations."""
+    static_information = convert_to_jax(network_data_preprocessed, preprocess_bb_outages=True)
+    topo_indices: ActionIndexComputations = random_topology(
+        jax.random.PRNGKey(42),
+        branch_action_set=static_information.dynamic_information.action_set,
+        limit_n_subs=2,
+        batch_size=static_information.solver_config.batch_size_bsdf,
+        topo_vect_format=False,
+    )
+    return topo_indices, static_information
 
 
 @pytest.fixture(scope="session")
@@ -1395,7 +1150,6 @@ def three_node_pst_example_data_folder(tmp_path_factory: pytest.TempPathFactory)
     filesystem_dir = DirFileSystem(str(tmp_path))
     _info, _static_information, network_data = load_grid(
         data_folder_dirfs=filesystem_dir,
-        pandapower=False,
         status_update_fn=None,
         parameters=PreprocessParameters(),
     )
@@ -1433,9 +1187,11 @@ def create_ucte_data_folder(folder: Path, ucte_file: Path) -> None:
         The path to the UCTE file to load.
     """
     net = pypowsybl.network.load(ucte_file)
-    pypowsybl.loadflow.run_dc(net, UCTE_DISTRIBUTED_SLACK)
+    pypowsybl.loadflow.run_dc(net, get_ucte_distributed_slack_parameters())
     save_lf_params_to_fs(
-        UCTE_DISTRIBUTED_SLACK, DirFileSystem(str(folder)), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"])
+        get_ucte_distributed_slack_parameters(),
+        DirFileSystem(str(folder)),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
     )
 
     output_path_grid = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
@@ -1465,9 +1221,8 @@ def create_ucte_data_folder(folder: Path, ucte_file: Path) -> None:
     filesystem_dir = DirFileSystem(str(folder))
     _info, _static_information, network_data = load_grid(
         data_folder_dirfs=filesystem_dir,
-        pandapower=False,
         status_update_fn=None,
         parameters=preprocessing_parameters,
-        lf_params=UCTE_DISTRIBUTED_SLACK,
+        lf_params=get_ucte_distributed_slack_parameters(),
     )
     save_network_data(folder / "network_data.pkl", network_data)

@@ -7,7 +7,7 @@
 
 """Preprocess module for the DC solver
 
-Provides high-level routines for converting data from a backend (Pandapower, PowerFactory, ...)
+Provides high-level routines for converting data from the PowsyblBackend
 to the format required by the DC solver. The output is two-fold, a network_data object that contains
 descriptive information and is required in the postprocessing to apply topologies to the original
 network, and a static_information object that only contains the information necessary to run the
@@ -66,6 +66,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     extract_network_data_from_interface,
     get_network_data_stats,
 )
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess_bb_outage import (
     get_busbar_map_adjacent_branches,
     preprocess_bb_outages,
@@ -86,7 +87,6 @@ from toop_engine_interfaces.asset_topology.runtime_topology import (
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
     SimplifiedAssetTopology,
 )
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters, ReassignmentLimits
 from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import PreprocessStage
 from toop_engine_interfaces.status_update import StatusUpdateFn, empty_status_update_fn
@@ -823,8 +823,7 @@ def reduce_branch_dimension(network_data: NetworkData) -> NetworkData:
         parallel_pst_group_mask=relevant_parallel_pst_group_mask,
         parallel_pst_group_ids=relevant_parallel_pst_group_ids,
         controllable_pst_node_mask=kept_controllable_pst_node_mask,
-        optimized_branch_mask=network_data.optimized_branch_mask[relevant_branches],
-        non_worsening_branch_mask=network_data.non_worsening_branch_mask[relevant_branches],
+        branch_loading_constraints=[network_data.branch_loading_constraints[i] for i in relevant_branches],
         disconnectable_branch_mask=network_data.disconnectable_branch_mask[relevant_branches],
         outaged_branch_mask=network_data.outaged_branch_mask[relevant_branches],
         multi_outage_branch_mask=network_data.multi_outage_branch_mask[:, relevant_branches],
@@ -1630,6 +1629,9 @@ def reduce_node_dimension(network_data: NetworkData) -> NetworkData:
             if station.bus_group_id in busbar_outage_station_ids:
                 electrical_busses = set(station.bus_branch_bus_ids)
                 significant_nodes |= np.array([node_id in electrical_busses for node_id in network_data.node_ids])
+    # An injection outage applies delta-p to the PTDF column of its node. The merged column of the reduced node is the
+    # N-0 flow of all insignificant nodes, not a unit sensitivity, so outaged injections must keep their own column.
+    significant_nodes[network_data.injection_nodes[network_data.outaged_injection_mask]] = True
     significant_node_ids = np.flatnonzero(significant_nodes)
     ptdf, nodal_injection = reduce_ptdf_and_nodal_injections(
         network_data.ptdf, network_data.nodal_injection, significant_nodes
@@ -1767,7 +1769,7 @@ def compute_separation_set_for_stations(
 
 
 def preprocess(  # noqa: PLR0915
-    interface: BackendInterface,
+    interface: PowsyblBackend,
     logging_fn: Optional[StatusUpdateFn] = None,
     parameters: Optional[PreprocessParameters] = None,
 ) -> NetworkData:
@@ -1775,7 +1777,7 @@ def preprocess(  # noqa: PLR0915
 
     Parameters
     ----------
-    interface : BackendInterface
+    interface : PowsyblBackend
         The interface to pull data from
     logging_fn : StatusUpdateFn, optional
         A function to log the progress of the preprocessing, if not given will just log to stdout.

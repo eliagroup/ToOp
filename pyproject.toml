@@ -93,6 +93,7 @@ dev = [
     "jupyter>=1.0.0",
     "nbclient>=0.10.0",
     "defusedxml>=0.7.0",
+    "matplotlib",
     "seaborn>=0.13.0",
     "plotly>=3.0.0",
     "openpyxl>=3.1.2",

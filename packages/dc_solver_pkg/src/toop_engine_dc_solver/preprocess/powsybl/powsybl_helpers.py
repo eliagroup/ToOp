@@ -25,6 +25,7 @@ from pandera import Field
 from pandera.typing import Index, Series
 from pypowsybl.network import Network
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
+from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.types import OperationalLimit
 
 logger = structlog.get_logger(__name__)
@@ -33,8 +34,7 @@ logger = structlog.get_logger(__name__)
 BRANCH_MODEL_DEFAULTS = {
     "has_pst_tap": False,
     "has_pst_linear_tap": False,
-    "for_optimized": False,
-    "for_non_worsening": False,
+    "loading_constraint": LoadingConstraint.UNCONSTRAINED.value,
     "for_nminus1": False,
     "overload_weight": 1.0,
     "disconnectable": False,
@@ -55,12 +55,13 @@ class BranchModel(pa.DataFrameModel):
     has_pst_tap: Series[bool] = Field(
         nullable=True, default=False, description="Whether the transformer has a phase tap changer"
     )
-    for_optimized: Series[bool] = Field(
-        nullable=True, default=False, description="Whether the branch is healed if it exceeds its limit"
+    loading_constraint: Series[str] = Field(
+        isin=[constraint.value for constraint in LoadingConstraint],
+        description="The value of the LoadingConstraint of the branch, unconstrained if it is not monitored. ",
     )
-    for_non_worsening: Series[bool] = Field(
-        nullable=True, default=False, description="Whether the branch shall not be made worse, but is not healed"
-    )
+    # No schema default: pandera would fill nulls with it, and a null must fail instead of silently unmonitoring
+    # the branch. Missing columns get BRANCH_MODEL_DEFAULTS.
+
     for_nminus1: Series[bool] = Field(
         nullable=True, default=False, description="Whether the branch is used for N-1 calculations"
     )
@@ -219,6 +220,44 @@ def get_network_as_pu(net: Network) -> Network:
     net_pu = deepcopy(net)
     net_pu.per_unit = True
     return net_pu
+
+
+def replace_small_reactances(net: Network, threshold: float) -> None:
+    """Set the reactances of lines, two winding transformers and tie lines below the threshold to it.
+
+    Only reactances whose magnitude is below the threshold are changed, so negative reactances of three winding
+    transformer legs, series compensation or grid equivalents are kept. Transformer ratios and tap steps apply on
+    top of the new reactance, as for any other reactance. A tie line is judged by the sum of its two boundary lines,
+    as their halves may cancel out, and the difference is written to its first boundary line.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network, modified in place.
+    threshold : float
+        The smallest allowed reactance magnitude in per unit. If 0, the network is left unchanged.
+    """
+    if threshold <= 0.0:
+        return
+    net.per_unit = True
+    try:
+        for get_elements, update_elements in (
+            (net.get_lines, net.update_lines),
+            (net.get_2_windings_transformers, net.update_2_windings_transformers),
+        ):
+            reactances = get_elements(attributes=["x"])["x"]
+            small_ids = reactances.index[reactances.abs() < threshold]
+            if not small_ids.empty:
+                update_elements(id=small_ids, x=np.full(len(small_ids), threshold))
+
+        tie_lines = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+        boundary_x = net.get_boundary_lines(attributes=["x"])["x"]
+        x_2 = boundary_x.loc[tie_lines["boundary_line2_id"]].to_numpy()
+        small = np.abs(boundary_x.loc[tie_lines["boundary_line1_id"]].to_numpy() + x_2) < threshold
+        if small.any():
+            net.update_boundary_lines(id=tie_lines["boundary_line1_id"][small], x=threshold - x_2[small])
+    finally:
+        net.per_unit = False
 
 
 @pa.check_types

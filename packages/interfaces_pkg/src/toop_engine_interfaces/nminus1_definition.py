@@ -21,7 +21,7 @@ from pathlib import Path
 from beartype.typing import Literal, Optional, Sequence, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from toop_engine_interfaces.asset_topology.asset_topology import MasterBusGroup
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.filesystem_helper import load_pydantic_model_fs, save_pydantic_model_fs
@@ -35,22 +35,13 @@ from toop_engine_interfaces.spps_parameters import (
 )
 
 # The type of the ids used in the N-1 definition. This changes how the elements are identified in the grid.
-# - unique_pandapower:
-#     The ids are unique across all elements in the pandapower net by
-#     using the pandapower index and table separated by %%. e.g. "0%%line".
-#     Only supported for pandapower grids.
 # - powsybl:
 #     The ids are the global string ids used in powsybl. These are unique across all elements in the powsybl net.
-#     Only supported for powsybl grids.
 # - cgmes:
-#     The GUIDs used in cgmes. Currently only supported for powsybl grids.
-#     TODO: Support pandapower grids with cgmes ids.
+#     The GUIDs used in cgmes.
 # - ucte:
-#     The UCTE ids of the elements. Currently only supported for powsybl grids.
-POWSYBL_SUPPORTED_ID_TYPES = Literal["powsybl", "cgmes", "ucte"]
-
-PANDAPOWER_SUPPORTED_ID_TYPES = Literal["unique_pandapower", "cgmes"]
-ELEMENT_ID_TYPES = Literal[PANDAPOWER_SUPPORTED_ID_TYPES, POWSYBL_SUPPORTED_ID_TYPES]
+#     The UCTE ids of the elements.
+ELEMENT_ID_TYPES = Literal["powsybl", "cgmes", "ucte"]
 
 # The Powsybl element types of grid elements in an N-1 definition. BUS refers to voltage levels.
 GridElementType: TypeAlias = Literal[
@@ -70,31 +61,27 @@ GridElementType: TypeAlias = Literal[
 
 
 class GridElement(BaseModel):
-    """A grid element is identified by its id(powsybl) or its id and type (pandapower)"""
+    """A grid element is identified by its powsybl id"""
 
     id: str
-    """The id of the element. For powsybl grids this is the global string id, for pandapower this is the integer index into
-    the dataframe
-    """
+    """The id of the element, the global string id of the powsybl network."""
 
     name: str = ""
     """The name of the element. This is optional, but can be used to provide a more human-readable name for the element."""
 
     type: Optional[str]
-    """For pandapower, we need to further specify a type which corresponds to the table pandapower stores the information in.
-    Valid tables are 'line', 'trafo', 'ext_grid', 'gen', 'load', 'shunt', ...
-    For powsybl, this is not strictly needed to identify the element however it makes it easier. In that case, type will be
-    something like TIE_LINE, LINE, TWO_WINDING_TRANSFORMER, GENERATOR, etc."""
+    """The powsybl element type, such as TIE_LINE, LINE, TWO_WINDINGS_TRANSFORMER or GENERATOR. It is not strictly needed
+    to identify the element, but it makes resolving the element easier."""
 
     kind: Literal["branch", "bus", "injection", "switch"]
     """The kind of the element. Usually these are handled differently in the grid modelling software, so it
     can make assembling an N-1 analysis easier if it is known if the element is a branch, bus or injection.
     This could be inferred from the type, however for conveniece it is stored separately.
 
-    For the bus type there is some potential confusion in powsybl. In pandapower, this always refers to the net.bus df.
-    In powsybl in a bus/branch model, there are no busbar sections in powsybl, i.e. net.get_node_breaker_topology does not
-    deliver busbar sections. Meaning, the "bus" type refers to the net.get_bus_breaker_topology buses if it's a bus/breaker
-    topology bus. If it's a node/breaker topology, then "bus" refers to the busbar section.
+    For the bus type there is some potential confusion in powsybl. In a bus/branch model, there are no busbar sections
+    in powsybl, i.e. net.get_node_breaker_topology does not deliver busbar sections. Meaning, the "bus" type refers to the
+    net.get_bus_breaker_topology buses if it's a bus/breaker topology bus. If it's a node/breaker topology, then "bus"
+    refers to the busbar section.
     """
 
 
@@ -115,22 +102,61 @@ class SwitchMonitoringScope(str, Enum):
     PROTECTION = "protection"
 
 
+class LoadingConstraint(Enum):
+    """How the optimization may treat the loading of an element of the N-1 definition.
+
+    The importer derives the artificial limit of a branch from its loading constraint, and the DC solver monitors only
+    branches whose constraint is in MONITORED_CONSTRAINTS.
+
+    - ``RELIEVE``: the element is healed when it exceeds its limit.
+    - ``HOLD``: the element is not healed, but its loading must not rise.
+    - ``RELIEVE_HOLD``: the element is healed down to its physical limit when it exceeds it;
+    otherwise it behaves like ``HOLD``.
+    - ``CAP``: the element is not healed. Below the lower limit (``DoubleLimits.lower``) its loading may rise up to
+      the lower limit, above it must not rise.
+    - ``UNCONSTRAINED``: the element appears in the AC loadflow results, but the DC solver does not monitor it and
+      the optimization neither heals nor limits it.
+    """
+
+    RELIEVE = "relieve"
+    HOLD = "hold"
+    RELIEVE_HOLD = "relieve_hold"
+    CAP = "cap"
+    UNCONSTRAINED = "unconstrained"
+
+
+# The loading constraints of elements that are healed when they exceed their limit.
+RELIEVE_CONSTRAINTS = frozenset({LoadingConstraint.RELIEVE, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraints of elements that must not be made worse.
+HOLD_CONSTRAINTS = frozenset({LoadingConstraint.HOLD, LoadingConstraint.RELIEVE_HOLD})
+
+# The loading constraints of branches the DC solver monitors, i.e. reports in its loadflow results.
+MONITORED_CONSTRAINTS = frozenset(LoadingConstraint) - {LoadingConstraint.UNCONSTRAINED}
+
+# The loading constraint of an element by its entries in the relieve and the hold mask, in that order. The masks
+# cannot express CAP.
+CONSTRAINT_BY_MASKS = {
+    (True, False): LoadingConstraint.RELIEVE,
+    (False, True): LoadingConstraint.HOLD,
+    (True, True): LoadingConstraint.RELIEVE_HOLD,
+    (False, False): LoadingConstraint.UNCONSTRAINED,
+}
+
+
 class MonitoredElement(GridElement):
     """A grid element that is observed during N-1 computation.
 
-    Extends :class:`GridElement` with an ``optimized`` flag and an optional ``monitoring_scope`` that
-    restricts which aspects are computed for switch elements.
+    Extends :class:`GridElement` with a ``loading_constraint`` and an optional ``monitoring_scope`` that restricts
+    which aspects are computed for switch elements.
 
     For ``kind="switch"``, ``None`` activates all three aspects (flow, angle, protection).
     Passing a ``frozenset`` restricts monitoring to those aspects only.
     For other kinds this field must remain ``None``.
     """
 
-    optimized: bool = True
-    """True if the element shall be healed when it exceeds its limit after the optimization."""
-
-    non_worsening: bool = False
-    """True if the element must not be made worse during the optimization."""
+    loading_constraint: LoadingConstraint = LoadingConstraint.RELIEVE
+    """Whether the element is healed when it exceeds its limit, must not be made worse, both or neither."""
 
     displayed: bool = True
     """Whether a grid element should be displayed in a user interface.
@@ -149,6 +175,32 @@ class MonitoredElement(GridElement):
     - A ``frozenset`` of :class:`SwitchMonitoringScope` values → monitor only those aspects.
     For other kinds this field must be ``None``.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_flags(cls, data: object) -> object:
+        """Reject the boolean flags that loading_constraint replaced, which would otherwise be ignored silently.
+
+        Parameters
+        ----------
+        data : object
+            The raw input of the model.
+
+        Returns
+        -------
+        object
+            The unchanged input.
+
+        Raises
+        ------
+        ValueError
+            If the input holds an ``optimized`` or ``non_worsening`` flag.
+        """
+        if isinstance(data, dict) and not {"optimized", "non_worsening"}.isdisjoint(data):
+            raise ValueError(
+                "The flags optimized and non_worsening were replaced by loading_constraint, see LoadingConstraint."
+            )
+        return data
 
 
 class Contingency(BaseModel):
@@ -248,8 +300,7 @@ class SppsRule(BaseModel):
 class Nminus1Definition(BaseModel):
     """An N-1 definition holds monitored and outaged elements for a grid.
 
-    For powsybl, ids are unique across types (i.e. a branch and an injection can not have the same id), however in
-    pandapower, ids are not unique and we have to store the type alongside with them.
+    Powsybl ids are unique across types, i.e. a branch and an injection can not have the same id.
     """
 
     monitored_elements: list[MonitoredElement]
@@ -265,7 +316,7 @@ class Nminus1Definition(BaseModel):
     id_type: Optional[ELEMENT_ID_TYPES] = None
     """The type of the ids used in the N-1 definition. This is used to determine how to interpret the ids in the
     monitored elements and contingencies. See ELEMENT_ID_TYPES for more information. If none,
-    pandapower will try to use the globally unique ids, and powsybl will use the global string ids."""
+    the global powsybl string ids are used."""
 
     @property
     def base_case(self) -> Optional[Contingency]:

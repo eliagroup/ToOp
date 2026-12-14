@@ -1,15 +1,12 @@
 # ToOp-Interfaces
 
-The `interfaces` package provides a set of abstractions and adapters to enable interoperability between different grid modeling tools and data formats. It is designed to facilitate the integration of various power system analysis libraries, such as pandapower and pypowsybl, within a unified workflow.
+The `interfaces` package holds the contracts that cross package boundaries: data models, file layouts, and messages.
 
 ## Interfaces
 
 [Asset Topology][toop_engine_interfaces.asset_topology] - Defines the physical structure and runtime switching state of electrical assets in the grid system.
 Canonical topology state is split between `MasterAssetTopology` keyed by `bus_group_id` and runtime `RuntimeBusGroup` snapshots; legacy `Topology` JSON is normalized onto that pair at load boundaries.
 A full description is found here: [Asset Topology](https://eliagroup.github.io/ToOp/interfaces/asset_topology/)
-
-The [`BackendInterface`][toop_engine_interfaces.backend.BackendInterface] is an abstract interface to read grid data for a bus-branch model. It provides raw numeric inputs for the solver — no validation or processing. Specifically not task of this interface is to perform any validations or processing of the data.
-Implementations can be found in the repository: [`powsybl_backend.py`][toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend] and [`pandapower_backend.py`][toop_engine_dc_solver.preprocess.pandapower.pandapower_backend.PandaPowerBackend]
 
 [Folder Structure][toop_engine_interfaces.folder_structure] - Manages the file system organization for preprocessing and post-processing optimization data.
 

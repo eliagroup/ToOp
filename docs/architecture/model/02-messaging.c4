@@ -25,7 +25,17 @@ model {
     }
     importerResults = topic 'importer_results' {
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_results 'preprocess_results'
-      description 'PreprocessingStartedResult, PreprocessingSuccessResult, ErrorResult'
+      description '
+        PreprocessingStartedResult, PreprocessingSuccessResult, ErrorResult.
+        The success result carries two statistics blocks. importer_results
+        (ImportResult) counts the N-1 definition per loading constraint:
+        n_branches_monitored (constraint in MONITORED_CONSTRAINTS),
+        n_branches_relieve, n_branches_hold, n_branches_cap.
+        static_information_stats
+        (DynamicInformationStats) only counts n_branches_monitored, the
+        branches the DC solver reports, because the solver data does not
+        store loading constraints.
+      '
     }
     importerHeartbeat = topic 'importer_heartbeat' {
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_heartbeat 'preprocess_heartbeat'

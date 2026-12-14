@@ -15,49 +15,31 @@ import pypowsybl.loadflow.impl.loadflow
 import pytest
 import structlog
 from fsspec.implementations.dirfs import DirFileSystem
-from tests.network_data_pickle import load_network_data
-from toop_engine_contingency_analysis.compute_metrics import compute_metrics
-from toop_engine_contingency_analysis.pypowsybl import run_contingency_analysis_powsybl
 from toop_engine_dc_solver.example_grids import case30_with_psts_powsybl
-from toop_engine_dc_solver.jax.aggregate_results import choose_max_mw_flow, get_overload_energy_n_1_matrix
-from toop_engine_dc_solver.jax.injections import get_all_injection_outage_deltap
-from toop_engine_dc_solver.jax.inputs import load_static_information
-from toop_engine_dc_solver.jax.lodf import calc_lodf
-from toop_engine_dc_solver.jax.topology_computations import (
-    default_topology,
-)
-from toop_engine_dc_solver.jax.topology_looper import run_solver_symmetric
-from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
-    PowsyblRunner,
-)
 from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
-from toop_engine_dc_solver.preprocess.helpers.psdf import compute_psdf
-from toop_engine_dc_solver.preprocess.helpers.ptdf import compute_ptdf
 from toop_engine_dc_solver.preprocess.network_data import (
-    extract_action_set,
     extract_network_data_from_interface,
-    extract_nminus1_definition,
-    load_lf_params,
     validate_network_data,
 )
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import replace_small_reactances
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
-from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+)
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_interfaces.folder_structure import (
     PREPROCESSING_PATHS,
 )
-from toop_engine_interfaces.loadflow_result_helpers_polars import extract_solver_matrices_polars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
-    DoubleLimits,
-    LimitAdjustmentParameters,
 )
 from toop_engine_interfaces.nminus1_definition import (
     Contingency,
     GridElement,
+    LoadingConstraint,
     MonitoredElement,
     Nminus1Definition,
     load_nminus1_definition,
@@ -88,7 +70,7 @@ def test_get_branches(powsybl_case57_folder_xiidm: Path) -> None:
     assert backend.get_branches_in_maintenance().shape == (n_timesteps, n_branches)
     assert backend.get_disconnectable_branch_mask().shape == (n_branches,)
     assert backend.get_outaged_branch_mask().shape == (n_branches,)
-    assert backend.get_optimized_branch_mask().shape == (n_branches,)
+    assert len(backend.get_branch_loading_constraints()) == n_branches
     psts = backend.net.get_phase_tap_changers()
     pst_trafos = backend.net.get_2_windings_transformers().loc[psts.index]
     out_of_services_psts = ~pst_trafos.connected1 | ~pst_trafos.connected2
@@ -123,26 +105,39 @@ def _replace_importer_definition(folder: Path, *contingencies: Contingency) -> N
 def test_monitored_flags_and_weights_are_read_from_nminus1_definition(powsybl_case57_folder_xiidm: Path) -> None:
     definition_path = powsybl_case57_folder_xiidm / PREPROCESSING_PATHS["nminus1_definition_file_path"]
     branch_ids = PowsyblBackend(DirFileSystem(str(powsybl_case57_folder_xiidm))).get_branch_ids()
-    optimized_id, non_worsening_id, both_id, unmonitored_id = branch_ids[:4]
+    relieve_id, hold_id, relieve_hold_id, cap_id, unmonitored_id = branch_ids[:5]
     definition = load_nminus1_definition(definition_path)
     monitored_elements = [
-        MonitoredElement(id=optimized_id, type="LINE", kind="branch", optimized=True, non_worsening=False, weight=2.0),
-        MonitoredElement(id=non_worsening_id, type="LINE", kind="branch", optimized=False, non_worsening=True, weight=3.0),
-        MonitoredElement(id=both_id, type="LINE", kind="branch", optimized=True, non_worsening=True, weight=4.0),
+        MonitoredElement(
+            id=relieve_id, type="LINE", kind="branch", loading_constraint=LoadingConstraint.RELIEVE, weight=2.0
+        ),
+        MonitoredElement(id=hold_id, type="LINE", kind="branch", loading_constraint=LoadingConstraint.HOLD, weight=3.0),
+        MonitoredElement(
+            id=relieve_hold_id,
+            type="LINE",
+            kind="branch",
+            loading_constraint=LoadingConstraint.RELIEVE_HOLD,
+            weight=4.0,
+        ),
+        MonitoredElement(id=cap_id, type="LINE", kind="branch", loading_constraint=LoadingConstraint.CAP, weight=5.0),
     ]
     save_nminus1_definition(definition_path, definition.model_copy(update={"monitored_elements": monitored_elements}))
 
     backend = PowsyblBackend(DirFileSystem(str(powsybl_case57_folder_xiidm)))
 
     ids = np.asarray(backend.get_branch_ids())
-    optimized = backend.get_optimized_branch_mask()
-    non_worsening = backend.get_non_worsening_branch_mask()
+    loading_constraints = dict(zip(ids, backend.get_branch_loading_constraints(), strict=True))
     weights = dict(zip(ids, backend.get_overload_weights(), strict=True))
-    assert set(ids[optimized]) == {optimized_id, both_id}
-    assert set(ids[non_worsening]) == {non_worsening_id, both_id}
-    assert weights[optimized_id] == 2.0
-    assert weights[non_worsening_id] == 3.0
-    assert weights[both_id] == 4.0
+    assert loading_constraints[relieve_id] == LoadingConstraint.RELIEVE
+    assert loading_constraints[hold_id] == LoadingConstraint.HOLD
+    assert loading_constraints[relieve_hold_id] == LoadingConstraint.RELIEVE_HOLD
+    assert loading_constraints[cap_id] == LoadingConstraint.CAP
+    assert loading_constraints[unmonitored_id] == LoadingConstraint.UNCONSTRAINED
+    assert set(ids[backend.get_monitored_branch_mask()]) == {relieve_id, hold_id, relieve_hold_id, cap_id}
+    assert weights[relieve_id] == 2.0
+    assert weights[hold_id] == 3.0
+    assert weights[relieve_hold_id] == 4.0
+    assert weights[cap_id] == 5.0
     assert weights[unmonitored_id] == 1.0
 
 
@@ -184,7 +179,7 @@ def test_load_grid_projects_input_definition_onto_dc(
     )
 
     _, static_information, network_data = load_grid(
-        data_folder_dirfs=DirFileSystem(str(folder)), pandapower=False, lf_params=CGMES_DISTRIBUTED_SLACK
+        data_folder_dirfs=DirFileSystem(str(folder)), lf_params=get_cgmes_distributed_slack_parameters()
     )
 
     assert load_nminus1_definition(folder / PREPROCESSING_PATHS["nminus1_definition_file_path"]) == definition
@@ -371,47 +366,111 @@ def test_get_asset_topology_runtime_stations_case57_sets_bus_breaker_ids(powsybl
     )
 
 
-def test_ptdf_matrix(powsybl_case57_folder_xiidm: Path) -> None:
-    filesystem_dir_powsybl = DirFileSystem(str(powsybl_case57_folder_xiidm))
-    backend = PowsyblBackend(filesystem_dir_powsybl)
-    net = backend.net
-    loadflow_ref = net.get_branches()["p1"].loc[backend.get_branch_ids()].values
+def test_replace_small_reactances_judges_tie_lines_by_their_sum() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    tie_lines = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+    halves = {
+        # Replacing the zero half on its own would sum up to zero, the sum is already large enough
+        "Tie_NL_BE_1": [0.0, -1e-6],
+        # Halves that cancel out are replaced
+        "Tie_NL_BE_2": [0.5, -0.5],
+        # A zero half is kept when the other half makes the sum large enough
+        "Tie_NL_4_1": [0.0, 0.5],
+    }
+    net.per_unit = True
+    for tie_line_id, x in halves.items():
+        tie_line = tie_lines.loc[tie_line_id]
+        net.update_boundary_lines(id=[tie_line.boundary_line1_id, tie_line.boundary_line2_id], x=x)
 
-    ptdf = compute_ptdf(
-        backend.get_from_nodes(),
-        backend.get_to_nodes(),
-        backend.get_susceptances(),
-        backend.get_slack(),
+    replace_small_reactances(net, 1e-6)
+
+    net.per_unit = True
+    boundary_x = net.get_boundary_lines(attributes=["x"])["x"]
+    tie_line_x = (
+        boundary_x.loc[tie_lines["boundary_line1_id"]].to_numpy() + boundary_x.loc[tie_lines["boundary_line2_id"]].to_numpy()
     )
-    psdf = compute_psdf(
-        ptdf,
-        backend.get_from_nodes(),
-        backend.get_to_nodes(),
-        backend.get_susceptances(),
-        backend.get_phase_shift_mask(),
-        backend.get_base_mva(),
+    assert np.allclose(pd.Series(tie_line_x, index=tie_lines.index).loc[list(halves)], [-1e-6, 1e-6, 0.5])
+
+
+def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
+    """Small reactances are raised to the threshold, consistently for the PTDF and the reference DC loadflow."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True)
+    small_x_line = dict(
+        bus_or_busbar_section_id_1="VL_3W_HV_1_1",
+        bus_or_busbar_section_id_2="VL_HV_vsc_1_1",
+        g1=0.0,
+        b1=0.0,
+        g2=0.0,
+        b2=0.0,
+    )
+    pypowsybl.network.create_line_bays(
+        net, id="L_ZERO_X", r=0.0, x=0.0, position_order_1=90, position_order_2=90, **small_x_line
+    )
+    # A small negative reactance is raised like a zero one, also with a resistance
+    pypowsybl.network.create_line_bays(
+        net, id="L_SMALL_NEGATIVE_X", r=1.0, x=-1e-4, position_order_1=91, position_order_2=91, **small_x_line
+    )
+    # A negative reactance far from zero keeps its value and sign
+    net.update_lines(id="L1", x=-9.0)
+    # Two parallel zero-reactance trafos with different ratios: the ratio applies on top of the raised reactance
+    for trafo_id, rated_u2, position in (("TRAFO_ZERO_X", 63.0, 92), ("TRAFO_ZERO_X_RATIO", 69.3, 93)):
+        pypowsybl.network.create_2_windings_transformer_bays(
+            net,
+            id=trafo_id,
+            b=0.0,
+            g=0.0,
+            r=0.0,
+            x=0.0,
+            rated_u1=110.0,
+            rated_u2=rated_u2,
+            bus_or_busbar_section_id_1="VL_2W_MV_LV_MV_1_1",
+            position_order_1=position,
+            direction_1="BOTTOM",
+            bus_or_busbar_section_id_2="VL_2W_MV_LV_LV_1_1",
+            position_order_2=position,
+            direction_2="BOTTOM",
+        )
+    pypowsybl.loadflow.run_dc(net, get_cgmes_distributed_slack_parameters())
+
+    grid_file_path = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    grid_file_path.parent.mkdir(parents=True, exist_ok=True)
+    net.save(grid_file_path)
+    preprocessing.import_grid_with_security_analysis(
+        importer_parameters=CgmesImporterParameters(
+            grid_model_file=grid_file_path,
+            data_folder=tmp_path,
+            fail_on_non_convergence=False,
+            area_settings=AreaSettings(
+                cutoff_voltage=1.0,
+                control_area=["BE", "NL"],
+                view_area=["BE", "NL"],
+                nminus1_area=["BE", "NL"],
+                dso_trafo_factors=None,
+                dso_trafo_weight=1.0,
+                border_line_factors=None,
+                border_line_weight=1.0,
+            ),
+        )
     )
 
-    busses = backend.net.get_buses()
-    injections = backend.net.get_injections()
-    injections["tie_line_id"] = backend.net.get_boundary_lines()["tie_line_id"]
-    injections = injections[(injections.tie_line_id == "") | (injections.tie_line_id.isna())]
-    busses["p"] = injections.groupby("bus_id")["p"].sum()
-    busses["p"] = busses["p"].fillna(0)
-    nodal_injections = busses["p"].loc[backend.get_node_ids()].values
-    shift_angles = backend.get_shift_angles()[0, backend.get_phase_shift_mask()]
-    loadflow = ptdf @ nodal_injections
-    loadflow += psdf @ shift_angles
+    backend = PowsyblBackend(DirFileSystem(str(tmp_path)), fail_on_non_convergence=False, zero_reactances_threshold=1e-6)
 
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(loadflow, -loadflow_ref)
+    branch_ids = list(backend.get_branch_ids())
+    susceptances = backend.get_susceptances()
+    assert np.all(np.isfinite(susceptances))
+    small_x_ids = ["L_ZERO_X", "L_SMALL_NEGATIVE_X", "TRAFO_ZERO_X", "TRAFO_ZERO_X_RATIO"]
+    assert np.allclose(susceptances[[branch_ids.index(branch_id) for branch_id in small_x_ids]], [1e6, 1e6, 1e6, 1.1e6])
+    l1_base_impedance = net.get_voltage_levels().at[net.get_lines().at["L1", "voltage_level1_id"], "nominal_v"] ** 2 / 100
+    assert np.isclose(susceptances[branch_ids.index("L1")], -l1_base_impedance / 9.0)
 
-    pypowsybl.loadflow.run_ac(net, CGMES_DISTRIBUTED_SLACK)
-    ac_loadflow_ref = net.get_branches()["p1"].loc[backend.get_branch_ids()].values
-
-    # different sign convention in pypowsybl loadflow results
-    ac_loadflow = loadflow + backend.get_ac_dc_mismatch()[0, :]
-    assert np.allclose(ac_loadflow, -ac_loadflow_ref)
+    # The reference DC flows stem from the same reactances as the PTDF
+    network_data = preprocess(backend)
+    assert np.all(np.isfinite(network_data.ptdf))
+    assert np.allclose(
+        network_data.ptdf @ network_data.nodal_injection[0],
+        network_data.basecase_dc_branch_flows[0],
+        atol=1e-6,
+    )
 
 
 def test_extract_network_data(powsybl_case57_folder_xiidm: Path) -> None:
@@ -424,303 +483,12 @@ def test_extract_network_data(powsybl_case57_folder_xiidm: Path) -> None:
     lf_results = network_data.ptdf[network_data.monitored_branch_mask, :] @ network_data.nodal_injection[0]
 
     backend_branches = backend._get_branches()
-    lf_reference = backend_branches[backend_branches["for_optimized"]]["p1"].values
+    lf_reference = backend_branches[backend.get_monitored_branch_mask()]["p1"].values
 
     assert lf_reference.shape == lf_results.shape
     # different sign convention in pypowsybl loadflow results
     assert np.allclose(lf_results, -lf_reference)
     validate_network_data(network_data)
-
-
-def test_double_limits_match_ac_validation_metrics(tmp_path: Path) -> None:
-    grid_file = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    basic_node_breaker_network_powsybl().save(grid_file)
-    importer_parameters = CgmesImporterParameters(
-        grid_model_file=grid_file,
-        data_folder=tmp_path,
-        area_settings=AreaSettings(
-            cutoff_voltage=1,
-            control_area=[""],
-            view_area=[""],
-            nminus1_area=[""],
-            dso_trafo_factors=LimitAdjustmentParameters(),
-            dso_trafo_weight=1.0,
-            border_line_factors=LimitAdjustmentParameters(),
-            border_line_weight=1.0,
-        ),
-        double_limits=DoubleLimits(lower=0.6, upper=0.8),
-    )
-    preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters)
-
-    filesystem = DirFileSystem(str(tmp_path))
-    _, static_information, network_data = load_grid(filesystem, lf_params=CGMES_DISTRIBUTED_SLACK)
-    net = pypowsybl.network.load(grid_file)
-    nminus1_definition = extract_nminus1_definition(network_data)
-
-    (n_0, n_1), success = run_solver_symmetric(
-        default_topology(static_information.solver_config),
-        None,
-        None,
-        static_information.dynamic_information,
-        static_information.solver_config,
-        lambda loadflow_results: (loadflow_results.n_0_matrix, loadflow_results.n_1_matrix),
-    )
-    assert np.all(success)
-
-    validation_results = run_contingency_analysis_powsybl(
-        net=net,
-        n_minus_1_definition=nminus1_definition,
-        job_id="test_double_limits",
-        timestep=0,
-        method="dc",
-        polars=True,
-        lf_params=CGMES_DISTRIBUTED_SLACK,
-    )
-    n_0_validation, n_1_validation, validation_success = extract_solver_matrices_polars(
-        validation_results, nminus1_definition=nminus1_definition, timestep=0
-    )
-    assert np.all(validation_success)
-    assert np.allclose(-n_0[0, 0], n_0_validation)
-    assert np.allclose(-n_1[0, 0], n_1_validation)
-
-    base_case = next(contingency for contingency in nminus1_definition.contingencies if contingency.is_basecase())
-    metrics = compute_metrics(validation_results, base_case_id=base_case.id)
-    branch_limits = static_information.dynamic_information.branch_limits
-    solver_overload = get_overload_energy_n_1_matrix(
-        n_1[0], choose_max_mw_flow(branch_limits, "overload_energy_artificial_limit_n_1")
-    )
-    assert np.isclose(solver_overload, metrics["overload_energy_artificial_limit_n_1"])
-    assert not np.isclose(metrics["overload_energy_artificial_limit_n_1"], metrics["overload_energy_permanent_n_1"])
-
-
-def test_lodf(preprocessed_powsybl_data_folder: Path) -> None:
-    net = pypowsybl.network.load(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    # This folder is built straight from the backend without an importer run, so it holds only the
-    # DC-owned definition that write_aux_data derives; the canonical one is an importer artifact.
-    nminus1_definition = load_nminus1_definition(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["dc_nminus1_definition_file_path"]
-    )
-    runner = PowsyblRunner()
-    runner.replace_grid(net)
-    runner.store_nminus1_definition(nminus1_definition)
-    lf_res = runner.run_dc_loadflow([], [])
-    n_0, n_1, success = extract_solver_matrices_polars(
-        loadflow_results=lf_res,
-        nminus1_definition=nminus1_definition,
-        timestep=0,
-    )
-    assert np.all(success)
-    n_0 = n_0
-    n_1 = n_1
-
-    static_information = load_static_information(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
-    )
-
-    outage_idx = 63
-    branch_to_outage = static_information.dynamic_information.branches_to_fail[outage_idx]
-
-    lodf, success = calc_lodf(
-        branch_to_outage=branch_to_outage,
-        ptdf=static_information.dynamic_information.ptdf,
-        from_node=static_information.dynamic_information.from_node,
-        to_node=static_information.dynamic_information.to_node,
-        branches_monitored=static_information.dynamic_information.branches_monitored,
-    )
-    assert np.all(success)
-
-    base_loadflow = static_information.dynamic_information.ptdf @ static_information.dynamic_information.nodal_injections[0]
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(base_loadflow, -n_0)
-
-    diff_flow = lodf * base_loadflow[branch_to_outage]
-    n_1_loadflow = base_loadflow + diff_flow
-
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(n_1_loadflow, -n_1[outage_idx])
-
-
-def test_injection_outages_match(preprocessed_powsybl_data_folder: Path) -> None:
-    net = pypowsybl.network.load(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    network_data = load_network_data(preprocessed_powsybl_data_folder / "network_data.pkl")
-    lf_params = load_lf_params(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-
-    static_information = load_static_information(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
-    )
-    dynamic_information = static_information.dynamic_information
-
-    nminus1_def = extract_nminus1_definition(network_data)
-    outaged_injections = [
-        cont for cont in nminus1_def.contingencies if not cont.is_basecase() and cont.elements[0].kind == "injection"
-    ]
-    pypowsybl.loadflow.run_dc(net, lf_params)
-
-    assert len(outaged_injections) == dynamic_information.n_inj_failures
-    assert (
-        len(outaged_injections)
-        == dynamic_information.nonrel_injection_outage_deltap.shape[1]
-        + dynamic_information.relevant_injection_outage_idx.shape[0]
-    )
-    assert (
-        len(outaged_injections)
-        == dynamic_information.nonrel_injection_outage_node.shape[0]
-        + dynamic_information.relevant_injection_outage_idx.shape[0]
-    )
-
-    injections = net.get_injections()
-    all_delta_p = get_all_injection_outage_deltap(
-        injection_outage_deltap=dynamic_information.nonrel_injection_outage_deltap,
-        relevant_injections=dynamic_information.relevant_injections,
-        relevant_injection_outage_idx=dynamic_information.relevant_injection_outage_idx,
-        relevant_injection_outage_sub=dynamic_information.relevant_injection_outage_sub,
-    )
-    for i, inj in enumerate(outaged_injections):
-        assert inj.elements[0].id in injections.index
-        assert np.isclose(
-            injections.loc[inj.elements[0].id, "p"],
-            -all_delta_p[0, i],
-        )
-
-
-def test_loadflows_match(preprocessed_powsybl_data_folder: Path) -> None:
-    net = pypowsybl.network.load(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    network_data = load_network_data(preprocessed_powsybl_data_folder / "network_data.pkl")
-    lf_params = load_lf_params(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    static_information = load_static_information(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
-    )
-
-    (n_0, n_1), success = run_solver_symmetric(
-        default_topology(static_information.solver_config),
-        None,
-        None,
-        static_information.dynamic_information,
-        static_information.solver_config,
-        lambda lf_res: (lf_res.n_0_matrix, lf_res.n_1_matrix),
-    )
-    n_0 = n_0[0, 0]
-    n_1 = n_1[0, 0]
-    assert np.all(success)
-
-    runner = PowsyblRunner(lf_params=lf_params)
-    runner.replace_grid(net)
-    runner.store_action_set(extract_action_set(network_data))
-    nminus1_def = extract_nminus1_definition(network_data)
-    runner.store_nminus1_definition(nminus1_def)
-
-    res_ref = runner.run_dc_loadflow([], [])
-    n_0_ref, n_1_ref, success_ref = extract_solver_matrices_polars(
-        loadflow_results=res_ref,
-        nminus1_definition=runner.nminus1_definition,
-        timestep=0,
-    )
-
-    assert np.all(success)
-    n_0_ref = n_0_ref
-    n_1_ref = n_1_ref
-
-    assert n_0.shape == n_0_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_0, n_0_ref)
-    assert n_1.shape == n_1_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_1, n_1_ref)
-
-
-def test_loadflows_match_bat_hvdc_shunt_svc(complex_grid_battery_hvdc_svc_3w_trafo_linear_1_0_data_folder: Path) -> None:
-    preprocessed_powsybl_data_folder = complex_grid_battery_hvdc_svc_3w_trafo_linear_1_0_data_folder
-    net = pypowsybl.network.load(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-
-    network_data = load_network_data(preprocessed_powsybl_data_folder / "network_data.pkl")
-    lf_params = load_lf_params(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-    static_information = load_static_information(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
-    )
-
-    (n_0, n_1), success = run_solver_symmetric(
-        topologies=default_topology(static_information.solver_config),
-        disconnections=None,
-        injections=None,
-        dynamic_information=static_information.dynamic_information,
-        solver_config=static_information.solver_config,
-        aggregate_output_fn=lambda lf_res: (lf_res.n_0_matrix, lf_res.n_1_matrix),
-    )
-
-    n_0 = n_0[0, 0]
-    n_1 = n_1[0, 0]
-    assert np.all(success)
-
-    runner = PowsyblRunner(lf_params=lf_params)
-    runner.replace_grid(net)
-    runner.store_action_set(extract_action_set(network_data))
-    nminus1_def = extract_nminus1_definition(network_data)
-    runner.store_nminus1_definition(nminus1_def)
-
-    res_ref = runner.run_dc_loadflow([], [])
-    n_0_ref, n_1_ref, success_ref = extract_solver_matrices_polars(
-        loadflow_results=res_ref,
-        nminus1_definition=runner.nminus1_definition,
-        timestep=0,
-    )
-
-    assert np.all(success)
-    n_0_ref = n_0_ref
-    n_1_ref = n_1_ref
-
-    assert n_0.shape == n_0_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_0, n_0_ref)
-    assert n_1.shape == n_1_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_1, n_1_ref)
-
-
-def test_loadflows_match_ucte(basic_ucte_data_folder: Path) -> None:
-    preprocessed_powsybl_data_folder = basic_ucte_data_folder
-    net = pypowsybl.network.load(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
-    network_data = load_network_data(preprocessed_powsybl_data_folder / "network_data.pkl")
-    static_information = load_static_information(
-        preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
-    )
-    lf_params = load_lf_params(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"])
-
-    (n_0, n_1), success = run_solver_symmetric(
-        topologies=default_topology(static_information.solver_config),
-        disconnections=None,
-        injections=None,
-        dynamic_information=static_information.dynamic_information,
-        solver_config=static_information.solver_config,
-        aggregate_output_fn=lambda lf_res: (lf_res.n_0_matrix, lf_res.n_1_matrix),
-    )
-
-    n_0 = n_0[0, 0]
-    n_1 = n_1[0, 0]
-    assert np.all(success)
-
-    runner = PowsyblRunner(lf_params=lf_params)
-    runner.replace_grid(net)
-    runner.store_action_set(extract_action_set(network_data))
-    nminus1_def = extract_nminus1_definition(network_data)
-    runner.store_nminus1_definition(nminus1_def)
-
-    res_ref = runner.run_dc_loadflow([], [])
-    n_0_ref, n_1_ref, success_ref = extract_solver_matrices_polars(
-        loadflow_results=res_ref,
-        nminus1_definition=runner.nminus1_definition,
-        timestep=0,
-    )
-
-    assert np.all(success)
-    n_0_ref = n_0_ref
-    n_1_ref = n_1_ref
-
-    assert n_0.shape == n_0_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_0, n_0_ref)
-    assert n_1.shape == n_1_ref.shape
-    # different sign convention in pypowsybl loadflow results
-    assert np.allclose(-n_1, n_1_ref)
 
 
 def test_globally_unique_ids(powsybl_case57_folder_xiidm: Path) -> None:

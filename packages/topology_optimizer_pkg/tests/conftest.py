@@ -29,24 +29,28 @@ from pypowsybl.network import Network
 from sqlmodel import Session, select
 from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import LongRunningKafkaConsumer
 from toop_engine_dc_solver.example_grids import (
-    case14_pandapower,
+    case14_powsybl,
     case30_with_psts_powsybl,
     case57_data_powsybl,
-    case57_non_converging,
     complex_grid_battery_hvdc_svc_3w_trafo_data_folder,
-    oberrhein_data,
     three_node_pst_example_folder_powsybl,
 )
 from toop_engine_dc_solver.jax.types import ActionSet, StaticInformation
 from toop_engine_dc_solver.preprocess import load_grid
 from toop_engine_dc_solver.preprocess.network_data import NetworkData
-from toop_engine_grid_helpers.powsybl.loadflow_parameters import CGMES_DISTRIBUTED_SLACK
-from toop_engine_grid_helpers.powsybl.powsybl_helpers import save_lf_params_to_fs
+from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition, load_nminus1_definition
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology, create_session
-from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
+from toop_engine_topology_optimizer.dc.worker.optimizer import extract_topologies, initialize_optimization, run_epoch
+from toop_engine_topology_optimizer.interfaces.messages.commons import DescriptorDef, Framework, GridFile, OptimizerType
+from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
+    BatchedMEParameters,
+    DCOptimizerParameters,
+    LoadflowSolverParameters,
+)
+from toop_engine_topology_optimizer.interfaces.messages.results import Topology
 from toop_engine_topology_optimizer.interfaces.models.base_storage import hash_topo_data
 
 config = pandera.config.PanderaConfig(
@@ -60,7 +64,6 @@ jax.config.update("jax_enable_x64", True)
 jax.config.update("jax_logging_level", "WARNING")
 
 # NUMBA
-logging.getLogger("numba").setLevel(logging.WARNING)
 
 
 def pytest_sessionstart(session):
@@ -239,23 +242,17 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     def initialize_grid_dirs(target_path: Path) -> Path:
         target_path.mkdir(exist_ok=True)
 
-        oberrhein_path = target_path / "oberrhein"
-        if not oberrhein_path.exists():
-            oberrhein_data(oberrhein_path)
-            filesystem_dir = DirFileSystem(str(oberrhein_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
-
         case14_path = target_path / "case14"
         if not case14_path.exists():
-            case14_pandapower(case14_path)
+            case14_powsybl(case14_path)
             filesystem_dir = DirFileSystem(str(case14_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         case57_path = target_path / "case57"
         if not case57_path.exists():
             case57_data_powsybl(case57_path)
             filesystem_dir = DirFileSystem(str(case57_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=CGMES_DISTRIBUTED_SLACK)
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         complex_grid_path = target_path / "complex_grid"
         if not complex_grid_path.exists():
@@ -268,7 +265,7 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
         if not case30_path.exists():
             case30_with_psts_powsybl(case30_path)
             filesystem_dir = DirFileSystem(str(case30_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=CGMES_DISTRIBUTED_SLACK)
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         return target_path
 
@@ -276,6 +273,35 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     target_path = initialize_grid_dirs(data_path)
 
     return target_path
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The preprocessed complex grid, with an AC grid file whose loadflow does not converge but whose DC loadflow does.
+
+    The importer and the DC preprocessing run on the converging grid. Afterwards, every load is scaled by five in the
+    stored grid file, so the AC loadflows of the AC optimizer fail while the DC loadflow still converges.
+    """
+    grid_path = tmp_path_factory.mktemp("complex_grid_non_converging") / "complex_grid_non_converging"
+    complex_grid_battery_hvdc_svc_3w_trafo_data_folder(grid_path, linear_pst=np.array([True, False, True]))
+
+    grid_file_path = grid_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    net = pypowsybl.network.load(str(grid_file_path))
+    loads = net.get_loads()
+    net.update_loads(id=loads.index, p0=loads.p0 * 5, q0=loads.q0 * 5)
+    lf_params = get_cgmes_distributed_slack_parameters()
+    assert pypowsybl.loadflow.run_ac(net, lf_params)[0].status != pypowsybl.loadflow.ComponentStatus.CONVERGED
+    assert pypowsybl.loadflow.run_dc(net, lf_params)[0].status == pypowsybl.loadflow.ComponentStatus.CONVERGED
+    net.save(grid_file_path)
+    return grid_path
+
+
+@pytest.fixture(scope="function")
+def complex_grid_non_converging_path(_complex_grid_non_converging_path: Path, tmp_path: Path) -> Path:
+    """Per-test copy of the non-converging complex grid folder."""
+    grid_path = tmp_path / _complex_grid_non_converging_path.name
+    shutil.copytree(_complex_grid_non_converging_path, grid_path)
+    return grid_path
 
 
 @pytest.fixture(scope="function")
@@ -296,34 +322,76 @@ def grid_folder(_grid_folder: Path, tmp_path: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
-def _case57_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Path to the case57 non-converging grid file"""
-    tmp_path = tmp_path_factory.mktemp("case57_non_converging")
-
-    case57_non_converging(tmp_path)
-
-    filesystem_dir = DirFileSystem(str(tmp_path))
-    save_lf_params_to_fs({}, filesystem_dir, Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
-
-    load_grid(filesystem_dir, pandapower=True, lf_params={})
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def case57_non_converging_path(_case57_non_converging_path: Path, tmp_path: Path) -> Path:
-    """Path to a per-test copy of the case57 non-converging grid file directory."""
-    shutil.copytree(_case57_non_converging_path, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
 def static_information_file(_grid_folder: Path) -> Path:
-    return _grid_folder / "oberrhein" / PREPROCESSING_PATHS["static_information_file_path"]
+    return _grid_folder / "case14" / PREPROCESSING_PATHS["static_information_file_path"]
 
 
 @pytest.fixture(scope="session")
 def static_information_file_complex(_grid_folder: Path) -> Path:
     return _grid_folder / "complex_grid" / PREPROCESSING_PATHS["static_information_file_path"]
+
+
+@pytest.fixture(scope="session")
+def complex_grid_dc_params() -> DCOptimizerParameters:
+    """DC parameters with an N-1 focused objective and PST optimization for the complex grid.
+
+    Penalties on the number of splits, disconnections or the switching distance would make the PST-free splits that
+    AC accepts on this grid worse than the unsplit grid in DC, so DC would not publish them.
+    """
+    return DCOptimizerParameters(
+        loadflow_solver_config=LoadflowSolverParameters(max_num_splits=3, max_num_disconnections=2, batch_size=64),
+        ga_config=BatchedMEParameters(
+            iterations_per_epoch=10,
+            enable_nodal_inj_optim=True,
+            enable_parallel_pst_group_optim=True,
+            pst_mutation_sigma=3.0,
+            pst_reset_probability=0.05,
+            target_metrics=(
+                ("overload_energy_artificial_limit_n_1", 1.0),
+                ("critical_branch_count_artificial_limit_n_0", 10.0),
+                ("critical_branch_count_artificial_limit_n_1", 5.0),
+                ("pst_switching_distance", 0.01),
+                ("pst_activated", 0.1),
+            ),
+            observed_metrics=(
+                "overload_energy_artificial_limit_n_1",
+                "critical_branch_count_artificial_limit_n_0",
+                "critical_branch_count_artificial_limit_n_1",
+                "split_subs",
+                "disconnected_branches",
+                "switching_distance",
+                "pst_switching_distance",
+                "pst_activated",
+            ),
+            me_descriptors=(
+                DescriptorDef(metric="split_subs", num_cells=4),
+                DescriptorDef(metric="disconnected_branches", num_cells=3),
+                DescriptorDef(metric="pst_activated", num_cells=10),
+            ),
+        ),
+    )
+
+
+@pytest.fixture(scope="session")
+def complex_grid_dc_topologies(
+    _grid_folder: Path, complex_grid_dc_params: DCOptimizerParameters
+) -> tuple[float, list[Topology]]:
+    """Run the DC worker loop on the complex grid for 300 epochs; the unsplit fitness and the published topologies.
+
+    300 epochs are enough for the repertoire to converge on this grid, so the result does not depend on the runtime.
+    """
+    jax.config.update("jax_enable_x64", True)
+    optimizer_data, _, _ = initialize_optimization(
+        complex_grid_dc_params,
+        "complex_grid_dc",
+        (PREPROCESSING_PATHS["static_information_file_path"],),
+        DirFileSystem(str(_grid_folder / "complex_grid")),
+    )
+    published: list[Topology] = []
+    for _ in range(300):
+        optimizer_data = run_epoch(optimizer_data)
+        published.extend(extract_topologies(optimizer_data))
+    return optimizer_data.initial_fitness, published
 
 
 def build_dc_config(base_path: str, static_info_file: Path) -> DictConfig:
@@ -364,18 +432,11 @@ def build_dc_config(base_path: str, static_info_file: Path) -> DictConfig:
     )
 
 
-@pytest.fixture(scope="session", params=["oberrhein", "complex_grid"])
-def dc_config(
-    request, static_information_file: Path, static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory
-) -> DictConfig:
+@pytest.fixture(scope="session")
+def dc_config(static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
     """ToOp configuration to test the optimiser."""
-    if request.param == "oberrhein":
-        static_info_file = static_information_file
-    else:
-        static_info_file = static_information_file_complex
-
     base_path = str(tmp_path_factory.mktemp("base"))
-    return build_dc_config(base_path, static_info_file)
+    return build_dc_config(base_path, static_information_file_complex)
 
 
 def build_ac_config() -> DictConfig:
@@ -387,9 +448,7 @@ def build_ac_config() -> DictConfig:
 
 def build_pipeline_cfg(complex_grid_dst: Path, iteration_name: str, file_name: str) -> DictConfig:
     """Builds a pipeline configuration dictionary for testing purposes."""
-    return DictConfig(
-        {"root_path": complex_grid_dst, "iteration_name": iteration_name, "file_name": file_name, "grid_type": "powsybl"}
-    )
+    return DictConfig({"root_path": complex_grid_dst, "iteration_name": iteration_name, "file_name": file_name})
 
 
 @pytest.fixture(scope="session")
@@ -509,7 +568,7 @@ def create_3_node_pst_example_grid(
 
     three_node_pst_example_folder_powsybl(tmp_path)
     filesystem_dir = DirFileSystem(str(tmp_path))
-    stats, static_information, network_data = load_grid(filesystem_dir, pandapower=False)
+    stats, static_information, network_data = load_grid(filesystem_dir)
     net = pypowsybl.network.load(tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     return stats, static_information, network_data, net
 

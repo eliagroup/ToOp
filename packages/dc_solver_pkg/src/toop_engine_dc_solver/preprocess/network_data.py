@@ -16,6 +16,7 @@ import pypowsybl
 from beartype.typing import NamedTuple, Optional, Sequence, Union
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float, Int
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess_switching import OptimalSeparationSetInfo
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.asset_topology.runtime_topology import (
@@ -26,10 +27,11 @@ from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
     SimplifiedAssetTopology,
     SimplifiedBusGroup,
 )
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.nminus1_definition import (
+    MONITORED_CONSTRAINTS,
     Contingency,
     GridElement,
+    LoadingConstraint,
     MonitoredElement,
     Nminus1Definition,
     get_monitored_station_elements,
@@ -142,11 +144,10 @@ class NetworkData:
     phase_shift_low_tap: Int[np.ndarray, " n_controllable_pst"]
     """The lowest tap position for each controllable PST but in the original grid model."""
 
-    optimized_branch_mask: Bool[np.ndarray, " n_branch"]
-    """Which branch is optimized, i.e. should be healed if it exceeds its limit"""
-
-    non_worsening_branch_mask: Bool[np.ndarray, " n_branch"]
-    """Which branch is non-worsening, i.e. should not be made worse but is not healed"""
+    branch_loading_constraints: Sequence[LoadingConstraint]
+    """The loading constraint of every branch.
+    The solver does not read it (the importer has already turned it into the artificial limit);
+    it decides which branches are monitored and is carried into the DC N-1 definition."""
 
     disconnectable_branch_mask: Bool[np.ndarray, " n_branch"]
     """Which branch can be disconnected"""
@@ -459,8 +460,8 @@ class NetworkData:
 
     @property
     def monitored_branch_mask(self) -> Bool[np.ndarray, " n_branch"]:
-        """Get the monitored branches, i.e. optimized or non-worsening ones. Only these appear in the loadflow results"""
-        return self.optimized_branch_mask | self.non_worsening_branch_mask
+        """Get the branches with a loading constraint in MONITORED_CONSTRAINTS. Only these appear in the loadflow results"""
+        return np.array([constraint in MONITORED_CONSTRAINTS for constraint in self.branch_loading_constraints], dtype=bool)
 
     @property
     def relevant_nodes(self) -> Int[np.ndarray, " n_relevant_nodes"]:
@@ -550,12 +551,12 @@ def get_network_data_stats(network_data: NetworkData) -> NetworkDataStats:
     }
 
 
-def extract_network_data_from_interface(interface: BackendInterface) -> NetworkData:
+def extract_network_data_from_interface(interface: PowsyblBackend) -> NetworkData:
     """Extract the network data from the interface.
 
     Parameters
     ----------
-    interface : BackendInterface
+    interface : PowsyblBackend
         The interface to extract the network data from
 
     Returns
@@ -586,8 +587,7 @@ def extract_network_data_from_interface(interface: BackendInterface) -> NetworkD
         to_nodes=interface.get_to_nodes(),
         shift_angles=interface.get_shift_angles(),
         phase_shift_mask=interface.get_phase_shift_mask(),
-        optimized_branch_mask=interface.get_optimized_branch_mask(),
-        non_worsening_branch_mask=interface.get_non_worsening_branch_mask(),
+        branch_loading_constraints=interface.get_branch_loading_constraints(),
         disconnectable_branch_mask=interface.get_disconnectable_branch_mask(),
         outaged_branch_mask=interface.get_outaged_branch_mask(),
         outaged_injection_mask=interface.get_outaged_injection_mask(),
@@ -747,8 +747,7 @@ def validate_network_data(network_data: NetworkData) -> None:
         assert network_data.parallel_pst_group_mask.shape[1] == network_data.controllable_phase_shift_mask.sum()
         if network_data.parallel_pst_group_ids is not None:
             assert len(network_data.parallel_pst_group_ids) == network_data.parallel_pst_group_mask.shape[0]
-    assert network_data.optimized_branch_mask.shape == (n_branch,)
-    assert network_data.non_worsening_branch_mask.shape == (n_branch,)
+    assert len(network_data.branch_loading_constraints) == n_branch
     assert network_data.disconnectable_branch_mask.shape == (n_branch,)
     assert network_data.outaged_branch_mask.shape == (n_branch,)
     assert network_data.multi_outage_branch_mask.shape == (n_multi_outage, n_branch)
@@ -1081,7 +1080,7 @@ def extract_action_set(network_data: NetworkData) -> ActionSet:
             kind="branch",
             starting_tap=start + low,  # Convert from index to absolute grid model tap position
             low_tap=low,
-            high_tap=low + len(taps),
+            high_tap=low + len(taps) - 1,  # The highest tap, the taps run from low to low + len(taps) - 1
             pst_group=_get_parallel_pst_group_id(network_data=network_data, pst_idx=pst_idx, branch_idx=int(index)),
         )
         for pst_idx, (index, start, low, taps) in enumerate(
@@ -1141,16 +1140,21 @@ def extract_nminus1_definition(network_data: NetworkData) -> Nminus1Definition:
         The N-1 definition extracted from the network data.
     """
     monitored_branches = [
-        MonitoredElement(id=branch_id, name=branch_name, type=branch_type, kind="branch", optimized=bool(optimized))
-        for (branch_id, branch_type, branch_name, optimized, monitored) in zip(
+        MonitoredElement(
+            id=branch_id,
+            name=branch_name,
+            type=branch_type,
+            kind="branch",
+            loading_constraint=loading_constraint,
+        )
+        for (branch_id, branch_type, branch_name, loading_constraint) in zip(
             network_data.branch_ids,
             network_data.branch_types,
             network_data.branch_names,
-            network_data.optimized_branch_mask,
-            network_data.monitored_branch_mask,
+            network_data.branch_loading_constraints,
             strict=True,
         )
-        if monitored
+        if loading_constraint in MONITORED_CONSTRAINTS
     ]
 
     assert network_data.simplified_asset_topology is not None, "No simplified asset-topology stations in network data"

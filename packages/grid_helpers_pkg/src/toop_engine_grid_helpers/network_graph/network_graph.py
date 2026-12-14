@@ -31,7 +31,7 @@ def generate_graph(network_graph_data: NetworkGraphData) -> nx.Graph:
     ----------
     network_graph_data : NetworkGraphData
         The NetworkGraphData model.
-        Needs to be filled e.g. using pandapower_network_to_graph or powsybl_station_to_graph
+        Needs to be filled e.g. using powsybl_station_to_graph
 
     Returns
     -------
@@ -222,37 +222,6 @@ def flatten_node_ids(node_ids: Iterable[int | Iterable[int]]) -> Iterator[int]:
             yield node_id
         else:
             yield from node_id
-
-
-# TODO: add test
-def set_substation_id(
-    graph: nx.Graph,
-    network_graph_data: NetworkGraphData,
-) -> None:
-    """Set the substation id in the NetworkGraphData model.
-
-    The substation id is set in the nodes DataFrame if the substaion_id is not already set.
-
-    Parameters
-    ----------
-    graph : nx.Graph
-        The NetworkX graph.
-        Note: The graph is modified in place.
-    network_graph_data : NetworkGraphData
-        The NetworkGraphData model.
-    """
-    if all(network_graph_data.nodes["substation_id"].unique() == ""):
-        found_list = []
-        for node in network_graph_data.nodes.index:
-            if node in found_list:
-                continue
-            substation = list((get_all_node_paths_of_a_station_from_a_node(graph=graph, node_id=node)).keys())
-
-            found_list += substation
-            network_graph_data.nodes.loc[substation, "substation_id"] = network_graph_data.nodes.loc[node, "grid_model_id"]
-
-        substation_id_dict = network_graph_data.nodes[["substation_id"]].to_dict(orient="index")
-        nx.set_node_attributes(graph, substation_id_dict)
 
 
 def multi_weight_function(weight_list: list[str], weight_multiplier: Optional[dict[str, float]] = None) -> Callable:
@@ -537,9 +506,7 @@ def get_branch_ids_by_type_list(graph: nx.Graph, branch_types: Optional[list[str
         A list of branch ids.
     """
     if branch_types is None:
-        branch_types = [
-            branch_type for branch_type_model in BRANCH_TYPES.__args__ for branch_type in branch_type_model.__args__
-        ]
+        branch_types = list(BRANCH_TYPES.__args__)
     branch_ids = get_edge_list_by_attribute(graph=graph, attribute="asset_type", value=branch_types)
     return branch_ids
 

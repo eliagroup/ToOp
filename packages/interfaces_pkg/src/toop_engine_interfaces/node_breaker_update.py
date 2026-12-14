@@ -50,42 +50,44 @@ class ChangeOrigin(StrEnum):
 
 
 class SwitchRole(StrEnum):
-    """What a switch does in its station, following the switches of an asset bay and the busbar couplers.
+    """What a switch does in its station: the bay it belongs to and where it sits in that bay.
 
-    Each role matches where the asset topology keeps the switch: the busbar disconnectors, the breaker and the asset
-    disconnector are the fields ``busbar_disconnector_grid_model_id``, ``breaker_grid_model_id`` and
-    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. Every switch of a busbar coupler is a coupler breaker or
-    a coupler disconnector: the ``BusbarCoupler`` itself by its ``coupler_type`` and the switches of its
-    ``CouplerBay`` by the field that holds them. The busbar disconnectors on the sides of a coupler bay
-    (``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``) are coupler disconnectors, because they
-    connect busbars and move no asset.
+    The asset roles are the fields ``busbar_disconnector_grid_model_id``, ``breaker_grid_model_id`` and
+    ``asset_disconnector_grid_model_id`` of an ``AssetBay``. The coupler roles are the fields
+    ``from_busbar_disconnector_ids`` and ``to_busbar_disconnector_ids``, ``coupler_breaker_ids`` and
+    ``coupler_disconnector_ids`` of a ``CouplerBay``, and a ``BusbarCoupler`` itself is a coupler breaker or a coupler
+    disconnector by its ``coupler_type``.
 
-    A coupler breaker can open a coupler under load, a coupler disconnector only when no current flows, e.g. after a
-    coupler breaker in the same path opened. A consumer that switches the grid needs this to order the switching.
+    The bay matters because only an asset busbar disconnector moves an asset to another busbar. A coupler busbar
+    disconnector moves a coupler, which changes which busbars are coupled, like opening or closing the coupler. A
+    breaker can open under load, a disconnector only when no current flows, e.g. after a breaker in the same path
+    opened. A consumer that switches the grid needs this to order the switching.
 
     The members are strings, so they can be written to and compared with the role column directly.
     """
 
-    BUSBAR_DISCONNECTOR = "busbar_disconnector"
-    """Connects an asset bay to a busbar. Changing it moves an asset to another busbar. A busbar disconnector of a
-    coupler bay is a coupler disconnector."""
+    ASSET_BUSBAR_DISCONNECTOR = "asset_busbar_disconnector"
+    """Connects an asset bay to a busbar. Changing it moves the asset to another busbar."""
 
-    COUPLER_BREAKER = "coupler_breaker"
-    """A switch between two busbars that can open under load: a ``BusbarCoupler`` of type breaker or load break
-    switch, or one of the ``coupler_breaker_ids`` of a coupler bay. Opening it splits the busbars."""
-
-    COUPLER_DISCONNECTOR = "coupler_disconnector"
-    """A switch between two busbars that opens only without current: a ``BusbarCoupler`` of type disconnector, one of
-    the ``coupler_disconnector_ids`` of a coupler bay or a busbar disconnector on its sides. Opening it splits the
-    busbars."""
-
-    BREAKER = "breaker"
+    ASSET_BREAKER = "asset_breaker"
     """The breaker of an asset bay. Opening it disconnects the asset."""
 
     ASSET_DISCONNECTOR = "asset_disconnector"
     """The disconnector between the breaker of an asset bay and its asset. Unlike the breaker, it cannot interrupt a
     current: it only isolates the asset visibly once the breaker is open. ToOp leaves it as found, but a human change
     may set it."""
+
+    COUPLER_BUSBAR_DISCONNECTOR = "coupler_busbar_disconnector"
+    """Connects a side of a coupler bay to a busbar. Changing it moves the coupler to another busbar. ToOp leaves it
+    as found, but a human change may set it."""
+
+    COUPLER_BREAKER = "coupler_breaker"
+    """A switch between two busbars that can open under load: a ``BusbarCoupler`` of type breaker or load break
+    switch, or one of the ``coupler_breaker_ids`` of a coupler bay. Opening it splits the busbars."""
+
+    COUPLER_DISCONNECTOR = "coupler_disconnector"
+    """A switch between two busbars that opens only without current: a ``BusbarCoupler`` of type disconnector or one
+    of the ``coupler_disconnector_ids`` of a coupler bay. Opening it splits the busbars."""
 
 
 class SwitchUpdateSchema(pa.DataFrameModel):

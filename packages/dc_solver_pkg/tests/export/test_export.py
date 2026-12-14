@@ -367,11 +367,11 @@ def test_get_node_breaker_updates_from_action_set_names_the_role_of_each_switch(
     result = get_node_breaker_updates_from_action_set(action_set=action_set, actions=[1], disconnections=[1])
 
     role_by_switch = dict(zip(result.switch_updates["grid_model_id"], result.switch_updates["role"], strict=True))
-    assert role_by_switch.pop("L82_BREAKER") == "breaker"
+    assert role_by_switch.pop("L82_BREAKER") == "asset_breaker"
     assert {role_by_switch.pop(coupler_id) for coupler_id in coupler_ids & set(role_by_switch)} == {"coupler_breaker"}
     assert role_by_switch
     assert set(role_by_switch) <= busbar_disconnector_ids
-    assert set(role_by_switch.values()) == {"busbar_disconnector"}
+    assert set(role_by_switch.values()) == {"asset_busbar_disconnector"}
 
 
 @pytest.mark.parametrize("second_action", [1, 2], ids=["same-action-twice", "other-action-of-the-same-bus-group"])

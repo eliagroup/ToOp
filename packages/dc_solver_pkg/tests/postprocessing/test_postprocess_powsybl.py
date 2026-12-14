@@ -154,7 +154,7 @@ def _human_node_breaker_update(open_by_switch: dict[str, bool], pst_updates: pd.
             {
                 "grid_model_id": pd.Series(list(open_by_switch), dtype=object),
                 "open": pd.Series(list(open_by_switch.values()), dtype=bool),
-                "role": pd.Series([SwitchRole.BREAKER] * len(open_by_switch), dtype=object),
+                "role": pd.Series([SwitchRole.ASSET_BREAKER] * len(open_by_switch), dtype=object),
                 "metadata_index": pd.Series([0] * len(open_by_switch), dtype=int),
             }
         ),

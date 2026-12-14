@@ -242,7 +242,8 @@ def get_node_breaker_updates_from_pst_setpoints(
 ) -> NodeBreakerUpdate:
     """Get the PST taps of the PST setpoints of a topology.
 
-    Each controllable PST gets a metadata row with its index in ``action_set.pst_ranges``.
+    Only the PSTs whose setpoint differs from their starting tap are changed. Each of them gets a metadata row with its
+    index in ``action_set.pst_ranges``.
 
     Parameters
     ----------
@@ -255,7 +256,8 @@ def get_node_breaker_updates_from_pst_setpoints(
     Returns
     -------
     NodeBreakerUpdate
-        One PST update per controllable PST with the tap its phase tap changer is set to, and no switch changes.
+        One PST update per controllable PST whose tap changes, with the tap its phase tap changer is set to, and no
+        switch changes. Empty if every PST keeps its starting tap.
 
     Raises
     ------
@@ -276,14 +278,19 @@ def get_node_breaker_updates_from_pst_setpoints(
                 f"expected between {pst_range.low_tap} and {pst_range.high_tap}"
             )
 
-    pst_indices = list(range(len(pst_setpoints)))
+    # A PST that keeps its starting tap does not change the grid, so it is left out of the update
+    pst_indices = [
+        index
+        for index, (pst_range, pst_setpoint) in enumerate(zip(action_set.pst_ranges, pst_setpoints, strict=False))
+        if pst_setpoint != pst_range.starting_tap
+    ]
     return NodeBreakerUpdate(
         switch_updates=get_empty_dataframe_from_model(AnnotatedSwitchUpdateSchema),
         pst_updates=pd.DataFrame(
             {
                 "grid_model_id": pd.Series([action_set.pst_ranges[index].id for index in pst_indices], dtype=object),
-                "tap": pd.Series(pst_setpoints, dtype=int),
-                "metadata_index": pd.Series(pst_indices, dtype=int),
+                "tap": pd.Series([pst_setpoints[index] for index in pst_indices], dtype=int),
+                "metadata_index": pd.Series(range(len(pst_indices)), dtype=int),
             }
         ),
         metadata=_get_metadata(origin=ChangeOrigin.PST_SETPOINT, action_set_indices=pst_indices),

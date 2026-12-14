@@ -757,6 +757,8 @@ def get_bus_breaker_master_asset_topology(
     assets_can_change_busbar : bool, optional
         Let every asset connect to every busbar of its bus group instead. Only for synthetic grids whose extra busbars
         stand for busbars that a real station could switch to, e.g. the example grids with an added busbar B.
+        Use with care: preprocessing then offers splits that move assets, which the grid has no switch for, so the
+        export cannot write them as switch changes.
 
     Returns
     -------

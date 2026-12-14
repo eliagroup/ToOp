@@ -274,6 +274,16 @@ under load) and the asset disconnector (isolates the asset once its breaker is o
 busbar disconnector (moves the coupler to another busbar), the coupler breaker (opens the coupler under load) and the
 coupler disconnector (opens the coupler only without current).
 
+![Single line diagram of a station with two busbars of two sections, a coupler bay, a line bay and a load bay, every switch ringed in the color of its role](illustrations/switch_roles_sld.svg)
+
+*Example station with every switch marked with its role, as ToOp reads it from the asset topology: the sections of
+each busbar are joined by coupler disconnectors, the coupler bay between the busbars has a coupler breaker and a coupler
+busbar disconnector on each side, and the line bay has an asset disconnector between its breaker and the line.*
+
+Counting the changes with the role asset busbar disconnector gives the physical reassignment distance of an update:
+the number of busbar connections of assets that change. Moving an asset from one busbar to another counts two, one
+busbar disconnector opens and one closes. Coupler switches, asset breakers and asset disconnectors do not count.
+
 Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
 reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index
 there, or a human. It can also hold the name and voltage level of the station, for human changes as well. Every row

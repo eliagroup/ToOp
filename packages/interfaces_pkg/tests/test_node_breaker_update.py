@@ -12,6 +12,7 @@ from toop_engine_interfaces.node_breaker_update import (
     ChangeOrigin,
     NodeBreakerUpdate,
     SwitchRole,
+    get_topology_size_metrics,
     merge_node_breaker_updates,
 )
 
@@ -266,3 +267,36 @@ def test_merge_node_breaker_updates_raises_when_a_later_update_takes_all_changes
 
     with pytest.raises(ValidationError, match="metadata index 0 has no changes"):
         merge_node_breaker_updates([local_action, disconnection])
+
+
+def test_get_topology_size_metrics_counts_only_the_asset_busbar_disconnectors_as_switching_distance() -> None:
+    update = NodeBreakerUpdate(
+        switch_updates=pd.DataFrame(
+            {
+                "grid_model_id": [
+                    "asset-busbar-disconnector-1",
+                    "asset-busbar-disconnector-2",
+                    "asset-breaker",
+                    "asset-disconnector",
+                    "coupler-busbar-disconnector",
+                    "coupler-breaker",
+                    "coupler-disconnector",
+                ],
+                "open": [True, False, True, True, False, True, True],
+                "role": [
+                    "asset_busbar_disconnector",
+                    "asset_busbar_disconnector",
+                    "asset_breaker",
+                    "asset_disconnector",
+                    "coupler_busbar_disconnector",
+                    "coupler_breaker",
+                    "coupler_disconnector",
+                ],
+                "metadata_index": [0, 0, 0, 0, 0, 0, 0],
+            }
+        ),
+        pst_updates=_pst_updates(),
+        metadata=_metadata(),
+    )
+
+    assert get_topology_size_metrics(update) == {"switching_distance": 2}

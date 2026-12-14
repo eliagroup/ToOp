@@ -385,7 +385,7 @@ def initialize_optimization(
             actions=unsplit_topology.actions,
             disconnections=unsplit_topology.disconnections,
             loadflow=initial_loadflow,
-            additional_info=None,
+            topology_metrics={},
             base_case_id=base_case_id,
             critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
             critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
@@ -635,6 +635,10 @@ def persist_topology(
 
     if "fitness_dc" in topology.metrics:
         scoring_result.metrics.extra_scores["fitness_dc"] = topology.metrics["fitness_dc"]
+    if "switching_distance" in topology.metrics and "switching_distance" not in scoring_result.metrics.extra_scores:
+        # The AC validation measures no switching distance on bus-branch grids, where the DC one counts the same
+        # switches. Keep it, the filter strategy compares it against the DC switching distance of new candidates.
+        scoring_result.metrics.extra_scores["switching_distance"] = topology.metrics["switching_distance"]
     topology.metrics = scoring_result.metrics.extra_scores
     topology.fitness = scoring_result.metrics.fitness
     topology.acceptance = rejection_reason is None

@@ -167,7 +167,7 @@ model {
 
   toop.interfaces.storedActionSet -> toop.postprocess.realize 'action to realize'
   toop.postprocess.realize -> toop.postprocess.applyPp 'realized topology'
-  toop.postprocess.realize -> toop.postprocess.applyPw 'realized topology, on bus-branch grids'
+  toop.postprocess.realize -> toop.postprocess.applyPw 'bus groups to apply, on bus-branch grids'
   toop.postprocess.realize -> toop.interfaces.switchUpdate 'switch id and new state'
 
   toop.postprocess.applyPp -> toop.contingency.ppCa 'grid with topology applied'
@@ -179,6 +179,7 @@ model {
   toop.interfaces.switchUpdate -> toop.postprocess.dgsExport 'switch list'
   toop.interfaces.switchUpdate -> toop.postprocess.ucteExport 'switch list'
   toop.acValidator.summaryWriter -> toop.interfaces.switchUpdate 'accepted topology'
+  toop.interfaces.switchUpdate -> toop.acValidator.worstK 'applied update, its busbar disconnectors counted as the switching distance'
 
   toop.postprocess.dgsExport -> processedGrid.snapshots 'DGS tables (.dgs / .xlsx)'
   toop.postprocess.ucteExport -> processedGrid.snapshots 'UCTE file'

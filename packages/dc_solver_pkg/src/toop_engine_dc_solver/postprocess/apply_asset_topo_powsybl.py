@@ -25,9 +25,8 @@ import pandera.typing as pat
 import structlog
 from beartype.typing import Literal, Optional
 from pypowsybl.network import Network
-from toop_engine_grid_helpers.asset_topology_helpers import accumulate_diffs
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import assert_station_in_network
-from toop_engine_interfaces.asset_topology.applied_topology import AppliedStation, RealizedTopology
+from toop_engine_interfaces.asset_topology.applied_topology import AppliedStation
 from toop_engine_interfaces.asset_topology.assets import BusbarCoupler
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetConnection, RuntimeBusGroup
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
@@ -896,8 +895,8 @@ def apply_bus_group_bus_branch(net: Network, station: RuntimeBusGroup) -> Applie
 def apply_topology_bus_branch_bus_groups(
     net: Network,
     stations: list[RuntimeBusGroup],
-) -> RealizedTopology:
-    """Apply materialized bus groups to a bus/branch Powsybl network and return the diff.
+) -> list[AppliedStation]:
+    """Apply materialized bus groups to a bus/branch Powsybl network.
 
     Parameters
     ----------
@@ -908,29 +907,10 @@ def apply_topology_bus_branch_bus_groups(
 
     Returns
     -------
-    RealizedTopology
-        The realized topology object containing the applied bus groups plus the
-        coupler, reassignment, and disconnection diffs.
+    list[AppliedStation]
+        One applied station per bus group, with its coupler, reassignment and disconnection diffs.
     """
-    realized_stations = [apply_bus_group_bus_branch(net, station) for station in stations]
-
-    (
-        coupler_diff,
-        branch_reassignment_diff,
-        injection_reassignment_diff,
-        branch_disconnection_diff,
-        injection_disconnection_diff,
-    ) = accumulate_diffs(realized_stations)
-
-    return RealizedTopology(
-        topology=None,
-        bus_groups=[realized_station.bus_group for realized_station in realized_stations],
-        coupler_diff=coupler_diff,
-        branch_reassignment_diff=branch_reassignment_diff,
-        injection_reassignment_diff=injection_reassignment_diff,
-        branch_disconnection_diff=branch_disconnection_diff,
-        injection_disconnection_diff=injection_disconnection_diff,
-    )
+    return [apply_bus_group_bus_branch(net, station) for station in stations]
 
 
 @pa.check_types

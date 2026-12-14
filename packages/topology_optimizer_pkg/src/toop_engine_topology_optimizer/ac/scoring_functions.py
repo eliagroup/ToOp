@@ -14,15 +14,14 @@ from dataclasses import dataclass
 import numpy as np
 import polars as pl
 import structlog
-from beartype.typing import Collection, Optional
+from beartype.typing import Collection, Mapping, Optional
 from toop_engine_contingency_analysis.compute_metrics import (
     compute_metrics as compute_metrics_lfs,
 )
 from toop_engine_contingency_analysis.compute_metrics import (
     is_unavailable_from_limit_violations,
 )
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
+from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
 from toop_engine_interfaces.loadflow_result_helpers_polars import (
     concatenate_loadflow_results_polars,
     subset_contingencies_polars,
@@ -30,8 +29,8 @@ from toop_engine_interfaces.loadflow_result_helpers_polars import (
 from toop_engine_interfaces.loadflow_results import ConvergenceStatus
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
-from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
-from toop_engine_interfaces.types import MetricLimitScope
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate, get_topology_size_metrics
+from toop_engine_interfaces.types import MetricLimitScope, MetricType
 from toop_engine_topology_optimizer.ac.evolution_functions import INF_FITNESS, get_contingency_indices_from_ids
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
 from toop_engine_topology_optimizer.ac.types import EarlyStoppingStageResult, RunnerGroup, TopologyScoringResult
@@ -110,7 +109,7 @@ def compute_loadflow_and_metrics(
     critical_va_diff_degree: float,
     cases_subset: Optional[Collection[str]] = None,
     limit_scope: MetricLimitScope = "artificial_limit",
-) -> tuple[LoadflowResultsPolars, Optional[AdditionalActionInfo], Metrics]:
+) -> tuple[LoadflowResultsPolars, dict[MetricType, float], Metrics]:
     """Compute loadflow results and associated metrics for a given set of strategies.
 
     This function runs loadflow simulations for each provided strategy using the specified runners,
@@ -138,8 +137,8 @@ def compute_loadflow_and_metrics(
     -------
     lfs : LoadflowResultsPolars
         The results of the loadflow simulations.
-    additional_info : Optional[AdditionalActionInfo]
-        Additional information for the actions taken in the topology.
+    topology_metrics : dict[MetricType, float]
+        The metrics measured on the applied topology, see compute_loadflow.
     metrics : Metrics
         Computed metrics for the topology.
     """
@@ -148,7 +147,7 @@ def compute_loadflow_and_metrics(
         update_runner_nminus1(runner, original_n_minus1_def, cases_subset)
 
     try:
-        lfs, additional_info = compute_loadflow(
+        lfs, topology_metrics = compute_loadflow(
             actions=topology.actions,
             disconnections=topology.disconnections,
             pst_setpoints=topology.pst_setpoints,
@@ -158,7 +157,7 @@ def compute_loadflow_and_metrics(
             actions=topology.actions,
             disconnections=topology.disconnections,
             loadflow=lfs,
-            additional_info=additional_info,
+            topology_metrics=topology_metrics,
             base_case_id=base_case_id,
             critical_voltage_jump_percent=critical_voltage_jump_percent,
             critical_va_diff_degree=critical_va_diff_degree,
@@ -170,34 +169,14 @@ def compute_loadflow_and_metrics(
             # Restore the original N-1 definition even if the topology fails, the runner is reused for the next one
             runner.store_nminus1_definition(original_n_minus1_def)
 
-    return lfs, additional_info, metrics
-
-
-def extract_switching_distance(additional_info: AdditionalActionInfo) -> int:
-    """Extract the switching distance from the additional action info
-
-    Parameters
-    ----------
-    additional_info : AdditionalActionInfo
-        The additional action info containing the switching distance
-
-    Returns
-    -------
-    int
-        The switching distance, or 0 if not available
-    """
-    if isinstance(additional_info, RealizedTopology):
-        return len(additional_info.branch_reassignment_diff) + len(additional_info.injection_reassignment_diff)
-    if isinstance(additional_info, NodeBreakerUpdate):
-        return len(additional_info.switch_updates)
-    raise ValueError("Unknown format for additional info")
+    return lfs, topology_metrics, metrics
 
 
 def compute_metrics_single_timestep(
     actions: list[int],
     disconnections: list[int],
     loadflow: LoadflowResultsPolars,
-    additional_info: Optional[AdditionalActionInfo],
+    topology_metrics: Mapping[MetricType, float],
     critical_voltage_jump_percent: float,
     critical_va_diff_degree: float,
     base_case_id: Optional[str] = None,
@@ -214,8 +193,9 @@ def compute_metrics_single_timestep(
         The disconnections for the timestep
     loadflow : LoadflowResults
         The loadflow results for the timestep, use select_timestep to get the results for a specific timestep
-    additional_info : Optional[AdditionalActionInfo]
-        Additional information about the actions taken, such as switching distance or other metrics.
+    topology_metrics : Mapping[MetricType, float]
+        The metrics measured on the applied topology, see compute_loadflow. They are added to the metrics and take
+        precedence over the split_subs and disconnected_branches counted from the actions and disconnections.
     critical_voltage_jump_percent : float
         Voltage jumps larger than this percentage are counted as critical in the AC metrics.
     critical_va_diff_degree : float
@@ -269,8 +249,7 @@ def compute_metrics_single_timestep(
             .item(),
         }
     )
-    if additional_info is not None:
-        metrics["switching_distance"] = extract_switching_distance(additional_info)
+    metrics.update(topology_metrics)
     worst_k_contingent_cases = metrics.pop("worst_k_contingent_cases", None)
     return Metrics(
         fitness=metrics[overload_metric],
@@ -284,8 +263,13 @@ def compute_loadflow(
     disconnections: list[int],
     pst_setpoints: Optional[list[int]],
     runner: AbstractLoadflowRunner,
-) -> tuple[LoadflowResultsPolars, Optional[AdditionalActionInfo]]:
-    """Compute the loadflow for a given strategy
+) -> tuple[LoadflowResultsPolars, dict[MetricType, float]]:
+    """Compute the loadflow for a given strategy and the metrics measured on the applied topology
+
+    The metrics are measured on the node-breaker update that the runner applied, see
+    ``node_breaker_update.get_topology_size_metrics``. Its switching distance is the number of busbar disconnectors it
+    changes, which is what the DC optimizer counts: coupler openings and disconnection breakers are not counted.
+    Bus-branch grids are not changed by a node-breaker update, so nothing is measured on them.
 
     Parameters
     ----------
@@ -302,14 +286,15 @@ def compute_loadflow(
     -------
     LoadflowResultsPolars
         The loadflow results for all timesteps in the strategy
-    list[Optional[AdditionalActionInfo]]
-        Additional information about the actions taken, such as switching distance or other metrics. The length of
-        the list is n_timesteps.
+    dict[MetricType, float]
+        The metrics measured on the applied topology by name, empty if no node-breaker update was applied.
     """
     loadflow = runner.run_ac_loadflow(actions, disconnections, pst_setpoints)
-    additional_information = runner.get_last_action_info()
-
-    return loadflow, additional_information
+    applied_update = runner.get_last_action_info()
+    # The pandapower runner still reports a RealizedTopology, which is not a node-breaker update
+    if not isinstance(applied_update, NodeBreakerUpdate):
+        return loadflow, {}
+    return loadflow, {name: float(value) for name, value in get_topology_size_metrics(applied_update).items()}
 
 
 def evaluate_acceptance(
@@ -515,7 +500,7 @@ def compute_remaining_loadflows(
     update_runner_nminus1(runner, original_n_minus1_def, remaining_cases)
 
     try:
-        lfs_remaining, additional_info_remaining = compute_loadflow(
+        lfs_remaining, topology_metrics = compute_loadflow(
             actions=topology.actions,
             disconnections=topology.disconnections,
             pst_setpoints=topology.pst_setpoints,
@@ -524,12 +509,12 @@ def compute_remaining_loadflows(
 
         lfs = concatenate_loadflow_results_polars([loadflows_subset, lfs_remaining])
 
-        # We can pass the additional info from either critical or non critical contingencies as they are the same
+        # The topology is the same for the critical and the remaining contingencies, so are its measured metrics
         metrics = compute_metrics_single_timestep(
             actions=topology.actions,
             disconnections=topology.disconnections,
             loadflow=lfs,
-            additional_info=additional_info_remaining,
+            topology_metrics=topology_metrics,
             base_case_id=base_case_id,
             critical_voltage_jump_percent=critical_voltage_jump_percent,
             critical_va_diff_degree=critical_va_diff_degree,
@@ -668,7 +653,7 @@ def score_strategy_worst_k(
             "Early stopping enabled but no contingency case ids found for early stopping."
             "This might happen when the DC optimizer pushes topologies without worst_k entries."
         )
-        lfs_early_stop, additional_info, metrics_early_stop = compute_loadflow_and_metrics(
+        lfs_early_stop, _topology_metrics, metrics_early_stop = compute_loadflow_and_metrics(
             runner=runner,
             topology=topology,
             base_case_id=scoring_params.base_case_id,
@@ -682,7 +667,8 @@ def score_strategy_worst_k(
             actions=[],
             disconnections=[],
             loadflow=lfs_early_stop_unsplit,
-            additional_info=additional_info,
+            # The unsplit topology changes nothing, there is nothing to measure on it
+            topology_metrics={},
             base_case_id=scoring_params.base_case_id,
             critical_voltage_jump_percent=scoring_params.critical_voltage_jump_percent,
             critical_va_diff_degree=scoring_params.critical_va_diff_degree,

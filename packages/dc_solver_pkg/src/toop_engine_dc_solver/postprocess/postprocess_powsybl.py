@@ -37,7 +37,7 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
 )
 from toop_engine_contingency_analysis.pypowsybl_limit_table import run_contingency_analysis_powsybl_violation_table
 from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
+from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
 from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     _get_bus_group_voltage_level_id,
     apply_node_breaker_updates,
@@ -59,6 +59,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, Nminus1Definition
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
 from toop_engine_interfaces.stored_action_set import ActionSet
 
 logger = structlog.get_logger(__name__)
@@ -143,7 +144,7 @@ def _get_relevant_voltage_level_id(action_set: Optional[ActionSet]) -> Optional[
     return None
 
 
-def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> AdditionalActionInfo | None:
+def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> Optional[NodeBreakerUpdate]:
     """Apply actions to a powsybl network
 
     On node-breaker grids, the actions are translated with the export, so the network gets exactly the switch changes
@@ -161,9 +162,9 @@ def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> A
 
     Returns
     -------
-    AdditionalActionInfo | None
-        Additional information about the action, the applied NodeBreakerUpdate on node-breaker grids or a
-        RealizedTopology on bus-branch grids. Returns None if no actions are provided.
+    Optional[NodeBreakerUpdate]
+        The applied NodeBreakerUpdate on node-breaker grids. None on bus-branch grids, where the bus groups are realized
+        without switch changes, or if no actions are provided.
     """
     if not len(actions):
         return None
@@ -175,7 +176,8 @@ def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> A
         node_breaker_updates = get_node_breaker_updates_from_action_set(action_set=action_set, actions=actions)
         apply_node_breaker_updates(net, node_breaker_updates)
         return node_breaker_updates
-    return apply_topology_bus_branch_bus_groups(net, stations)
+    apply_topology_bus_branch_bus_groups(net, stations)
+    return None
 
 
 def apply_topology_changes(
@@ -184,7 +186,7 @@ def apply_topology_changes(
     actions: list[int],
     disconnections: list[int],
     pst_setpoints: Optional[list[int]] = None,
-) -> AdditionalActionInfo | None:
+) -> Optional[NodeBreakerUpdate]:
     """Apply a topology given in action set terms to a powsybl network.
 
     On node-breaker grids, the whole topology is translated with the export into one node-breaker update and applied, so
@@ -207,9 +209,8 @@ def apply_topology_changes(
 
     Returns
     -------
-    AdditionalActionInfo | None
-        The applied NodeBreakerUpdate on node-breaker grids, the RealizedTopology of the actions on bus-branch grids, or
-        None if nothing was requested or a bus-branch topology has no actions.
+    Optional[NodeBreakerUpdate]
+        The applied NodeBreakerUpdate on node-breaker grids, or None on bus-branch grids or if nothing was requested.
     """
     if not len(actions) and not len(disconnections) and not pst_setpoints:
         return None
@@ -438,7 +439,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
         self.action_set: Optional[ActionSet] = None
         self.nminus1_definition: Optional[Nminus1Definition] = None
         self.branch_limit_cache: Optional[PowsyblBranchLimitCache] = None
-        self.last_action_info: Optional[AdditionalActionInfo] = None
+        self.last_action_info: Optional[NodeBreakerUpdate] = None
         self.variant_id = "InitialState"
         self._variant_counter = 0
         if lf_params is None:
@@ -804,13 +805,13 @@ class PowsyblRunner(AbstractLoadflowRunner):
             )
 
     @overrides
-    def get_last_action_info(self) -> Optional[AdditionalActionInfo]:
-        """Get the additional action info from the last run.
+    def get_last_action_info(self) -> Optional[NodeBreakerUpdate]:
+        """Get the node-breaker update that the last run applied.
 
         Returns
         -------
-        Optional[AdditionalActionInfo]
-            The additional action info, which is the applied NodeBreakerUpdate on node-breaker grids or a
-            RealizedTopology on bus-branch grids. If no action was run yet, None is returned.
+        Optional[NodeBreakerUpdate]
+            The applied NodeBreakerUpdate on node-breaker grids. None on bus-branch grids, if nothing was changed or if
+            no action was run yet.
         """
         return self.last_action_info

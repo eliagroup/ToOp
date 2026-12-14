@@ -19,15 +19,12 @@ from abc import ABC, abstractmethod
 from copy import deepcopy
 from pathlib import Path
 
-from beartype.typing import Optional, TypeAlias, Union
+from beartype.typing import Optional
 from fsspec import AbstractFileSystem
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
 from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate
 from toop_engine_interfaces.stored_action_set import ActionSet
-
-AdditionalActionInfo: TypeAlias = Union[NodeBreakerUpdate, RealizedTopology]
 
 
 class AbstractLoadflowRunner(ABC):
@@ -168,14 +165,14 @@ class AbstractLoadflowRunner(ABC):
         """
 
     @abstractmethod
-    def get_last_action_info(self) -> Optional[AdditionalActionInfo]:
-        """Return additional information about the last applied action.
+    def get_last_action_info(self) -> Optional[NodeBreakerUpdate]:
+        """Return the node-breaker update that the last run applied to the grid.
 
-        Each call to run_... that takes actions shall update an internal storage of additional information
-        which can be returned by a consumer of the interface, e.g. for returning the switching distance of
-        the actions.
+        Each call to run_... that takes actions shall update an internal storage of the applied update, which a
+        consumer can measure, e.g. its switching distance with ``node_breaker_update.get_topology_size_metrics``.
 
-        If no previous action was applied, this method should return None.
+        Returns None if no previous action was applied, nothing was changed, or the grid is bus-branch, where a
+        topology is not applied as switch changes.
         """
 
     def copy(self) -> "AbstractLoadflowRunner":

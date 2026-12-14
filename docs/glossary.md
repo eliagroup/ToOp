@@ -234,7 +234,9 @@ The *action set* holds all allowed actions of all relevant stations. Topologies 
 
 ### Disconnection
 
-A remedial action that opens a branch. Only branches flagged as disconnectable may be disconnected.
+A remedial action that opens a branch. Only branches flagged as disconnectable may be disconnected. The importer flags a
+branch only if it has at least one end in a node-breaker voltage level, where a breaker in its asset bay can open it; a
+branch between bus-breaker voltage levels, e.g. in a UCTE grid, is never disconnectable.
 
 - **Code:** masks `*_disconnectable`; `disconnectable_branches`; `Topology.disconnections`; metric `disconnected_branches`.
 

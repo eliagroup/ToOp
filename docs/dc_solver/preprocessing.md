@@ -97,7 +97,7 @@ The [`preprocess`][toop_engine_dc_solver.preprocess.preprocess] function perform
 - `convert_multi_outages` removes one branch from trafo3w multi-outages and sorts the multi-outages by number of branches disconnected.
 - `add_missing_asset_topo_info` ensures that all branches and injections from the network data are present in the asset topology.
 - `simplify_asset_topology` creates a separate simplified asset topology that drops all assets not in the network data. The simplified asset topology exactly matches the network data view and projects runtime stations to the locally relevant assets of each node.
-- `compute_electrical_actions` enumerates electrical (bus/branch) station reconfigurations for all relevant subs. The actions are also pre-filtered for suitability based on the bus/branch information. Currently, injection actions are not enumerated.
+- `compute_electrical_actions` enumerates electrical (bus/branch) station reconfigurations for all relevant subs. The actions are also pre-filtered for suitability based on the bus/branch information. Currently, injection actions are not enumerated. A station whose branches can each connect to only one busbar, e.g. in a bus-breaker grid such as UCTE where the importer limits the connectivity of each asset to its current busbar, only gets the splits that open its couplers.
 - `enumerate_station_realizations` finds a physical (node/breaker) representation for each electrical configuration.
 - `remove_relevant_subs_without_actions` removes all relevant subs that have an empty action set and turns them into non-relevant subs.
 - `enumerate_injection_actions` does not technically enumerate injection actions yet but just copies the assignment from the asset topology into the action set for each branch action.

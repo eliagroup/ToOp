@@ -211,8 +211,22 @@ def test_filter_splits(network_data: NetworkData) -> None:
     assert filtered_repo_2.shape == (1, node_degree)
 
 
-def test_enumerate_branch_actions(network_data: NetworkData) -> None:
-    # Manually preprocess but without computing branch actions
+def test_make_action_repo_leaves_out_isolating_coupler_splits_when_no_reassignment_is_allowed() -> None:
+    # Two starting configurations of four branches: one leaves a single branch on busbar B, one leaves two
+    separation_set = np.array(
+        [
+            [[True, True, True, False], [False, False, False, True]],
+            [[True, True, False, False], [False, False, True, True]],
+        ]
+    )
+
+    repo = make_action_repo(4, separation_set, exclude_isolations=True, limit_reassignments=0)
+
+    assert repo.tolist() == [[False, False, False, False], [False, False, True, True]]
+
+
+def _prepare_for_branch_actions(network_data: NetworkData) -> NetworkData:
+    """Run the preprocessing steps up to the separation sets, so the branch actions can be enumerated."""
     network_data = compute_bridging_branches(network_data)
     network_data = filter_relevant_nodes_branch_count(network_data)
     assert_network_data(network_data)
@@ -233,7 +247,12 @@ def test_enumerate_branch_actions(network_data: NetworkData) -> None:
     network_data = process_injection_outages(network_data)
     # network_data = compute_branch_actions(network_data)
     network_data = simplify_asset_topology(network_data)
-    network_data = compute_separation_set_for_stations(network_data)
+    return compute_separation_set_for_stations(network_data)
+
+
+def test_enumerate_branch_actions(network_data: NetworkData) -> None:
+    # Manually preprocess but without computing branch actions
+    network_data = _prepare_for_branch_actions(network_data)
 
     sub_id = 0
 
@@ -258,6 +277,30 @@ def test_enumerate_branch_actions(network_data: NetworkData) -> None:
     )
 
     assert sum([len(x) for x in all_valid_actions]) >= total_actions_ref
+
+
+def test_enumerate_branch_actions_only_opens_couplers_when_no_branch_can_change_busbar(network_data: NetworkData) -> None:
+    network_data = _prepare_for_branch_actions(network_data)
+    unpinned_actions = enumerate_branch_actions(network_data)
+    bus_groups = network_data.simplified_asset_topology.bus_groups
+    # The first station's branches can only stay on their busbars, as in a bus-breaker grid
+    pinned_bus_group = bus_groups[0].model_copy(
+        update={"branch_connectivity": np.asarray(bus_groups[0].branch_switching_table, dtype=bool).copy()}
+    )
+    network_data = replace(
+        network_data,
+        simplified_asset_topology=network_data.simplified_asset_topology.model_copy(
+            update={"bus_groups": [pinned_bus_group, *bus_groups[1:]]}
+        ),
+    )
+
+    actions = enumerate_branch_actions(network_data)
+
+    coupler_splits = enumerate_branch_actions_for_sub(0, network_data, limit_reassignments=0)
+    assert len(coupler_splits) < len(unpinned_actions[0])
+    assert np.array_equal(actions[0], coupler_splits)
+    for station_actions, unpinned_station_actions in zip(actions[1:], unpinned_actions[1:], strict=True):
+        assert np.array_equal(station_actions, unpinned_station_actions)
 
 
 def test_enumerate_action_set_converges(preprocessed_data_folder: Path) -> None:

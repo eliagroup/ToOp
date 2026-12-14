@@ -441,6 +441,40 @@ def test_get_master_asset_topology_and_stations_ucte(ucte_file: Path):
     assert all(isinstance(station, RuntimeBusGroup) for station in stations)
 
 
+def test_get_bus_breaker_master_asset_topology_limits_each_asset_to_its_current_busbar(ucte_file: Path) -> None:
+    network = pypowsybl.network.load(ucte_file)
+
+    master_data = get_bus_breaker_master_asset_topology(
+        network=network,
+        relevant_stations=np.ones(len(network.get_buses()), dtype=bool),
+        topology_id="ucte",
+    )
+    stations = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
+
+    # The test grid has a station with two busbars joined by a coupler
+    assert any(len(bus_group.busbars) > 1 for bus_group in master_data.bus_groups)
+    for bus_group, station in zip(master_data.bus_groups, stations, strict=True):
+        np.testing.assert_array_equal(bus_group.branch_connectivity, station.branch_switching_table)
+        np.testing.assert_array_equal(bus_group.injection_connectivity, station.injection_switching_table)
+
+
+def test_get_bus_breaker_master_asset_topology_connects_every_asset_to_every_busbar_when_assets_can_change_busbar(
+    ucte_file: Path,
+) -> None:
+    network = pypowsybl.network.load(ucte_file)
+
+    master_data = get_bus_breaker_master_asset_topology(
+        network=network,
+        relevant_stations=np.ones(len(network.get_buses()), dtype=bool),
+        topology_id="ucte",
+        assets_can_change_busbar=True,
+    )
+
+    for bus_group in master_data.bus_groups:
+        assert np.all(bus_group.branch_connectivity)
+        assert np.all(bus_group.injection_connectivity)
+
+
 def test_get_topology_ucte(ucte_file: Path):
     network = pypowsybl.network.load(ucte_file)
 

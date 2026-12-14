@@ -736,8 +736,13 @@ def get_bus_breaker_master_asset_topology(
     relevant_stations: Union[list[str], Bool[np.ndarray, " n_buses"]],
     topology_id: str,
     grid_model_file: Optional[str] = None,
+    assets_can_change_busbar: bool = False,
 ) -> MasterAssetTopology:
     """Return canonical topology master data derived from the current bus-breaker structure.
+
+    A bus-breaker grid has no busbar disconnectors, so an asset can only be connected to the busbar it is on and a
+    station can only be split by opening its couplers. The connectivity of each asset therefore holds only its current
+    busbar, and preprocessing drops every split that would move an asset.
 
     Parameters
     ----------
@@ -749,6 +754,9 @@ def get_bus_breaker_master_asset_topology(
         Identifier to store on the resulting master data.
     grid_model_file : Optional[str], optional
         Source grid-model file name stored in the master data.
+    assets_can_change_busbar : bool, optional
+        Let every asset connect to every busbar of its bus group instead. Only for synthetic grids whose extra busbars
+        stand for busbars that a real station could switch to, e.g. the example grids with an added busbar B.
 
     Returns
     -------
@@ -790,6 +798,8 @@ def get_bus_breaker_master_asset_topology(
                     element_names,
                 )
             )
+            if not assets_can_change_busbar:
+                asset_connectivity = switching_matrix.copy()
             (
                 station_branch_assets,
                 branch_terminals,

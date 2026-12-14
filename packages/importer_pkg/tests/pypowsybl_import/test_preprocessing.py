@@ -153,6 +153,9 @@ def test_fill_statistics_for_network_masks(ucte_file, ucte_importer_parameters):
     # Switches are never outaged on their own
     assert statistics.id_lists.pop("switch_for_nminus1") == []
     assert statistics.import_result.n_switch_for_nminus1 == 0
+    # A bus-breaker grid has no breaker in an asset bay that could disconnect a branch
+    assert statistics.id_lists.pop("line_disconnectable") == []
+    assert statistics.id_lists.pop("trafo_disconnectable") == []
     for key, value in statistics.id_lists.items():
         assert len(value) > 0
         assert isinstance(value, list)

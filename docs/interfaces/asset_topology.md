@@ -95,7 +95,7 @@ Runtime grouping is electrical:
 
 The current importer implementations are not fully uniform yet:
 
-- The bus-breaker powsybl helper narrows busbars and assets to the selected runtime bus view before building the bus-group snapshot.
+- The bus-breaker powsybl helper narrows busbars and assets to the selected runtime bus view before building the bus-group snapshot. A bus-breaker grid has no busbar disconnectors, so the helper limits the `branch_connectivity` and `injection_connectivity` of each asset to its current busbar.
 - Node-breaker and pandapower importers both build canonical `bus_group_id` values first and then derive runtime bus-group views from the current network state.
 
 For backend APIs, the intended split is:

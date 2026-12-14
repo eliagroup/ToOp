@@ -112,9 +112,10 @@ def test_update_line_masks(ucte_file_with_border, ucte_importer_parameters: Ucte
     assert np.array_equal(network_masks.line_for_relieve, np.array([True, True, True, True, False, False]))
     assert not network_masks.line_for_hold.any()
     assert np.array_equal(network_masks.line_overload_weight, np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
+    # A bus-breaker grid has no breaker in an asset bay that could disconnect a line
     assert np.array_equal(
         network_masks.line_disconnectable,
-        np.array([True, True, True, False, False, False]),
+        np.array([False, False, False, False, False, False]),
     )
     assert np.array_equal(
         network_masks.line_blacklisted,
@@ -144,7 +145,7 @@ def test_update_line_masks(ucte_file_with_border, ucte_importer_parameters: Ucte
     assert np.array_equal(network_masks.line_overload_weight, np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
     assert np.array_equal(
         network_masks.line_disconnectable,
-        np.array([False, True, True, False, False, False]),
+        np.array([False, False, False, False, False, False]),
     )
     assert np.array_equal(
         network_masks.line_blacklisted,
@@ -665,9 +666,10 @@ def test_update_trafo_masks(ucte_file_with_border, ucte_importer_parameters: Uct
         np.array([False, False, True, False, False, False]),
     )
     assert np.array_equal(network_masks.trafo_overload_weight, np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0]))
+    # A bus-breaker grid has no breaker in an asset bay that could disconnect a transformer
     assert np.array_equal(
         network_masks.trafo_disconnectable,
-        np.array([False, False, True, False, False, False]),
+        np.array([False, False, False, False, False, False]),
     )
     assert np.array_equal(
         network_masks.trafo_n0_n1_max_diff_factor,
@@ -1178,6 +1180,36 @@ def test_update_masks_contingency_list_file(tmp_path, ucte_file_with_border, uct
             filesystem=LocalFileSystem(),
             process_multi_outages=False,
         )
+
+
+def test_has_node_breaker_end_is_true_only_for_branches_with_an_end_in_a_node_breaker_voltage_level(
+    basic_node_breaker_network_powsybl_not_disconnectable: Network, ucte_file_with_border: Path
+) -> None:
+    node_breaker_network = basic_node_breaker_network_powsybl_not_disconnectable
+    node_breaker_lines = node_breaker_network.get_lines(attributes=["voltage_level1_id", "voltage_level2_id"])
+    bus_breaker_network = pypowsybl.network.load(ucte_file_with_border)
+    bus_breaker_lines = bus_breaker_network.get_lines(attributes=["voltage_level1_id", "voltage_level2_id"])
+
+    assert powsybl_masks._has_node_breaker_end(network=node_breaker_network, branches_df=node_breaker_lines).all()
+    assert not powsybl_masks._has_node_breaker_end(network=bus_breaker_network, branches_df=bus_breaker_lines).any()
+
+
+def test_update_line_masks_keeps_a_line_disconnectable_when_a_breaker_in_a_node_breaker_bay_can_open_it(
+    basic_node_breaker_network_powsybl_not_disconnectable: Network, cgmes_importer_parameters: CgmesImporterParameters
+) -> None:
+    network = basic_node_breaker_network_powsybl_not_disconnectable
+    line_ids = network.get_lines(attributes=[]).index
+
+    network_masks = powsybl_masks.update_line_masks(
+        powsybl_masks.create_default_network_masks(network),
+        network,
+        cgmes_importer_parameters,
+        blacklisted_ids=[],
+    )
+
+    disconnectable_by_line = dict(zip(line_ids, network_masks.line_disconnectable, strict=True))
+    assert disconnectable_by_line["L1"]
+    assert not disconnectable_by_line["not_disconnectable_line"]
 
 
 def test_is_disconnectable(basic_node_breaker_network_powsybl_not_disconnectable):

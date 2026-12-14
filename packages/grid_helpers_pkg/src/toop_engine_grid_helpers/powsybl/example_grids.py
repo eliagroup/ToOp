@@ -939,6 +939,7 @@ def extract_bus_group_info_powsybl(net: Network, base_folder: Path) -> None:
             network=net,
             relevant_stations=relevant_stations,
             topology_id="extracted_topology",
+            assets_can_change_busbar=True,
         )
     stations = materialize_runtime_bus_groups_from_network_state(network=net, master_data=master_data)
     target = base_folder / PREPROCESSING_PATHS["asset_topology_runtime_file_path"]

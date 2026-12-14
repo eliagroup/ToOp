@@ -53,6 +53,7 @@ from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import assert_station_in_network
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
+from toop_engine_interfaces.stored_action_set import load_action_set
 
 
 def test_random_topology_info(data_folder: Path) -> None:
@@ -585,6 +586,22 @@ def test_create_ucte_data_folder(create_ucte_data_path) -> None:
         network_data = preprocess(backend)
         assert sum(network_data.relevant_node_mask) > 0
         assert len(network_data.branch_action_set)
+
+
+def test_create_ucte_data_folder_offers_only_coupler_splits_and_no_disconnections(create_ucte_data_path: Path) -> None:
+    action_set = load_action_set(
+        create_ucte_data_path / PREPROCESSING_PATHS["action_set_file_path"],
+        create_ucte_data_path / PREPROCESSING_PATHS["action_set_diff_path"],
+    )
+    starting_bus_groups = {bus_group.bus_group_id: bus_group for bus_group in action_set.simplified_starting_bus_groups}
+
+    # A bus-breaker grid has no busbar disconnectors to move an asset and no asset bay breakers to disconnect a branch
+    assert any(any(coupler.open for coupler in local_action.couplers) for local_action in action_set.local_actions)
+    for local_action in action_set.local_actions:
+        np.testing.assert_array_equal(
+            local_action.branch_switching_table, starting_bus_groups[local_action.bus_group_id].branch_switching_table
+        )
+    assert action_set.disconnectable_branches == []
 
 
 def test_case1354_powsybl() -> None:

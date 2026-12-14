@@ -174,6 +174,27 @@ def set_unsplit_action_as_first(
     return np.unique(action_repo, axis=0)
 
 
+def _exclude_isolating_actions(
+    repo: Bool[np.ndarray, " n_configurations sub_degree"], sub_degree: int
+) -> Bool[np.ndarray, " n_remaining_configurations sub_degree"]:
+    """Drop the actions that leave a single branch alone on one of the two busbars.
+
+    Parameters
+    ----------
+    repo : Bool[np.ndarray, " n_configurations sub_degree"]
+        The actions, True where a branch is on busbar B.
+    sub_degree : int
+        The number of branches in the substation.
+
+    Returns
+    -------
+    Bool[np.ndarray, " n_remaining_configurations sub_degree"]
+        The actions that do not isolate a branch.
+    """
+    num_bus_b = np.sum(repo, axis=1)
+    return repo[(num_bus_b != 1) & (num_bus_b != sub_degree - 1), :]
+
+
 def make_action_repo(
     sub_degree: int,
     separation_set: Bool[np.ndarray, " n_configurations 2 n_assets"],
@@ -214,6 +235,8 @@ def make_action_repo(
     # In case of zero reassignments, we just return the unsplit action and the starting configurations
     if limit_reassignments is not None and limit_reassignments == 0:
         repo = separation_set[:, 1, :sub_degree]
+        if exclude_isolations:
+            repo = _exclude_isolating_actions(repo, sub_degree)
         return set_unsplit_action_as_first(repo)
 
     # -1 because we concatenate the inverse only on demand.
@@ -245,8 +268,7 @@ def make_action_repo(
 
     # We also exclude all actions that isolate a branch if that's desired
     if exclude_isolations:
-        num_bus_b = np.sum(repo, axis=1)
-        repo = repo[(num_bus_b != 1) & (num_bus_b != sub_degree - 1), :]
+        repo = _exclude_isolating_actions(repo, sub_degree)
 
     # We only want to keep the inverse that has fewer elements in another setup compared to the base config
     # Hence, we invert where the electrical switching distance is lesser for the inverse configuration
@@ -591,13 +613,20 @@ def enumerate_branch_actions(
     -------
     list[Bool[Array, " _ _"]]
         A list of branch actions for each substation where each branch action set has been generated
-        through enumerate_branch_actions_for_sub.
+        through enumerate_branch_actions_for_sub. A substation whose branches can each only connect to one busbar,
+        e.g. in a bus-breaker grid, only gets the splits that open its couplers.
     """
     assert network_data.separation_sets_info is not None, "Separation sets must be computed first"
     station_limit_keys = None
+    stations_without_reassignment = [False] * int(sum(network_data.relevant_node_mask))
     if network_data.simplified_asset_topology is not None:
         station_limit_keys = [
             bus_group.voltage_level_id or bus_group.bus_group_id
+            for bus_group in network_data.simplified_asset_topology.bus_groups
+        ]
+        stations_without_reassignment = [
+            bus_group.branch_connectivity is not None
+            and bool(np.all(np.asarray(bus_group.branch_connectivity, dtype=bool).sum(axis=0) <= 1))
             for bus_group in network_data.simplified_asset_topology.bus_groups
         ]
     if reassignment_limits is not None:
@@ -618,12 +647,16 @@ def enumerate_branch_actions(
             exclude_bsdf_lodf_splits=exclude_bsdf_lodf_splits,
             bsdf_lodf_batch_size=bsdf_lodf_batch_size,
             clip_to_n_actions=clip_to_n_actions,
-            limit_reassignments=station_specific_reassignment_limits.get(str(station_limit_key), reassignment_limit),
+            # Without a branch that can change busbar, only the splits that open couplers can be switched
+            limit_reassignments=0
+            if without_reassignment
+            else station_specific_reassignment_limits.get(str(station_limit_key), reassignment_limit),
             bsdf_filter_cache=bsdf_filter_cache,
         )
-        for sub_id, station_limit_key in zip(
+        for sub_id, station_limit_key, without_reassignment in zip(
             range(sum(network_data.relevant_node_mask)),
             station_limit_keys or [None] * int(sum(network_data.relevant_node_mask)),
+            stations_without_reassignment,
             strict=True,
         )
     ]

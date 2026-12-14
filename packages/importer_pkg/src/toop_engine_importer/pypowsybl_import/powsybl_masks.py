@@ -312,7 +312,9 @@ def update_line_masks(
     control_area_mask = get_mask_for_area_codes(
         lines_df, importer_parameters.area_settings.control_area, region_colums[0], region_colums[1]
     )
-    is_disconnectable = _is_disconnectable(network=network, grid_model_id=lines_df.index.tolist())
+    is_disconnectable = _is_disconnectable(network=network, grid_model_id=lines_df.index.tolist()) & _has_node_breaker_end(
+        network=network, branches_df=lines_df
+    )
     disconnectable_mask = control_area_mask & hv_line_mask & is_disconnectable
 
     blacklisted_lines = lines_df.index.isin(blacklisted_ids)
@@ -481,7 +483,9 @@ def update_trafo_masks(
     view_area_mask = get_mask_for_area_codes(
         trafos_df, importer_parameters.area_settings.view_area, region_colums[0], region_colums[1]
     )
-    is_disconnectable = _is_disconnectable(network=network, grid_model_id=trafos_df.index.tolist())
+    is_disconnectable = _is_disconnectable(network=network, grid_model_id=trafos_df.index.tolist()) & _has_node_breaker_end(
+        network=network, branches_df=trafos_df
+    )
     disconnectable_mask = control_area_mask & hv_trafos & is_disconnectable & ~is_3w_lower_leg
     control_area_hv_trafo_mask = control_area_mask & hv_trafos
     candidate_outage_mask = nminus1_area_mask & hv_trafos
@@ -1282,6 +1286,34 @@ def _is_disconnectable(network: Network, grid_model_id: list[str]) -> np.ndarray
     network.remove_variant("disconnectable_check")
     network.set_working_variant("InitialState")
     return disconnectable
+
+
+def _has_node_breaker_end(network: Network, branches_df: pd.DataFrame) -> np.ndarray:
+    """Check if a branch has at least one end in a node-breaker voltage level.
+
+    A disconnection is carried out by opening the breaker in an asset bay of the branch. A bus-breaker voltage level,
+    e.g. of a UCTE grid, has no asset bays: powsybl can disconnect a branch there, but no breaker does it. A branch
+    with both ends in bus-breaker voltage levels is therefore not disconnectable.
+
+    Parameters
+    ----------
+    network : Network
+        The network the branches belong to.
+    branches_df : pd.DataFrame
+        The branches, with the columns ``voltage_level1_id`` and ``voltage_level2_id``.
+
+    Returns
+    -------
+    np.ndarray
+        A boolean NumPy array aligned with ``branches_df``, True where at least one end is in a node-breaker voltage
+        level.
+    """
+    voltage_levels = network.get_voltage_levels(attributes=["topology_kind"])
+    node_breaker_voltage_levels = voltage_levels.index[voltage_levels["topology_kind"] == "NODE_BREAKER"]
+    return (
+        branches_df["voltage_level1_id"].isin(node_breaker_voltage_levels)
+        | branches_df["voltage_level2_id"].isin(node_breaker_voltage_levels)
+    ).to_numpy()
 
 
 def _is_linear_pst(step_table: pd.DataFrame) -> bool:

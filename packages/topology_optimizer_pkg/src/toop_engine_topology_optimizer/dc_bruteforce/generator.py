@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from itertools import combinations, islice, product
 from math import comb
 
+import numpy as np
 from beartype.typing import Iterator, Sequence
+from toop_engine_dc_solver.jax.types import ActionSet
 
 
 @dataclass(frozen=True)
@@ -23,11 +25,45 @@ class WorksetEntry:
     """
 
     action_indices: tuple[int, ...]
-    """Split-action indices into the action set. Each index belongs to a different substation.
+    """Split-action indices into the action set. Each index belongs to a different substation and is never the
+    unsplit action of its substation.
     """
 
     disconnections: tuple[int, ...]
     """Disconnection indices into ``disconnectable_branches``."""
+
+
+def get_split_action_groups(action_set: ActionSet) -> tuple[tuple[int, ...], ...]:
+    """Group the split actions of an action set by substation, leaving out the unsplit action of each substation.
+
+    The unsplit action puts every asset of a substation on one busbar. The genetic optimizer never samples it, so the
+    bruteforce optimizer leaves it out too and both search the same actions. A substation that is left out keeps its
+    starting topology.
+
+    Parameters
+    ----------
+    action_set : ActionSet
+        The action set whose actions are enumerated.
+
+    Returns
+    -------
+    tuple[tuple[int, ...], ...]
+        For each substation of the action set, the indices of its actions that are not the unsplit action. A
+        substation whose only action is the unsplit action gets an empty group.
+    """
+    unsplit_action_mask = np.asarray(action_set.unsplit_action_mask)
+    return tuple(
+        tuple(
+            action_index
+            for action_index in range(int(start), int(start) + int(count))
+            if not unsplit_action_mask[action_index]
+        )
+        for start, count in zip(
+            np.asarray(action_set.action_start_indices).tolist(),
+            np.asarray(action_set.n_actions_per_sub).tolist(),
+            strict=True,
+        )
+    )
 
 
 def count_workset_size(
@@ -41,7 +77,7 @@ def count_workset_size(
     Parameters
     ----------
     split_action_groups : Sequence[Sequence[int]]
-        Split-action indices grouped by substation.
+        Split-action indices grouped by substation, see ``get_split_action_groups``.
     max_num_splits : int
         Maximum number of simultaneously split substations.
     n_disconnectable_branches : int
@@ -54,6 +90,8 @@ def count_workset_size(
     int
         The exact total number of topology candidates the workset iterator will emit.
     """
+    # A substation without split actions is never split, so it is left out of the combinations
+    split_action_groups = tuple(action_group for action_group in split_action_groups if action_group)
     limited_num_splits = min(max_num_splits, len(split_action_groups))
     limited_num_disconnections = min(max_num_disconnections, n_disconnectable_branches)
     disconnection_factor = sum(comb(n_disconnectable_branches, n_disc) for n_disc in range(limited_num_disconnections + 1))
@@ -70,21 +108,18 @@ def count_workset_size(
 
 
 def iter_workset(
-    action_start_indices: Sequence[int],
-    n_actions_per_sub: Sequence[int],
+    split_action_groups: Sequence[Sequence[int]],
     max_num_splits: int,
     n_disconnectable_branches: int,
     max_num_disconnections: int,
 ) -> Iterator[WorksetEntry]:
-    """Yield topology candidates lazily from contiguous per-substation action blocks.
+    """Yield topology candidates lazily, at most one split action per substation.
 
     Parameters
     ----------
-    action_start_indices : Sequence[int]
-        Start index of each substation's contiguous action block in the flattened action set.
-    n_actions_per_sub : Sequence[int]
-        Number of actions available for each substation. The bruteforce path assumes every relevant
-        substation has at least one action.
+    split_action_groups : Sequence[Sequence[int]]
+        Split-action indices grouped by substation, see ``get_split_action_groups``. A substation with an empty
+        group is never split.
     max_num_splits : int
         Maximum number of simultaneously split substations.
     n_disconnectable_branches : int
@@ -97,10 +132,8 @@ def iter_workset(
     WorksetEntry
         The next lazily generated topology candidate.
     """
-    split_action_groups = tuple(
-        tuple(range(int(start), int(start) + int(count)))
-        for start, count in zip(action_start_indices, n_actions_per_sub, strict=True)
-    )
+    # A substation without split actions is never split, so it is left out of the combinations
+    split_action_groups = tuple(action_group for action_group in split_action_groups if action_group)
     limited_num_splits = min(max_num_splits, len(split_action_groups))
     limited_num_disconnections = min(max_num_disconnections, n_disconnectable_branches)
     disconnectable_indices = tuple(range(n_disconnectable_branches))

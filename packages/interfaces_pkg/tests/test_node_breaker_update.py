@@ -269,28 +269,30 @@ def test_merge_node_breaker_updates_raises_when_a_later_update_takes_all_changes
         merge_node_breaker_updates([local_action, disconnection])
 
 
-def test_get_topology_size_metrics_counts_only_the_busbar_disconnectors_as_switching_distance() -> None:
+def test_get_topology_size_metrics_counts_only_the_asset_busbar_disconnectors_as_switching_distance() -> None:
     update = NodeBreakerUpdate(
         switch_updates=pd.DataFrame(
             {
                 "grid_model_id": [
-                    "busbar-disconnector-1",
-                    "busbar-disconnector-2",
+                    "asset-busbar-disconnector-1",
+                    "asset-busbar-disconnector-2",
+                    "asset-breaker",
+                    "asset-disconnector",
+                    "coupler-busbar-disconnector",
                     "coupler-breaker",
                     "coupler-disconnector",
-                    "breaker",
-                    "asset-disconnector",
                 ],
-                "open": [True, False, True, True, True, True],
+                "open": [True, False, True, True, False, True, True],
                 "role": [
-                    SwitchRole.BUSBAR_DISCONNECTOR,
-                    SwitchRole.BUSBAR_DISCONNECTOR,
-                    SwitchRole.COUPLER_BREAKER,
-                    SwitchRole.COUPLER_DISCONNECTOR,
-                    SwitchRole.BREAKER,
-                    SwitchRole.ASSET_DISCONNECTOR,
+                    "asset_busbar_disconnector",
+                    "asset_busbar_disconnector",
+                    "asset_breaker",
+                    "asset_disconnector",
+                    "coupler_busbar_disconnector",
+                    "coupler_breaker",
+                    "coupler_disconnector",
                 ],
-                "metadata_index": [0, 0, 0, 0, 0, 0],
+                "metadata_index": [0, 0, 0, 0, 0, 0, 0],
             }
         ),
         pst_updates=_pst_updates(),

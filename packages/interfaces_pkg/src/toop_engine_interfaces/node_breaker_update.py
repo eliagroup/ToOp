@@ -261,9 +261,9 @@ def get_topology_size_metrics(update: NodeBreakerUpdate) -> dict[MetricType, int
 
     The metrics are keyed by their metric name, so a consumer can add them to the other metrics of a topology.
 
-    - ``switching_distance``: the switch changes that move an asset to another busbar, i.e. with the role busbar
-      disconnector. Coupler openings, breakers and asset disconnectors are not counted, they split a station or
-      disconnect an asset and have their own metrics.
+    - ``switching_distance``: the switch changes that move an asset to another busbar, i.e. with the role asset
+      busbar disconnector. The other asset switches disconnect an asset and the coupler switches split a station or
+      move a coupler, so they are not counted; disconnections and splits have their own metrics.
 
     Parameters
     ----------
@@ -275,4 +275,4 @@ def get_topology_size_metrics(update: NodeBreakerUpdate) -> dict[MetricType, int
     dict[MetricType, int]
         The metrics by name.
     """
-    return {"switching_distance": int((update.switch_updates["role"] == SwitchRole.BUSBAR_DISCONNECTOR).sum())}
+    return {"switching_distance": int((update.switch_updates["role"] == SwitchRole.ASSET_BUSBAR_DISCONNECTOR).sum())}

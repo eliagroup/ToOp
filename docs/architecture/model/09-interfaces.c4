@@ -205,8 +205,8 @@ model {
         link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.node_breaker_update 'node_breaker_update'
         description '
           A flat list of grid model switch ids with their new open/closed state
-          and their role (busbar disconnector, coupler breaker, coupler
-          disconnector, breaker or asset disconnector), plus the PSTs with
+          and their role (busbar disconnector, breaker or disconnector of an
+          asset bay or of a busbar coupler), plus the PSTs with
           the tap their phase tap changer is set to.
           Each change points to metadata: the local action,
           disconnection or PST setpoint of the action set it comes from, or a

@@ -28,9 +28,6 @@ class ImportResult(BaseModel):
     n_relevant_subs: NonNegativeInt = 0
     """The number of relevant substations"""
 
-    n_low_impedance_lines: NonNegativeInt = 0
-    """Deprecated. Retained for backward compatibility and always 0."""
-
     n_branch_across_switch: NonNegativeInt = 0
     """The number of branches across a switch that have been removed"""
 

@@ -206,7 +206,6 @@
     "import_result": {
         "data_folder": "/Users/leonardhilfrich/libraries/ToOp-3/packages/dc_solver_pkg/tests/files/test_grid_node_breaker",
         "n_relevant_subs": 2,
-        "n_low_impedance_lines": 0,
         "n_branch_across_switch": 0,
         "n_line_for_nminus1": 10,
         "n_line_for_relieve": 3,

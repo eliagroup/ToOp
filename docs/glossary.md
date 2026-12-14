@@ -274,9 +274,11 @@ open state and the PSTs whose phase tap changer is set to a tap. It can be appli
 also describe a topology that is not in the action set, e.g. one an operator edited by hand. ToOp sets no other tap
 changers.
 
-Every switch change also names the *role* of its switch in the station: a busbar disconnector (moves an asset to
-another busbar), a coupler breaker (opens a busbar coupler under load), a coupler disconnector (opens a busbar coupler
-only without current), or the breaker or asset disconnector of an asset bay.
+Every switch change also names the *role* of its switch in the station, by its bay and its place in that bay. In an
+asset bay: the asset busbar disconnector (moves the asset to another busbar), the asset breaker (disconnects the asset
+under load) and the asset disconnector (isolates the asset once its breaker is open). In a busbar coupler: the coupler
+busbar disconnector (moves the coupler to another busbar), the coupler breaker (opens the coupler under load) and the
+coupler disconnector (opens the coupler only without current).
 
 Every change points to a row of the *metadata*. The row says the *origin* of the change: a local action (the
 reassignment and coupler openings of one station), a disconnection or a PST setpoint of the action set, with its index

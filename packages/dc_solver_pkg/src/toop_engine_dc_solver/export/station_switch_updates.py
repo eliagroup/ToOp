@@ -254,7 +254,7 @@ def _get_branch_switch_diffs(
                         f"asset {changed_asset_connection.asset.grid_model_id}."
                     )
                 diff_switches.append(
-                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.BREAKER}
+                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.ASSET_BREAKER}
                 )
             continue
 
@@ -265,7 +265,7 @@ def _get_branch_switch_diffs(
                 {
                     "grid_model_id": switch_id,
                     "open": not bool(changed_switch_states[row]),
-                    "role": SwitchRole.BUSBAR_DISCONNECTOR,
+                    "role": SwitchRole.ASSET_BUSBAR_DISCONNECTOR,
                 }
             )
 
@@ -347,7 +347,7 @@ def _get_injection_switch_diffs(
                         f"asset {changed_asset_connection.asset.grid_model_id}."
                     )
                 diff_switches.append(
-                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.BREAKER}
+                    {"grid_model_id": asset_bay.breaker_grid_model_id, "open": True, "role": SwitchRole.ASSET_BREAKER}
                 )
             continue
 
@@ -358,7 +358,7 @@ def _get_injection_switch_diffs(
                 {
                     "grid_model_id": switch_id,
                     "open": not bool(changed_switch_states[row]),
-                    "role": SwitchRole.BUSBAR_DISCONNECTOR,
+                    "role": SwitchRole.ASSET_BUSBAR_DISCONNECTOR,
                 }
             )
 

@@ -9,17 +9,23 @@ import json
 import multiprocessing as mp
 from pathlib import Path
 
+import numpy as np
+import pypowsybl
 import pytest
 from omegaconf import DictConfig
+from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_dc_solver.jax.static_information_utils import update_static_information
 from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
+from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     PreprocessParameters,
     UcteImporterParameters,
 )
+from toop_engine_interfaces.stored_action_set import load_action_set, random_actions
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
     PipelineConfig,
+    apply_topology_and_save,
     get_paths,
     prepare_importer_parameters,
     run_pipeline,
@@ -414,3 +420,29 @@ def test_run_task_process_invalid_file_path_with_connection():
     error_result = parent_conn.recv()
     assert "error" in error_result
     assert "Optimization failed" in error_result["error"]
+
+
+def test_apply_topology_and_save_saves_base_grid_plus_exported_update_on_node_breaker_grid(
+    grid_folder: Path, tmp_path: Path
+) -> None:
+    grid_path = grid_folder / "complex_grid" / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    action_set = load_action_set(
+        grid_folder / "complex_grid" / PREPROCESSING_PATHS["action_set_file_path"],
+        grid_folder / "complex_grid" / PREPROCESSING_PATHS["action_set_diff_path"],
+    )
+    actions = sorted(random_actions(action_set=action_set, rng=np.random.default_rng(42), n_split_subs=2))
+    # Only one end of this branch is in a bus group, so the export opens one breaker instead of both line ends
+    disconnections = [12]
+    exported = get_node_breaker_updates_from_action_set(
+        action_set=action_set, actions=actions, disconnections=disconnections
+    )
+    expected_net = pypowsybl.network.load(grid_path)
+    expected_net.update_switches(
+        id=exported.switch_updates["grid_model_id"].tolist(), open=exported.switch_updates["open"].tolist()
+    )
+    save_path = tmp_path / "modified_network.xiidm"
+
+    apply_topology_and_save(grid_path, actions, disconnections, action_set, save_path)
+
+    saved_states = pypowsybl.network.load(save_path).get_switches(attributes=["open"])["open"].sort_index()
+    assert saved_states.equals(expected_net.get_switches(attributes=["open"])["open"].sort_index())

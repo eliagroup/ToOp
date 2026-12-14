@@ -31,7 +31,7 @@ from toop_engine_interfaces.asset_topology.applied_topology import AppliedStatio
 from toop_engine_interfaces.asset_topology.assets import BusbarCoupler
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetConnection, RuntimeBusGroup
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
-from toop_engine_interfaces.node_breaker_update import SwitchUpdateSchema
+from toop_engine_interfaces.node_breaker_update import NodeBreakerUpdate, PSTUpdateSchema, SwitchUpdateSchema
 
 logger = structlog.get_logger(__name__)
 
@@ -956,6 +956,54 @@ def apply_node_breaker_bus_groups(net: Network, stations: list[RuntimeBusGroup])
     switch_update_df.reset_index(inplace=True)
     switch_update_df.rename(columns={"id": "grid_model_id"}, inplace=True)
     return switch_update_df
+
+
+def apply_pst_updates(net: Network, pst_updates: pat.DataFrame[PSTUpdateSchema]) -> None:
+    """Set the taps of the phase tap changers of PSTs.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network to modify. Will be modified in-place.
+    pst_updates : pat.DataFrame[PSTUpdateSchema]
+        The PSTs to set and their absolute taps.
+
+    Raises
+    ------
+    ValueError
+        If a transformer has no phase tap changer. powsybl would only fail with a NullPointerException.
+    """
+    if pst_updates.empty:
+        return
+    phase_tap_changers = net.get_phase_tap_changers(attributes=[]).index
+    missing = sorted(set(pst_updates["grid_model_id"]) - set(phase_tap_changers))
+    if missing:
+        raise ValueError(f"Transformer {', '.join(missing)} has no phase tap changer")
+    net.update_phase_tap_changers(id=pst_updates["grid_model_id"].tolist(), tap=pst_updates["tap"].tolist())
+
+
+def apply_node_breaker_updates(net: Network, node_breaker_updates: NodeBreakerUpdate) -> None:
+    """Apply the switch changes and PST taps of a node-breaker update to a powsybl network.
+
+    The update does not need the action set, so it can realize any topology of a node-breaker grid. Its metadata does
+    not change what is applied.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network to modify. Will be modified in-place.
+    node_breaker_updates : NodeBreakerUpdate
+        The switches to open or close and the PSTs to set.
+
+    Raises
+    ------
+    ValueError
+        If a transformer has no phase tap changer.
+    """
+    switch_updates = node_breaker_updates.switch_updates
+    if not switch_updates.empty:
+        net.update_switches(id=switch_updates["grid_model_id"].tolist(), open=switch_updates["open"].tolist())
+    apply_pst_updates(net, node_breaker_updates.pst_updates)
 
 
 def is_node_breaker_grid(net: Network, relevant_voltage_level_id: Optional[str] = None) -> bool:

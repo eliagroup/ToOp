@@ -376,7 +376,11 @@ def _criterion_specific_params(criterion: str, threshold: float) -> ACOptimizerP
 
 
 def _single_action_topologies(n_actions: int = 10) -> list[Topology]:
-    """One DC topology per action index, the DC fitness ranking them by index."""
+    """One DC topology per split action, the DC fitness ranking them by index.
+
+    Action 0 is the unsplit action of the only relevant station. The DC optimizer never produces it, and the export
+    rejects it because it changes no switch, so it is left out.
+    """
     return [
         Topology(
             actions=[action_idx],
@@ -384,7 +388,7 @@ def _single_action_topologies(n_actions: int = 10) -> list[Topology]:
             pst_setpoints=None,
             metrics=Metrics(fitness=float(-(action_idx + 1)), extra_scores={}, worst_k_contingency_cases=[]),
         )
-        for action_idx in range(n_actions)
+        for action_idx in range(1, n_actions)
     ]
 
 

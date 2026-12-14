@@ -36,10 +36,11 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     get_current_branch_limits_for_powsybl,
 )
 from toop_engine_contingency_analysis.pypowsybl_limit_table import run_contingency_analysis_powsybl_violation_table
+from toop_engine_dc_solver.export.export import get_node_breaker_updates_from_action_set
 from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
 from toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl import (
     _get_bus_group_voltage_level_id,
-    apply_node_breaker_bus_groups,
+    apply_node_breaker_updates,
     apply_topology_bus_branch_bus_groups,
     is_node_breaker_grid,
 )
@@ -120,8 +121,33 @@ def get_islanding_contingency_ids(net: Network, nminus1_definition: Nminus1Defin
     return islanding_contingency_ids
 
 
+def _get_relevant_voltage_level_id(action_set: Optional[ActionSet]) -> Optional[str]:
+    """Return a voltage level id of the relevant bus groups, to detect whether they are node-breaker or bus-branch.
+
+    Parameters
+    ----------
+    action_set : Optional[ActionSet]
+        The action set whose starting bus groups are checked.
+
+    Returns
+    -------
+    Optional[str]
+        The voltage level id of the first starting bus group, or None if there is no action set or it has no bus groups.
+    """
+    if action_set is None:
+        return None
+
+    for bus_groups in (action_set.starting_bus_groups, action_set.simplified_starting_bus_groups):
+        if bus_groups:
+            return _get_bus_group_voltage_level_id(bus_groups[0])
+    return None
+
+
 def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> AdditionalActionInfo | None:
     """Apply actions to a powsybl network
+
+    On node-breaker grids, the actions are translated with the export, so the network gets exactly the switch changes
+    that are exported for them.
 
     Parameters
     ----------
@@ -136,8 +162,8 @@ def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> A
     Returns
     -------
     AdditionalActionInfo | None
-        Additional information about the action, either a DataFrame of switch updates or a RealizedTopology.
-        Returns None if no actions are provided.
+        Additional information about the action, the applied NodeBreakerUpdate on node-breaker grids or a
+        RealizedTopology on bus-branch grids. Returns None if no actions are provided.
     """
     if not len(actions):
         return None
@@ -146,10 +172,64 @@ def apply_topology(net: Network, actions: list[int], action_set: ActionSet) -> A
     relevant_voltage_level_id = stations[0].voltage_level_id if stations else None
 
     if is_node_breaker_grid(net, relevant_voltage_level_id):
-        additional_info = apply_node_breaker_bus_groups(net, stations)
-    else:
-        additional_info = apply_topology_bus_branch_bus_groups(net, stations)
+        node_breaker_updates = get_node_breaker_updates_from_action_set(action_set=action_set, actions=actions)
+        apply_node_breaker_updates(net, node_breaker_updates)
+        return node_breaker_updates
+    return apply_topology_bus_branch_bus_groups(net, stations)
 
+
+def apply_topology_changes(
+    net: Network,
+    action_set: Optional[ActionSet],
+    actions: list[int],
+    disconnections: list[int],
+    pst_setpoints: Optional[list[int]] = None,
+) -> AdditionalActionInfo | None:
+    """Apply a topology given in action set terms to a powsybl network.
+
+    On node-breaker grids, the whole topology is translated with the export into one node-breaker update and applied, so
+    the network holds exactly the exported switch and PST changes. If the export cannot represent a local action or a
+    disconnection as switch changes, it raises, so the topology is not validated as a different one. Bus-branch grids keep
+    realizing the bus groups, removing disconnected branches and setting the PST taps directly.
+
+    Parameters
+    ----------
+    net : Network
+        The powsybl network to modify. Will be modified in-place.
+    action_set : Optional[ActionSet]
+        The action set the indices refer to. Only needed if a change is requested.
+    actions : list[int]
+        Indices into the action set local_actions list.
+    disconnections : list[int]
+        Indices into the action set disconnectable_branches list.
+    pst_setpoints : Optional[list[int]]
+        Absolute PST taps in the order of the action set pst_ranges. If None or empty, the PST taps are not changed.
+
+    Returns
+    -------
+    AdditionalActionInfo | None
+        The applied NodeBreakerUpdate on node-breaker grids, the RealizedTopology of the actions on bus-branch grids, or
+        None if nothing was requested or a bus-branch topology has no actions.
+    """
+    if not len(actions) and not len(disconnections) and not pst_setpoints:
+        return None
+    assert action_set is not None, "Action set must be stored before applying topology changes"
+
+    if is_node_breaker_grid(net, _get_relevant_voltage_level_id(action_set)):
+        node_breaker_updates = get_node_breaker_updates_from_action_set(
+            action_set=action_set,
+            actions=actions,
+            disconnections=disconnections,
+            pst_setpoints=pst_setpoints,
+        )
+        apply_node_breaker_updates(net, node_breaker_updates)
+        return node_breaker_updates
+
+    additional_info = apply_topology(net, actions, action_set)
+    if len(disconnections):
+        apply_disconnections(net, disconnections, action_set)
+    if pst_setpoints:
+        apply_pst_setpoints(net, pst_setpoints, action_set)
     return additional_info
 
 
@@ -415,19 +495,6 @@ class PowsyblRunner(AbstractLoadflowRunner):
         self._variant_counter += 1
         return f"{self.variant_id}_runner_tmp_{self._variant_counter}"
 
-    def _get_relevant_voltage_level_id(self) -> Optional[str]:
-        """Return a representative relevant voltage-level id for topology-kind detection."""
-        if self.action_set is None:
-            return None
-
-        for stations in (
-            self.action_set.starting_bus_groups,
-            self.action_set.simplified_starting_bus_groups,
-        ):
-            if stations:
-                return _get_bus_group_voltage_level_id(stations[0])
-        return None
-
     @contextmanager
     def temp_grid(self) -> Iterator[Network]:
         """Yield the base grid with a temporary working variant selected.
@@ -445,7 +512,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
             The changes will be discarded after use.
         """
         assert self.net is not None, "Base grid must be loaded before using temporary variants"
-        if is_node_breaker_grid(self.net, relevant_voltage_level_id=self._get_relevant_voltage_level_id()):
+        if is_node_breaker_grid(self.net, relevant_voltage_level_id=_get_relevant_voltage_level_id(self.action_set)):
             temporary_variant_id = self._next_temporary_variant_id()
             self.net.clone_variant(self.variant_id, temporary_variant_id)
             self.net.set_working_variant(temporary_variant_id)
@@ -490,13 +557,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
         -------
         None
         """
-        self.last_action_info = None
-        if len(actions):
-            self.last_action_info = apply_topology(net, actions, self.action_set)
-        if len(disconnections):
-            apply_disconnections(net, disconnections, self.action_set)
-        if pst_setpoints is not None and len(pst_setpoints):
-            apply_pst_setpoints(net, pst_setpoints, self.action_set)
+        self.last_action_info = apply_topology_changes(net, self.action_set, actions, disconnections, pst_setpoints)
 
     def build_topology_network(
         self,
@@ -507,12 +568,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
         """Build a fresh network copy with the requested topology applied."""
         assert self.net is not None, "Base grid must be loaded before building a topology network"
         net = deepcopy(self.net)
-        if len(actions):
-            _ = apply_topology(net, actions, self.action_set)
-        if len(disconnections):
-            apply_disconnections(net, disconnections, self.action_set)
-        if pst_setpoints is not None and len(pst_setpoints):
-            apply_pst_setpoints(net, pst_setpoints, self.action_set)
+        _ = apply_topology_changes(net, self.action_set, actions, disconnections, pst_setpoints)
         return net
 
     @overrides
@@ -754,7 +810,7 @@ class PowsyblRunner(AbstractLoadflowRunner):
         Returns
         -------
         Optional[AdditionalActionInfo]
-            The additional action info, which is either a DataFrame of switch updates or a RealizedTopology.
-            If no action was run yet, None is returned.
+            The additional action info, which is the applied NodeBreakerUpdate on node-breaker grids or a
+            RealizedTopology on bus-branch grids. If no action was run yet, None is returned.
         """
         return self.last_action_info

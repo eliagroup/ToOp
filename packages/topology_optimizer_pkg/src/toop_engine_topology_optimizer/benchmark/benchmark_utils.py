@@ -46,12 +46,7 @@ from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
 )
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
     PowsyblRunner,
-)
-from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
-    apply_disconnections as powsybl_apply_disconnections,
-)
-from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
-    apply_topology as powsybl_apply_topology,
+    apply_topology_changes,
 )
 from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
@@ -497,9 +492,8 @@ def apply_topology_and_save(
         modified_net, _ = pandapower_apply_topology(net=base_net, actions=actions, action_set=action_set)
         modified_net = pandapower_apply_disconnections(modified_net, disconnections=disconnections, action_set=action_set)
     else:
-        # Powsybl version modifies in-place and returns AdditionalActionInfo
-        _ = powsybl_apply_topology(net=base_net, actions=actions, action_set=action_set)
-        powsybl_apply_disconnections(base_net, disconnections=disconnections, action_set=action_set)
+        # The powsybl version modifies in-place, on node-breaker grids with the same switch changes as the export
+        _ = apply_topology_changes(base_net, action_set, actions, disconnections)
         modified_net = base_net
 
     modified_net.save(save_path) if not is_pandapower_grid else modified_net.to_json(save_path)

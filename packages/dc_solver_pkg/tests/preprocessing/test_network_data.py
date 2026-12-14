@@ -49,13 +49,13 @@ def _assert_roundtrip_equal(original: object, loaded: object) -> None:
     assert original == loaded
 
 
-def test_extract_network_data(data_folder: str) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_extract_network_data(oberrhein_data_folder: str) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     network_data = extract_network_data_from_interface(backend)
     assert network_data is not None
 
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+    grid_file_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     net = pp.from_json(grid_file_path)
     n_branch = (
         net.line.in_service.sum()
@@ -103,22 +103,25 @@ def test_extract_network_data(data_folder: str) -> None:
     assert network_data.outaged_injection_mask.shape == (n_injection,)
 
 
-def test_load_save(network_data: NetworkData, tmp_path: str) -> None:
+def test_load_save(oberrhein_network_data: NetworkData, tmp_path: str) -> None:
     filename = os.path.join(tmp_path, "test.pkl")
-    save_network_data(filename, network_data)
+    save_network_data(filename, oberrhein_network_data)
     network_data_loaded = load_network_data(filename)
-    for key in network_data.__dict__.keys():
-        assert type(getattr(network_data, key)) is type(getattr(network_data_loaded, key)), (
+    for key in oberrhein_network_data.__dict__.keys():
+        assert type(getattr(oberrhein_network_data, key)) is type(getattr(network_data_loaded, key)), (
             f"type of {key} differs between save and load"
         )
-        _assert_roundtrip_equal(getattr(network_data, key), getattr(network_data_loaded, key))
+        _assert_roundtrip_equal(getattr(oberrhein_network_data, key), getattr(network_data_loaded, key))
 
 
-def test_get_relevant_stations(network_data_preprocessed: NetworkData) -> None:
-    rel_stations = get_relevant_stations(network_data_preprocessed)
-    assert len(rel_stations) == len(network_data_preprocessed.relevant_nodes)
+def test_get_relevant_stations(oberrhein_network_data_preprocessed: NetworkData) -> None:
+    rel_stations = get_relevant_stations(oberrhein_network_data_preprocessed)
+    assert len(rel_stations) == len(oberrhein_network_data_preprocessed.relevant_nodes)
     for station in rel_stations:
-        assert network_data_preprocessed.node_ids.index(station.bus_group_id) in network_data_preprocessed.relevant_nodes
+        assert (
+            oberrhein_network_data_preprocessed.node_ids.index(station.bus_group_id)
+            in oberrhein_network_data_preprocessed.relevant_nodes
+        )
 
 
 def test_get_relevant_stations_requires_runtime_stations_when_master_asset_topology_exists(

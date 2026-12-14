@@ -100,6 +100,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
 )
 from toop_engine_interfaces.network_masks import create_default_network_masks
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition, load_nminus1_definition, save_nminus1_definition
+from toop_engine_interfaces.types import OperationalLimit
 
 
 def compress_bz2(source_file: str) -> None:
@@ -926,6 +927,59 @@ def case300_pandapower(folder: Path) -> None:
     np.random.seed(0)
     random_topology_info(folder)
     save_lf_params_to_fs({}, DirFileSystem(folder), Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
+
+
+def case14_powsybl(folder: Path) -> None:
+    """The IEEE 14 bus case as a powsybl bus-branch grid, with a busbar B in every station, for basic tests
+
+    Every line and transformer gets a permanent current limit equal to its N-0 AC current, so the grid is loaded to
+    100 % in N-0 and overloaded in N-1. The artificial limits are added as the importer would. All lines are
+    disconnectable. The AC loadflow of the L1-2-1 outage does not converge.
+    """
+    net = pypowsybl.network.create_ieee14()
+    create_busbar_b_in_ieee(net)
+    pypowsybl.loadflow.run_ac(net, get_cgmes_distributed_slack_parameters())
+    branch_currents = pd.concat([net.get_lines()["i1"], net.get_2_windings_transformers()["i1"]])
+    limits = pd.DataFrame(
+        {
+            "element_id": branch_currents.index,
+            "side": "ONE",
+            "name": OperationalLimit.PERMANENT.value,
+            "type": "CURRENT",
+            "value": branch_currents.to_numpy(),
+            "acceptable_duration": -1,
+        },
+        index=pd.Index(branch_currents.index, name="element_id"),
+    )
+    net.create_operational_limits(limits)
+    grid_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    grid_path.parent.mkdir(parents=True, exist_ok=True)
+    net.save(grid_path)
+
+    masks_path = folder / PREPROCESSING_PATHS["masks_path"]
+    masks_path.mkdir(parents=True, exist_ok=True)
+    # The backend orders the buses as the saved grid loads them, so the mask is built against the reloaded grid.
+    bus_ids = pypowsybl.network.load(grid_path).get_buses().index
+    relevant_node_mask = np.asarray(bus_ids.isin(["VL2_0", "VL4_0", "VL5_0", "VL6_0", "VL9_0"]), dtype=bool)
+    np.save(masks_path / NETWORK_MASK_NAMES["relevant_subs"], relevant_node_mask)
+
+    line_mask = np.ones(len(net.get_lines()), dtype=bool)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_for_nminus1"], line_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_for_relieve"], line_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["line_disconnectable"], line_mask)
+    trafo_mask = np.ones(len(net.get_2_windings_transformers()), dtype=bool)
+    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_nminus1"], trafo_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["trafo_for_relieve"], trafo_mask)
+    np.save(masks_path / NETWORK_MASK_NAMES["generator_for_nminus1"], np.ones(len(net.get_generators()), dtype=bool))
+
+    extract_bus_group_info_powsybl(net, folder)
+    save_lf_params_to_fs(
+        get_cgmes_distributed_slack_parameters(),
+        DirFileSystem(folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
+    )
+    save_nminus1_definition_from_masks(folder)
+    save_artificial_limits(folder)
 
 
 def case300_powsybl(folder: Path, first_fifty_bus_groups: bool = True) -> None:

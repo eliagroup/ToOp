@@ -58,8 +58,8 @@ from toop_engine_interfaces.nminus1_definition import GridElement
 from toop_engine_interfaces.stored_action_set import ActionSet
 
 
-def test_apply_topology_unsplit(data_folder: str) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_apply_topology_unsplit(oberrhein_data_folder: str) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     net = backend.net
     pp.rundcpp(net)
@@ -85,9 +85,9 @@ def test_apply_topology_unsplit(data_folder: str) -> None:
         apply_topology(net, [99999999], action_set)
 
 
-def test_apply_topology_uses_runtime_bus_groups_directly(data_folder: str) -> None:
+def test_apply_topology_uses_runtime_bus_groups_directly(oberrhein_data_folder: str) -> None:
     """Verify that pandapower topology application uses runtime stations directly."""
-    filesystem_dir = DirFileSystem(str(data_folder))
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     network_data = preprocess(backend)
     action_set = extract_action_set(network_data)
@@ -101,8 +101,8 @@ def test_apply_topology_uses_runtime_bus_groups_directly(data_folder: str) -> No
     assert realized_topology.master_data is None
 
 
-def test_apply_disconnections(data_folder: str) -> None:
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+def test_apply_disconnections(oberrhein_data_folder: str) -> None:
+    grid_file_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     net = pp.from_json(grid_file_path)
 
     action_set = ActionSet.model_construct(
@@ -130,8 +130,8 @@ def test_apply_disconnections(data_folder: str) -> None:
 @pytest.mark.skip(
     reason="known issue: trafo3w sides (hv/mv/lv) in monitored elements unique_id (e.g. 12%%trafo3w_lv), causing incorrect/duplicated results"
 )
-def test_compute_n_1_dc(data_folder: str, init_ray) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_compute_n_1_dc(oberrhein_data_folder: str, init_ray) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     network_data = preprocess(backend)
     static_information = convert_to_jax(network_data)
@@ -155,7 +155,7 @@ def test_compute_n_1_dc(data_folder: str, init_ray) -> None:
     n_1_solver = np.abs(n_1_solver)[0, 0]
     assert np.all(success)
 
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+    grid_file_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     runner = PandapowerRunner()
     runner.load_base_grid(grid_file_path)
     action_set = extract_action_set(network_data)
@@ -185,7 +185,7 @@ def test_compute_n_1_dc(data_folder: str, init_ray) -> None:
     )
     assert np.allclose(n_0_single, n_0)
 
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+    grid_file_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     # Test parallelization
     runner = PandapowerRunner(n_processes=2)
     runner.load_base_grid(grid_file_path)
@@ -318,13 +318,13 @@ def test_compute_n_1_dc(data_folder: str, init_ray) -> None:
 @pytest.mark.skip(
     reason="known issue: trafo3w sides (hv/mv/lv) in monitored elements unique_id (e.g. 12%%trafo3w_lv), causing incorrect/duplicated results"
 )
-def test_compute_n_1_ac(data_folder: str, init_ray) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_compute_n_1_ac(oberrhein_data_folder: str, init_ray) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     backend.net
     network_data = preprocess(backend)
 
-    grid_file_path = Path(data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+    grid_file_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     runner = PandapowerRunner()
     runner.load_base_grid(grid_file_path)
     runner.store_action_set(extract_action_set(network_data))
@@ -408,24 +408,24 @@ def test_compute_n_1_ac(data_folder: str, init_ray) -> None:
 @pytest.mark.xdist_group("ray")
 @pytest.mark.xdist_group("performance")
 @pytest.mark.timeout(600)
-def test_runner_matches_split_loadflows(preprocessed_data_folder: str) -> None:
-    data_path = Path(preprocessed_data_folder)
+def test_runner_matches_split_loadflows(oberrhein_preprocessed_data_folder: str) -> None:
+    data_path = Path(oberrhein_preprocessed_data_folder)
     network_data = load_network_data(data_path / "network_data.pkl")
     action_set = extract_action_set(network_data)
-    grid_file_path = Path(preprocessed_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
+    grid_file_path = Path(oberrhein_preprocessed_data_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
     runner = PandapowerRunner(n_processes=8)
     runner.load_base_grid(grid_file_path)
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(extract_nminus1_definition(network_data))
     static_information = load_static_information(
-        preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
+        oberrhein_preprocessed_data_folder / PREPROCESSING_PATHS["static_information_file_path"]
     )
     static_information = replace(
         static_information,
         solver_config=replace(static_information.solver_config, batch_size_bsdf=1),
     )
     post_process_file_path = (
-        preprocessed_data_folder
+        oberrhein_preprocessed_data_folder
         / POSTPROCESSING_PATHS["dc_optimizer_snapshots_path"]
         / OUTPUT_FILE_NAMES["multiple_topologies"]
     )
@@ -487,11 +487,11 @@ def test_runner_matches_split_loadflows(preprocessed_data_folder: str) -> None:
                 )
 
 
-def test_compute_cross_coupler_flows(preprocessed_data_folder: str, init_ray) -> None:
-    filesystem_dir = DirFileSystem(str(preprocessed_data_folder))
+def test_compute_cross_coupler_flows(oberrhein_preprocessed_data_folder: str, init_ray) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_preprocessed_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     net = backend.net
-    data_path = Path(preprocessed_data_folder)
+    data_path = Path(oberrhein_preprocessed_data_folder)
     network_data = load_network_data(data_path / "network_data.pkl")
     action_set = extract_action_set(network_data)
     post_process_file_path = (

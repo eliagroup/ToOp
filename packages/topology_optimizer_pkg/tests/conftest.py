@@ -29,12 +29,10 @@ from pypowsybl.network import Network
 from sqlmodel import Session, select
 from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import LongRunningKafkaConsumer
 from toop_engine_dc_solver.example_grids import (
-    case14_pandapower,
+    case14_powsybl,
     case30_with_psts_powsybl,
     case57_data_powsybl,
-    case57_non_converging,
     complex_grid_battery_hvdc_svc_3w_trafo_data_folder,
-    oberrhein_data,
     three_node_pst_example_folder_powsybl,
 )
 from toop_engine_dc_solver.jax.types import ActionSet, StaticInformation
@@ -245,23 +243,17 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     def initialize_grid_dirs(target_path: Path) -> Path:
         target_path.mkdir(exist_ok=True)
 
-        oberrhein_path = target_path / "oberrhein"
-        if not oberrhein_path.exists():
-            oberrhein_data(oberrhein_path)
-            filesystem_dir = DirFileSystem(str(oberrhein_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
-
         case14_path = target_path / "case14"
         if not case14_path.exists():
-            case14_pandapower(case14_path)
+            case14_powsybl(case14_path)
             filesystem_dir = DirFileSystem(str(case14_path))
-            load_grid(filesystem_dir, pandapower=True, lf_params={})
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         case57_path = target_path / "case57"
         if not case57_path.exists():
             case57_data_powsybl(case57_path)
             filesystem_dir = DirFileSystem(str(case57_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=get_cgmes_distributed_slack_parameters())
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         complex_grid_path = target_path / "complex_grid"
         if not complex_grid_path.exists():
@@ -274,7 +266,7 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
         if not case30_path.exists():
             case30_with_psts_powsybl(case30_path)
             filesystem_dir = DirFileSystem(str(case30_path))
-            load_grid(filesystem_dir, pandapower=False, lf_params=get_cgmes_distributed_slack_parameters())
+            load_grid(filesystem_dir, lf_params=get_cgmes_distributed_slack_parameters())
 
         return target_path
 
@@ -282,6 +274,35 @@ def _grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     target_path = initialize_grid_dirs(data_path)
 
     return target_path
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The preprocessed complex grid, with an AC grid file whose loadflow does not converge but whose DC loadflow does.
+
+    The importer and the DC preprocessing run on the converging grid. Afterwards, every load is scaled by five in the
+    stored grid file, so the AC loadflows of the AC optimizer fail while the DC loadflow still converges.
+    """
+    grid_path = tmp_path_factory.mktemp("complex_grid_non_converging") / "complex_grid_non_converging"
+    complex_grid_battery_hvdc_svc_3w_trafo_data_folder(grid_path, linear_pst=np.array([True, False, True]))
+
+    grid_file_path = grid_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    net = pypowsybl.network.load(str(grid_file_path))
+    loads = net.get_loads()
+    net.update_loads(id=loads.index, p0=loads.p0 * 5, q0=loads.q0 * 5)
+    lf_params = get_cgmes_distributed_slack_parameters()
+    assert pypowsybl.loadflow.run_ac(net, lf_params)[0].status != pypowsybl.loadflow.ComponentStatus.CONVERGED
+    assert pypowsybl.loadflow.run_dc(net, lf_params)[0].status == pypowsybl.loadflow.ComponentStatus.CONVERGED
+    net.save(grid_file_path)
+    return grid_path
+
+
+@pytest.fixture(scope="function")
+def complex_grid_non_converging_path(_complex_grid_non_converging_path: Path, tmp_path: Path) -> Path:
+    """Per-test copy of the non-converging complex grid folder."""
+    grid_path = tmp_path / _complex_grid_non_converging_path.name
+    shutil.copytree(_complex_grid_non_converging_path, grid_path)
+    return grid_path
 
 
 @pytest.fixture(scope="function")
@@ -302,28 +323,8 @@ def grid_folder(_grid_folder: Path, tmp_path: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
-def _case57_non_converging_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Path to the case57 non-converging grid file"""
-    tmp_path = tmp_path_factory.mktemp("case57_non_converging")
-
-    # case57_non_converging saves the pandapower loadflow parameters itself
-    case57_non_converging(tmp_path)
-
-    filesystem_dir = DirFileSystem(str(tmp_path))
-    load_grid(filesystem_dir, pandapower=True, lf_params={})
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def case57_non_converging_path(_case57_non_converging_path: Path, tmp_path: Path) -> Path:
-    """Path to a per-test copy of the case57 non-converging grid file directory."""
-    shutil.copytree(_case57_non_converging_path, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="session")
 def static_information_file(_grid_folder: Path) -> Path:
-    return _grid_folder / "oberrhein" / PREPROCESSING_PATHS["static_information_file_path"]
+    return _grid_folder / "case14" / PREPROCESSING_PATHS["static_information_file_path"]
 
 
 @pytest.fixture(scope="session")
@@ -432,18 +433,11 @@ def build_dc_config(base_path: str, static_info_file: Path) -> DictConfig:
     )
 
 
-@pytest.fixture(scope="session", params=["oberrhein", "complex_grid"])
-def dc_config(
-    request, static_information_file: Path, static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory
-) -> DictConfig:
+@pytest.fixture(scope="session")
+def dc_config(static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
     """ToOp configuration to test the optimiser."""
-    if request.param == "oberrhein":
-        static_info_file = static_information_file
-    else:
-        static_info_file = static_information_file_complex
-
     base_path = str(tmp_path_factory.mktemp("base"))
-    return build_dc_config(base_path, static_info_file)
+    return build_dc_config(base_path, static_information_file_complex)
 
 
 def build_ac_config() -> DictConfig:

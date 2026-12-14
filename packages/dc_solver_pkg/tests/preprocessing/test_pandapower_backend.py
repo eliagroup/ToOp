@@ -24,8 +24,8 @@ from toop_engine_interfaces.folder_structure import (
 )
 
 
-def test_pandapower_backend(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_pandapower_backend(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
 
     assert backend.net is not None
@@ -84,9 +84,9 @@ def test_pandapower_backend(data_folder: Path) -> None:
     assert backend.get_runtime_asset_topology() is not None
 
 
-def test_get_asset_topology_runtime_stations(data_folder: Path) -> None:
+def test_get_asset_topology_runtime_stations(oberrhein_data_folder: Path) -> None:
     """Verify that the pandapower backend exposes a runtime asset-topology wrapper."""
-    filesystem_dir = DirFileSystem(str(data_folder))
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
 
     runtime_topology = backend.get_runtime_asset_topology()
@@ -100,8 +100,8 @@ def test_get_asset_topology_runtime_stations(data_folder: Path) -> None:
     assert len(network_data.asset_topology.bus_groups) == len(runtime_topology.bus_groups)
 
 
-def test_mw_injections(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_mw_injections(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     net = backend.net
     pp.rundcpp(net)
@@ -130,8 +130,8 @@ def test_mw_injections(data_folder: Path) -> None:
         assert np.isclose(inj_mw, ref_p)
 
 
-def test_multi_timestep(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_multi_timestep(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
     mw_injections_net = backend.get_mw_injections()
     injection_types = np.array(backend.get_injection_types())
@@ -152,12 +152,12 @@ def test_multi_timestep(data_folder: Path) -> None:
         backend.net.dcline.p_mw.values[backend.net.dcline.in_service.values],
     )
 
-    chronics_path = Path(data_folder) / PREPROCESSING_PATHS["chronics_path"]
+    chronics_path = Path(oberrhein_data_folder) / PREPROCESSING_PATHS["chronics_path"]
     load_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["load_p"])
     gen_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["gen_p"])
     sgen_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["sgen_p"])
     dcline_p = np.load(chronics_path / "0000" / CHRONICS_FILE_NAMES["dcline_p"])
-    filesystem_dir = DirFileSystem(str(data_folder))
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir, chronics_id=0, chronics_slice=None)
     mw_injections = backend.get_mw_injections()
     assert mw_injections.shape == (load_p.shape[0], len(injection_types))
@@ -188,7 +188,7 @@ def test_multi_timestep(data_folder: Path) -> None:
     assert np.allclose(mw_injections[0], mw_injections_net[0])
 
     # Test with a slice
-    filesystem_dir = DirFileSystem(str(data_folder))
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir, chronics_id=0, chronics_slice=slice(0, 5))
     mw_injections_slice = backend.get_mw_injections()
 
@@ -196,8 +196,8 @@ def test_multi_timestep(data_folder: Path) -> None:
     assert np.array_equal(mw_injections_slice, mw_injections[:5])
 
 
-def test_globally_unique_ids(data_folder: Path) -> None:
-    filesystem_dir = DirFileSystem(str(data_folder))
+def test_globally_unique_ids(oberrhein_data_folder: Path) -> None:
+    filesystem_dir = DirFileSystem(str(oberrhein_data_folder))
     backend = PandaPowerBackend(filesystem_dir)
 
     assert len(backend.get_branch_ids()) == len(set(backend.get_branch_ids())), (

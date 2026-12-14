@@ -15,10 +15,6 @@ string values and serialize as plain strings in Pydantic.
 from enum import StrEnum
 
 
-def _values(e: type[StrEnum]) -> tuple[str, ...]:
-    return tuple(m.value for m in e)
-
-
 class SppsConditionType(StrEnum):
     """``condition_type`` in :class:`toop_engine_interfaces.nminus1_definition.Condition`."""
 
@@ -58,13 +54,6 @@ class SppsMeasureType(StrEnum):
     SWITCHING_STATE = "switching_state"
 
 
-class SppsPowerFlowFailurePolicy(StrEnum):
-    """In-loop power-flow error handling for :func:`run_spps` and contingency config."""
-
-    RAISE = "raise"
-    KEEP_PREVIOUS = "keep_previous"
-
-
 class SppsSwitchActionTarget(StrEnum):
     """Lowercase wire values for switch ``switching_state`` (``measure_value`` strings)."""
 
@@ -96,12 +85,3 @@ class SppsConditionMode(StrEnum):
 
     CON = "CON"
     """Evaluate the condition after the contingency has been applied."""
-
-
-# For Pandera ``isin=`` and similar (stable order)
-SPPS_CONDITION_TYPE_VALUES: tuple[str, ...] = _values(SppsConditionType)
-SPPS_CONDITION_CHECK_TYPE_VALUES: tuple[str, ...] = _values(SppsConditionCheckType)
-SPPS_CONDITION_SIDE_VALUES: tuple[str, ...] = _values(SppsConditionSide)
-SPPS_CONDITION_LOGIC_VALUES: tuple[str, ...] = _values(SppsConditionLogic)
-SPPS_CONDITION_MODE_VALUES: tuple[str, ...] = _values(SppsConditionMode)
-SPPS_MEASURE_TYPE_VALUES: tuple[str, ...] = _values(SppsMeasureType)

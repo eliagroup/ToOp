@@ -224,37 +224,6 @@ def flatten_node_ids(node_ids: Iterable[int | Iterable[int]]) -> Iterator[int]:
             yield from node_id
 
 
-# TODO: add test
-def set_substation_id(
-    graph: nx.Graph,
-    network_graph_data: NetworkGraphData,
-) -> None:
-    """Set the substation id in the NetworkGraphData model.
-
-    The substation id is set in the nodes DataFrame if the substaion_id is not already set.
-
-    Parameters
-    ----------
-    graph : nx.Graph
-        The NetworkX graph.
-        Note: The graph is modified in place.
-    network_graph_data : NetworkGraphData
-        The NetworkGraphData model.
-    """
-    if all(network_graph_data.nodes["substation_id"].unique() == ""):
-        found_list = []
-        for node in network_graph_data.nodes.index:
-            if node in found_list:
-                continue
-            substation = list((get_all_node_paths_of_a_station_from_a_node(graph=graph, node_id=node)).keys())
-
-            found_list += substation
-            network_graph_data.nodes.loc[substation, "substation_id"] = network_graph_data.nodes.loc[node, "grid_model_id"]
-
-        substation_id_dict = network_graph_data.nodes[["substation_id"]].to_dict(orient="index")
-        nx.set_node_attributes(graph, substation_id_dict)
-
-
 def multi_weight_function(weight_list: list[str], weight_multiplier: Optional[dict[str, float]] = None) -> Callable:
     """Create a multi weight function for the NetworkGraphData model.
 

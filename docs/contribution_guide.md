@@ -221,20 +221,20 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   ```python
   @pytest.fixture(scope="session")
-  def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-      tmp_path = tmp_path_factory.mktemp("case14")
-      case14_powsybl(tmp_path)
-      return tmp_path
+  def _powsybl_case57_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+      temp_dir = tmp_path_factory.mktemp("powsybl_case57")
+      case57_data_powsybl(temp_dir)
+      return temp_dir
 
 
   @pytest.fixture
-  def case14_data_folder(_case14_data_folder: Path, tmp_path: Path) -> Path:
-      shutil.copytree(_case14_data_folder, tmp_path, dirs_exist_ok=True)
+  def powsybl_case57_folder(_powsybl_case57_folder: Path, tmp_path: Path) -> Path:
+      shutil.copytree(_powsybl_case57_folder, tmp_path, dirs_exist_ok=True)
       return tmp_path
   ```
 
 - **Smallest grid that shows the behaviour.** Use case14 or a synthetic network before case57, Oberrhein or real UCTE/CGMES data.
-- Fixture names describe content (`case14_data_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
+- Fixture names describe content (`powsybl_case57_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
 
 ### Cost tiers and the development loop
 

@@ -372,46 +372,6 @@ class SwitchResultsSchema(pa.DataFrameModel):
     """
 
 
-class SwitchElementMappingSchema(pa.DataFrameModel):
-    """Schema for mapping switches to connected elements.
-
-    This table defines which elements are electrically connected to each switch.
-    It is used to aggregate branch flows and node injections when computing
-    switch-level results.
-
-    The mapping includes both:
-    - branch-like elements (lines, trafos, impedances, etc.)
-    - buses
-
-    If no switches are mapped, this is an empty DataFrame.
-    """
-
-    switch_id: Series[int] = pa.Field(nullable=False)
-    """The integer index of the switch.
-
-    This identifies the switch for which connected elements are collected and
-    used in result aggregation.
-    """
-
-    element: Series[str] = pa.Field(nullable=False)
-    """The globally unique identifier of the connected element.
-
-    This can represent either:
-    - a branch-like element (e.g. "12__line", "5__trafo")
-    - a bus (e.g. "3__bus")
-    """
-
-    side: Series[float] = pa.Field(nullable=True)
-    """The side of the branch element.
-
-    - For branch-like elements:
-        Indicates the terminal of the element connected to the bus
-        (e.g. BranchSide.ONE, BranchSide.TWO, BranchSide.THREE).
-    - For bus entries:
-        This value is NaN, since buses do not have sides.
-    """
-
-
 class RegulatingElementResultSchema(pa.DataFrameModel):
     """A schema for the regulating elements.
 

@@ -129,12 +129,6 @@ def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path
 
 
-@pytest.fixture(scope="function")
-def case14_data_folder(_case14_data_folder: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_case14_data_folder, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
 @pytest.fixture(scope="session")
 def case14_topologies() -> np.ndarray:
     file_path = Path(__file__).parent.parent / "data" / "14_bus" / "batch_0_0.hdf5"

@@ -13,7 +13,6 @@ import pypowsybl
 import pytest
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.network import Network
-from toop_engine_grid_helpers.powsybl.example_grids import create_complex_grid_battery_hvdc_svc_3w_trafo, create_lu_ucte_grid
 from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_importer.pypowsybl_import.relevant_stations import get_switchable_buses
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
@@ -49,9 +48,10 @@ def test_create_default_network_masks():
     assert isinstance(masks.switch_for_relieve, np.ndarray)
 
 
-def test_get_mask_for_area_codes_ors_the_voltage_level_columns_when_codes_mixed() -> None:
-    network = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    network.merge(create_lu_ucte_grid())
+def test_get_mask_for_area_codes_ors_the_voltage_level_columns_when_codes_mixed(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
+    network = complex_grid_merged_with_lu_ucte
     lines = network.get_lines(attributes=["voltage_level1_id", "voltage_level2_id"])
     lu_lines = lines.index.str.startswith("1")
 

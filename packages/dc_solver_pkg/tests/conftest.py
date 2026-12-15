@@ -97,6 +97,8 @@ from toop_engine_grid_helpers.pandapower.pandapower_id_helpers import table_id
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     case14_matching_asset_topo_powsybl,
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
     get_cgmes_distributed_slack_parameters,
@@ -1401,3 +1403,17 @@ def default_nodal_inj_start_options(static_information: StaticInformation):
         previous_results=NodalInjOptimResults(pst_tap_idx=jnp.zeros((batch_size, n_timesteps, n_pst), dtype=jnp.float32)),
         precision_percent=jnp.array(1.0),
     )
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_merged_with_lu_ucte() -> Network:
+    """The complex node-breaker grid merged with the bus-breaker LU UCTE grid, built once per session."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    return net
+
+
+@pytest.fixture
+def complex_grid_merged_with_lu_ucte(_complex_grid_merged_with_lu_ucte: Network) -> Network:
+    """A copy of the complex grid merged with the LU UCTE grid, whose X-nodes pair with its LU boundary lines."""
+    return deepcopy(_complex_grid_merged_with_lu_ucte)

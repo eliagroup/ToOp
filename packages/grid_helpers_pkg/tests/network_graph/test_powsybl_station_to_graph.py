@@ -30,7 +30,6 @@ from toop_engine_grid_helpers.network_graph.graph_to_asset_topo import (
 from toop_engine_grid_helpers.network_graph.network_graph_helper_functions import add_suffix_to_duplicated_grid_model_id
 from toop_engine_grid_helpers.powsybl.example_grids import (
     create_complex_grid_battery_hvdc_svc_3w_trafo,
-    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _build_runtime_switching_state,
@@ -1041,10 +1040,11 @@ def test_create_complex_grid_battery_hvdc_svc_3w_trafo_asset_topo():
         )
 
 
-def test_get_master_asset_topology_reads_node_and_bus_breaker_stations_when_grid_mixed(tmp_path: Path) -> None:
+def test_get_master_asset_topology_reads_node_and_bus_breaker_stations_when_grid_mixed(
+    tmp_path: Path, complex_grid_merged_with_lu_ucte: Network
+) -> None:
     """Node-breaker voltage levels are read from their switch graph, bus-breaker ones from their bus-breaker buses."""
-    network = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    network.merge(create_lu_ucte_grid())
+    network = complex_grid_merged_with_lu_ucte
     buses = network.get_buses(attributes=["voltage_level_id"])
     masks = powsybl_masks.create_default_network_masks(network)
     masks = replace(masks, relevant_subs=buses["voltage_level_id"].isin(["VL_HV_gen", "1MITTE1"]).to_numpy())

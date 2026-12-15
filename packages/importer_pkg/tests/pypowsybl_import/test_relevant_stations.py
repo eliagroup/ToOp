@@ -51,10 +51,11 @@ def test_get_switchable_buses_returns_nothing_when_bus_breaker_station_has_no_sw
     assert get_switchable_buses(lu_grid, ["1"]) == []
 
 
-def test_get_switchable_buses_returns_only_lu_station_when_grids_are_merged(lu_grid: Network) -> None:
+def test_get_switchable_buses_returns_only_lu_station_when_grids_are_merged(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
     """In a merged grid, node-breaker and bus-breaker voltage levels are read side by side."""
-    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    net.merge(lu_grid)
+    net = complex_grid_merged_with_lu_ucte
     node_breaker_only = get_switchable_buses(create_complex_grid_battery_hvdc_svc_3w_trafo(), [""])
 
     assert get_switchable_buses(net, ["LU"]) == ["1MITTE1_0"]

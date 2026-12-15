@@ -879,15 +879,17 @@ def test_get_bus_breaker_master_asset_topology_connects_assets_only_to_their_bus
 @pytest.mark.parametrize("merged_with_node_breaker_grid", [False, True], ids=["ucte", "merged"])
 def test_materialize_runtime_bus_groups_sets_bus_ids_of_bus_breaker_busbars_when_coupler_opens(
     merged_with_node_breaker_grid: bool,
+    request: pytest.FixtureRequest,
 ) -> None:
     """The busbars of a bus-breaker voltage level are bus-breaker buses; their bus ids follow the coupler state.
 
     This holds when the grid also has node-breaker voltage levels with busbar sections.
     """
-    network = create_lu_ucte_grid()
-    if merged_with_node_breaker_grid:
-        network = create_complex_grid_battery_hvdc_svc_3w_trafo()
-        network.merge(create_lu_ucte_grid())
+    network = (
+        request.getfixturevalue("complex_grid_merged_with_lu_ucte")
+        if merged_with_node_breaker_grid
+        else create_lu_ucte_grid()
+    )
     master_data = get_bus_breaker_master_asset_topology(network, network.get_buses().index == "1MITTE1_0", topology_id="lu")
 
     (coupled,) = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)

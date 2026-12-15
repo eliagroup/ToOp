@@ -22,11 +22,8 @@ import jax
 import pypowsybl
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
+from pypowsybl.network import Network
 from sqlmodel import Session, select
-from toop_engine_grid_helpers.powsybl.example_grids import (
-    create_complex_grid_battery_hvdc_svc_3w_trafo,
-    create_lu_ucte_grid,
-)
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
@@ -180,11 +177,10 @@ def _run_ac(data_folder: Path, dc_topologies: list[Topology], loadflow_folder: P
 
 
 @pytest.fixture(scope="module")
-def mixed_grid_run(tmp_path_factory: pytest.TempPathFactory) -> MixedGridRun:
+def mixed_grid_run(tmp_path_factory: pytest.TempPathFactory, _complex_grid_merged_with_lu_ucte: Network) -> MixedGridRun:
     """Import the mixed grid with LU as control (UCTE code "1"), view and N-1 area (ISO code), then run DC and AC."""
     base_path = tmp_path_factory.mktemp("mixed_grid_end_to_end")
-    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    net.merge(create_lu_ucte_grid())
+    net = _complex_grid_merged_with_lu_ucte
     input_grid = base_path / "mixed_grid.xiidm"
     net.save(input_grid)
     substations = net.get_substations(attributes=["country"])

@@ -13,6 +13,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pypowsybl
 import pytest
+from pypowsybl.network import Network
 from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     BranchModel,
     _build_pst_group_labels,
@@ -27,8 +28,6 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_trafos,
 )
 from toop_engine_grid_helpers.powsybl.example_grids import (
-    create_complex_grid_battery_hvdc_svc_3w_trafo,
-    create_lu_ucte_grid,
     grouped_pst_grid_example,
     parallel_pst_example,
 )
@@ -221,10 +220,11 @@ def test_get_tie_lines_hybrid_names_ucte_tie_lines_by_id_when_no_cgmes_part(ucte
     assert np.array_equal(tie_lines["name"].values, net.get_tie_lines().index.values)
 
 
-def test_get_tie_lines_hybrid_names_tie_lines_per_element_when_grids_merged() -> None:
+def test_get_tie_lines_hybrid_names_tie_lines_per_element_when_grids_merged(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
     """A tie line between the complex grid and the UCTE LU grid has a UCTE half, so it is named by its id."""
-    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    net.merge(create_lu_ucte_grid())
+    net = complex_grid_merged_with_lu_ucte
     net._source_format = "hybrid"
     names_d1 = net.get_boundary_lines(attributes=["name"])["name"]
     non_ucte_tie_line = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]).loc[
@@ -252,9 +252,10 @@ def test_get_trafos_hybrid_names_ucte_trafos_by_element_name_or_id_when_no_cgmes
     assert trafos.loc["0BBBBB5  0AAAAA2  1", "name"] == "0BBBBB5  0AAAAA2  1"
 
 
-def test_get_trafos_hybrid_names_trafo_by_id_when_it_has_neither_element_name_nor_name() -> None:
-    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    net.merge(create_lu_ucte_grid())
+def test_get_trafos_hybrid_names_trafo_by_id_when_it_has_neither_element_name_nor_name(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
+    net = complex_grid_merged_with_lu_ucte
     net._source_format = "hybrid"
     trafo_names = net.get_2_windings_transformers(attributes=["name"])["name"]
     assert (trafo_names == "").all()
@@ -379,10 +380,11 @@ def test_is_linear_pst_step_table_detects_variable_impedance() -> None:
     assert _is_linear_pst_step_table(non_linear_step_table) is False
 
 
-def test_get_lines_hybrid_names_lines_per_element_when_grids_merged() -> None:
+def test_get_lines_hybrid_names_lines_per_element_when_grids_merged(
+    complex_grid_merged_with_lu_ucte: Network,
+) -> None:
     """UCTE lines are named "<id>: <elementName>", the other lines by their name, or their id without one."""
-    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
-    net.merge(create_lu_ucte_grid())
+    net = complex_grid_merged_with_lu_ucte
     net._source_format = "hybrid"
     line_names = net.get_lines(attributes=["name"])["name"]
 

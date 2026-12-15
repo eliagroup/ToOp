@@ -40,6 +40,10 @@ from toop_engine_dc_solver.example_grids import (
 from toop_engine_dc_solver.jax.types import ActionSet, StaticInformation
 from toop_engine_dc_solver.preprocess import load_grid
 from toop_engine_dc_solver.preprocess.network_data import NetworkData
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
+)
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_cgmes_distributed_slack_parameters
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
@@ -768,3 +772,11 @@ def synthetic_action_set() -> ActionSet:
         max_branch_per_sub=10,
         max_inj_per_sub=10,
     )
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_merged_with_lu_ucte() -> Network:
+    """The complex node-breaker grid merged with the bus-breaker LU UCTE grid, built once per session."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    return net

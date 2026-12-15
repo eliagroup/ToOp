@@ -7,6 +7,7 @@
 
 import os
 import shutil
+from copy import deepcopy
 from pathlib import Path
 
 import pandapower
@@ -99,12 +100,20 @@ def case14_data_with_asset_topo(
     return case14_data_with_asset_topo_path, master_data, stations
 
 
-@pytest.fixture
-def complex_grid_merged_with_lu_ucte() -> pypowsybl.network.Network:
-    """Complex grid merged with the LU UCTE grid, whose X-nodes pair with the complex grid's LU boundary lines."""
+@pytest.fixture(scope="session")
+def _complex_grid_merged_with_lu_ucte() -> pypowsybl.network.Network:
+    """The complex node-breaker grid merged with the bus-breaker LU UCTE grid, built once per session."""
     net = create_complex_grid_battery_hvdc_svc_3w_trafo()
     net.merge(create_lu_ucte_grid())
     return net
+
+
+@pytest.fixture
+def complex_grid_merged_with_lu_ucte(
+    _complex_grid_merged_with_lu_ucte: pypowsybl.network.Network,
+) -> pypowsybl.network.Network:
+    """A copy of the complex grid merged with the LU UCTE grid, whose X-nodes pair with its LU boundary lines."""
+    return deepcopy(_complex_grid_merged_with_lu_ucte)
 
 
 @pytest.fixture

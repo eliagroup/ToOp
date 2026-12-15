@@ -24,39 +24,40 @@ on:
 permissions: {}
 
 jobs:
-  bump-version:
+  # Runs before the approval, without secrets, so the reviewer can see in the
+  # run summary and in the name of the next job which version gets released.
+  next-version:
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      is-dev-release: ${{ steps.version.outputs.is-dev-release }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
         with:
           fetch-depth: 0 # fetch full history
           fetch-tags: true # ensure tags are fetched
-          ssh-key: ${{ secrets.RELEASE_KEY }}
-          persist-credentials: true # keeps GITHUB_TOKEN set up for pushing back to remote
+          persist-credentials: false
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
         with:
           sync-args: '--frozen --only-group ci'
 
-      - name: Set development release flag
-        run: |
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            echo "isDevRelease=false" >> $GITHUB_ENV
-          else
-            echo "isDevRelease=true" >> $GITHUB_ENV
-          fi
-
-          echo "Developmental release: $isDevRelease"
-
       - name: Get new version
+        id: version
         env:
           BUMP_TYPE: ${{ inputs.bump_type }}
         run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            isDevRelease=false
+          else
+            isDevRelease=true
+          fi
+          echo "Developmental release: $isDevRelease"
+
           # "auto" derives the increment from the conventional commits; an explicit bump type overrides it,
           # for stable and development releases alike.
           bumpArgs=(--get-next --yes)
@@ -72,20 +73,66 @@ jobs:
           if [[ -z "$newVersion" ]]; then
             echo "No new version to release. Exiting."
             exit 1
-          else
-            echo "New version: $newVersion"
-            echo "newVersion=$newVersion" >> $GITHUB_ENV
           fi
+
+          echo "New version: $newVersion"
+          echo "version=$newVersion" >> "$GITHUB_OUTPUT"
+          echo "is-dev-release=$isDevRelease" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Next version: v$newVersion"
+            echo
+            echo "Bump type \`$BUMP_TYPE\` on \`$GITHUB_REF_NAME\` at \`$GITHUB_SHA\`. Approving the release job tags this commit as \`v$newVersion\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  bump-version:
+    name: Release v${{ needs.next-version.outputs.version }}
+    needs: next-version
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      newVersion: ${{ needs.next-version.outputs.version }}
+      isDevRelease: ${{ needs.next-version.outputs.is-dev-release }}
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+        with:
+          fetch-depth: 0 # fetch full history
+          fetch-tags: true # ensure tags are fetched
+          ssh-key: ${{ secrets.RELEASE_KEY }}
+          persist-credentials: true # keeps GITHUB_TOKEN set up for pushing back to remote
 
       - name: Configure git profile
         uses: ./.github/actions/configure-git-profile
       - name: Create release tag
         run: |
           echo "Creating git tag"
-          git tag "v$newVersion"
+          git tag "v$newVersion" "$GITHUB_SHA"
 
       - name: Push tags to remote
         run: |
           echo "Pushing changes to remote."
           git push --tags
-          
+
+      # Only stable releases get a GitHub release. It stays a draft, visible only
+      # to people with write access, until you have curated the notes and
+      # published it by hand. Publishing it starts the docs workflow.
+      - name: Open a draft GitHub release
+        if: env.isDevRelease == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "Opening draft GitHub release v$newVersion with generated notes"
+          url=$(gh release create "v$newVersion" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --verify-tag \
+            --title "v$newVersion" \
+            --generate-notes)
+          {
+            echo "### Draft release v$newVersion"
+            echo
+            echo "Curate the release notes in the [draft]($url) and publish it. Publishing starts the docs workflow."
+          } >> "$GITHUB_STEP_SUMMARY"

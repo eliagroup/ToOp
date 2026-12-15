@@ -321,36 +321,46 @@ Good names make most review comments unnecessary. Before you open a PR, read you
 
 ## Release Process
 
-Releases are managed through GitHub Actions and only generate Git tags. No commits are created during the release process.
+Releases are managed through GitHub Actions. They create a Git tag and, for stable releases, a GitHub release and the documentation. No commits are created during the release process.
 
 ### Release Types
 
 1. **Stable Releases** (from `main` branch):
    - Follow semantic versioning (e.g., `v1.2.3`)
    - Used for production-ready code
+   - Get a GitHub release and documentation
 
 2. **Development Releases** (from feature branches):
    - Include a development identifier (e.g., `v1.2.3.dev12345`)
    - Used for testing and preview purposes
+   - Only get a Git tag
 
 ### Release Workflow
 
-The release process is automated through `.github/workflows/release.yaml`:
+The release process is automated through `.github/workflows/release.yaml` and `.github/workflows/docs.yaml`:
 
 1. **Manual Trigger**: Releases are triggered manually via GitHub Actions
-2. **Version Calculation**: Commitizen analyzes commit history to determine the next version
-3. **Tag Creation**: A Git tag is created with the new version
-4. **Tag Push**: The tag is pushed to the repository
+2. **Version Calculation**: Commitizen analyzes commit history to determine the next version, or applies the bump type you selected. The version is shown in the run summary and in the name of the job waiting for approval, before anything is released
+3. **Approval**: A reviewer approves the `release` environment, the only approval of a release
+4. **Tag Creation**: A Git tag is created with the new version and pushed to the repository
+5. **Draft Release** (stable releases only): A draft GitHub release is opened for the tag, with release notes generated from the merged pull requests. The summary of the run links to it
+6. **Publishing** (stable releases only): You curate the notes and publish the draft by hand
+7. **Documentation** (stable releases only): Publishing the release starts the `docs` workflow. It builds the documentation of the new release and deploys it to GitHub Pages as `latest`. The changelog page is built from the curated release notes
 
-**Note**: Releases only create Git tags. No packages are published to external registries.
+**Note**: No packages are published to external registries.
 
 ### Creating a Release
 
 1. Ensure your branch has the changes you want to release
 2. Go to the GitHub Actions tab in the repository
 3. Select the "release" workflow
-4. Click "Run workflow" and select the appropriate branch
-5. The workflow will automatically determine the next version and create a tag
+4. Click "Run workflow", select the appropriate branch and, if needed, a bump type (`auto`, `patch`, `minor` or `major`)
+5. Check the version in the run summary or in the name of the waiting job, `Release v…`, then approve it. The workflow creates the tag and, on `main`, opens a draft GitHub release
+6. For a stable release, curate the draft's notes, for example add an introduction or regroup the changes, and publish it. The docs are built without further approval
+
+### Rebuilding the Documentation
+
+To correct the changelog of a release later, edit its GitHub release notes first. Then select the "docs" workflow in the Actions tab, click "Run workflow" on `main` and enter the tag of the release, for example `v1.2.3`. Only that release's documentation is rebuilt. Leave the tag empty to rebuild the documentation of every stable release.
 
 ## Getting Help
 

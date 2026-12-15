@@ -149,14 +149,12 @@ def test_base_importer_parameters():
 def test_importer_parameters_reject_former_nminus1_definition_file_name() -> None:
     """A command with the former field name fails instead of silently falling back to the mask-derived definition."""
     with pytest.raises(ValidationError, match="renamed to input_nminus1_definition_file"):
-        CgmesImporterParameters(
-            data_folder=Path("/some/path"),
-            grid_model_file=Path("/some/grid/model.zip"),
-            nminus1_definition_file=Path("/some/input_nminus1_definition.json"),
+        ImporterParameters.model_validate(
+            _importer_parameters_dict(nminus1_definition_file="/some/input_nminus1_definition.json")
         )
 
 
-def test_cgmes_import_parameter():
+def test_cgmes_importer_parameters_keep_former_default_areas_when_constructed_without_area_settings() -> None:
     params = CgmesImporterParameters(
         data_folder=Path("/some/path"),
         grid_model_file=Path("/some/cgmes/model.zip"),
@@ -171,16 +169,16 @@ def test_cgmes_import_parameter():
 
 
 def test_importer_parameters_security_analysis_settings():
-    params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"))
+    params = ImporterParameters.model_validate(_importer_parameters_dict())
     assert params.n_contingency_worker == 8
     assert params.contingency_batch_size is None
 
     params = params.model_copy(update={"n_contingency_worker": 2, "contingency_batch_size": 100})
-    assert CgmesImporterParameters.model_validate_json(params.model_dump_json()) == params
+    assert ImporterParameters.model_validate_json(params.model_dump_json()) == params
 
     for invalid in ({"n_contingency_worker": 0}, {"contingency_batch_size": 0}, {"contingency_batch_size": -1}):
         with pytest.raises(ValidationError):
-            CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"), **invalid)
+            ImporterParameters.model_validate(_importer_parameters_dict(**invalid))
 
 
 def test_preprocess_parameters_ignore_removed_initial_loadflow_settings():
@@ -192,7 +190,7 @@ def test_preprocess_parameters_ignore_removed_initial_loadflow_settings():
 
 
 def test_start_preprocessing_command():
-    importer_params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"))
+    importer_params = ImporterParameters.model_validate(_importer_parameters_dict())
     preprocess_params = PreprocessParameters(compute_branch_actions=True)
     command = StartPreprocessingCommand(
         importer_parameters=importer_params, preprocess_parameters=preprocess_params, preprocess_id="test_id"
@@ -238,9 +236,7 @@ def test_shutdown_command():
 
 def test_command_wrapper():
     start_command = StartPreprocessingCommand(
-        importer_parameters=CgmesImporterParameters(
-            data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip")
-        ),
+        importer_parameters=ImporterParameters.model_validate(_importer_parameters_dict()),
         preprocess_parameters=PreprocessParameters(),
         preprocess_id="test_id",
     )
@@ -256,12 +252,12 @@ def test_command_wrapper():
 def test_importer_parameters_trafo3w_leg_monitoring_defaults_to_all_legs_and_round_trips(
     leg_monitoring: Trafo3wLegMonitoring,
 ) -> None:
-    params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.zip"))
+    params = ImporterParameters.model_validate(_importer_parameters_dict())
     assert params.trafo3w_leg_monitoring == Trafo3wLegMonitoring.ALL_LEGS
 
     configured = params.model_copy(update={"trafo3w_leg_monitoring": leg_monitoring})
     assert f'"trafo3w_leg_monitoring":"{leg_monitoring.value}"' in configured.model_dump_json()
-    assert CgmesImporterParameters.model_validate_json(configured.model_dump_json()).trafo3w_leg_monitoring == leg_monitoring
+    assert ImporterParameters.model_validate_json(configured.model_dump_json()).trafo3w_leg_monitoring == leg_monitoring
 
 
 def _importer_parameters_dict(**extra: object) -> dict:

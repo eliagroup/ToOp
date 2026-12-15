@@ -44,7 +44,7 @@ from toop_engine_interfaces.folder_structure import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
     Trafo3wLegMonitoring,
 )
@@ -70,7 +70,7 @@ ASSET_TOPOLOGY_RUNTIME_PATH = Path("initial_topology/asset_topology_runtime.json
 
 
 def test_save_load_preprocessing_statistics():
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file="cgmes_file.zip",
         data_folder="files_path",
         area_settings=AreaSettings(
@@ -108,7 +108,7 @@ def test_save_load_preprocessing_statistics():
         assert loaded_statistics.network_changes == statistics.network_changes
         assert loaded_statistics.import_parameter == statistics.import_parameter
         assert isinstance(loaded_statistics.import_result, ImportResult)
-        assert isinstance(loaded_statistics.import_parameter, CgmesImporterParameters)
+        assert type(loaded_statistics.import_parameter) is ImporterParameters
 
 
 def test_fill_statistics_for_nminus1_definition() -> None:
@@ -139,7 +139,7 @@ def test_fill_statistics_for_nminus1_definition() -> None:
 
 @pytest.mark.parametrize("reduction_range", [1, 2, 5, 100])
 def test_reduce_network_to_view_area_preserves_dc_branch_flows(
-    reduction_range: int, complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters
+    reduction_range: int, complex_grid_network: Network, cgmes_importer_parameters: ImporterParameters
 ) -> None:
     net = complex_grid_network
     importer_parameters = cgmes_importer_parameters.model_copy(
@@ -177,7 +177,7 @@ def test_reduce_network_to_view_area_preserves_dc_branch_flows(
 
 @pytest.mark.parametrize("run_ac", [True, False])
 def test_reduce_network_to_view_area_preserves_dc_branch_flows_tie_lines_edge_case(
-    complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters, run_ac: bool
+    complex_grid_network: Network, cgmes_importer_parameters: ImporterParameters, run_ac: bool
 ) -> None:
     """Tests Tieline reduction.
 
@@ -268,7 +268,7 @@ def test_reduce_network_to_view_area_preserves_dc_branch_flows_tie_lines_edge_ca
 @pytest.mark.parametrize("contingency_propagation", [True, False])
 def test_import_grid_with_security_analysis_complex_grid_with_network_reduction(
     complex_grid_network: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path: Path,
     contingency_propagation: bool,
 ) -> None:
@@ -294,7 +294,7 @@ def test_import_grid_with_security_analysis_complex_grid_with_network_reduction(
 @pytest.mark.parametrize("create_when_missing", [False, True])
 def test_import_grid_with_security_analysis_loading_of_branches_without_permanent_limit(
     complex_grid_network_unconverted: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     input_nminus1_definition_file: Path,
     tmp_path: Path,
     create_when_missing: bool,
@@ -342,7 +342,7 @@ def test_import_grid_with_security_analysis_loading_of_branches_without_permanen
 
 
 def test_import_grid_with_security_analysis_stops_if_base_case_does_not_converge(
-    complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
+    complex_grid_network: Network, cgmes_importer_parameters: ImporterParameters, tmp_path: Path
 ) -> None:
     generators = complex_grid_network.get_generators(attributes=["target_p"])
     generator_id = generators.index[0]
@@ -372,7 +372,7 @@ def test_import_grid_with_security_analysis_stops_if_base_case_does_not_converge
 
 def test_import_grid_with_security_analysis_stops_if_second_loadflow_does_not_converge(
     complex_grid_network: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -407,7 +407,7 @@ def test_import_grid_with_security_analysis_stops_if_second_loadflow_does_not_co
 
 
 def _convert_complex_grid(
-    network: Network, importer_parameters: CgmesImporterParameters, tmp_path: Path, **update: object
+    network: Network, importer_parameters: ImporterParameters, tmp_path: Path, **update: object
 ) -> tuple[Nminus1Definition, Network]:
     """Import the given complex grid and return the saved N-1 definition and grid."""
     input_grid_path = tmp_path / "complex_grid.xiidm"
@@ -433,7 +433,7 @@ def _assert_all_ids_in_grid(definition: Nminus1Definition, network: Network) -> 
 
 def test_import_grid_with_security_analysis_input_nminus1_definition_is_authoritative_and_converted(
     complex_grid_network_unconverted: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     input_nminus1_definition_file: Path,
     tmp_path: Path,
 ) -> None:
@@ -501,7 +501,7 @@ HOLD = {"loading_constraint": LoadingConstraint.HOLD, "displayed": True}
 )
 def test_import_grid_with_security_analysis_trafo3w_leg_monitoring(
     complex_grid_network_unconverted: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path: Path,
     trafo3w_leg_monitoring: Trafo3wLegMonitoring,
     expected_leg_flags: dict[str, dict[str, LoadingConstraint | bool]],
@@ -580,7 +580,7 @@ def test_import_grid_with_security_analysis_trafo3w_leg_monitoring(
 )
 def test_import_grid_with_security_analysis_trafo3w_leg_monitoring_mask_journey(
     complex_grid_network_unconverted: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path: Path,
     trafo3w_leg_monitoring: Trafo3wLegMonitoring,
     expected_displayed_by_leg: dict[str, bool],
@@ -607,7 +607,7 @@ def test_import_grid_with_security_analysis_trafo3w_leg_monitoring_mask_journey(
 
 
 def test_import_grid_with_security_analysis_mask_nminus1_definition_is_converted(
-    complex_grid_network_unconverted: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
+    complex_grid_network_unconverted: Network, cgmes_importer_parameters: ImporterParameters, tmp_path: Path
 ) -> None:
     """Journey B: the mask-derived definition references 3W transformers by their legs, not their original id."""
     definition, saved_network = _convert_complex_grid(complex_grid_network_unconverted, cgmes_importer_parameters, tmp_path)
@@ -621,7 +621,7 @@ def test_import_grid_with_security_analysis_mask_nminus1_definition_is_converted
 
 
 def test_import_grid_with_security_analysis_network_reduction_keeps_input_nminus1_elements(
-    complex_grid_network_unconverted: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
+    complex_grid_network_unconverted: Network, cgmes_importer_parameters: ImporterParameters, tmp_path: Path
 ) -> None:
     """Journey A: network reduction keeps the voltage levels of input elements outside the areas."""
     input_definition = Nminus1Definition(
@@ -654,7 +654,7 @@ def test_import_grid_with_security_analysis_network_reduction_keeps_input_nminus
 
 
 def test_import_grid_with_security_analysis_reduced_network_preserves_ac_branch_flows(
-    complex_grid_network: Network, cgmes_importer_parameters: CgmesImporterParameters, tmp_path: Path
+    complex_grid_network: Network, cgmes_importer_parameters: ImporterParameters, tmp_path: Path
 ) -> None:
     """Tests that a reduced network is has the same loadflow with tie line reductions"""
     complex_grid_network_org = deepcopy(complex_grid_network)
@@ -736,7 +736,7 @@ def test_import_grid_with_security_analysis_node_breaker_with_svc(
     pypowsybl.network.create_static_var_compensator_bay(basic_node_breaker_network_powsybl_grid, df=svc)
     basic_node_breaker_network_powsybl_grid.save(grid_file)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=grid_file,
         data_folder=data_folder,
         area_settings=AreaSettings(
@@ -904,7 +904,7 @@ def test_create_nminus1_definition_from_masks_basic(ucte_file):
 
 
 def test_create_nminus1_definition_from_masks_busbars(
-    basic_node_breaker_network_powsybl_grid: Network, cgmes_importer_parameters: CgmesImporterParameters
+    basic_node_breaker_network_powsybl_grid: Network, cgmes_importer_parameters: ImporterParameters
 ) -> None:
     network = basic_node_breaker_network_powsybl_grid
     masks = powsybl_masks.create_default_network_masks(network=network)

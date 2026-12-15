@@ -40,7 +40,7 @@ from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_interfaces.asset_topology.assets import BranchAsset, Busbar, BusbarCoupler, CouplerBay, InjectionAsset
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 
 
 def test_get_name_for_branches():
@@ -480,7 +480,7 @@ def test_materialize_stations_from_network_state_preserves_bus_branch_bus_ids_no
     network_masks = powsybl_masks.create_default_network_masks(network)
     relevant_subs = network.get_buses(attributes=[]).index.isin(["VL2_0", "VL3_0"])
     network_masks = powsybl_masks.NetworkMasks(**{**network_masks.__dict__, "relevant_subs": relevant_subs})
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("node_breaker_network.xiidm"),
         data_folder=Path("."),
         area_settings=AreaSettings(

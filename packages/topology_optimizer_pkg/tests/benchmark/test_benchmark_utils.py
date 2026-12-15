@@ -14,7 +14,7 @@ from omegaconf import DictConfig
 from toop_engine_dc_solver.jax.static_information_utils import update_static_information
 from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
 )
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
@@ -81,9 +81,7 @@ def test_prepare_importer_parameters(pipeline_and_configs):
 
     importer_params = prepare_importer_parameters(file_path, data_folder)
     assert importer_params.area_settings.cutoff_voltage == 10
-    assert isinstance(importer_params, CgmesImporterParameters), (
-        "Importer parameters should be of type CgmesImporterParameters"
-    )
+    assert type(importer_params) is ImporterParameters, "Importer parameters should be of type ImporterParameters"
 
 
 def test_run_task_process_invalid_ga_config():

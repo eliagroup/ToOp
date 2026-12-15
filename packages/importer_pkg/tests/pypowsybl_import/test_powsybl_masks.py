@@ -17,7 +17,7 @@ from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_importer.pypowsybl_import.relevant_stations import get_switchable_buses
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     RelevantStationRules,
 )
 
@@ -66,7 +66,7 @@ def test_get_mask_for_area_codes_ors_the_voltage_level_columns_when_codes_mixed(
 def test_update_bus_masks_node_breaker_select_station(basic_node_breaker_network_powsybl_grid: Network):
     network = basic_node_breaker_network_powsybl_grid
     buses = network.get_buses(attributes=[])
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("cgmes_file.zip"),
         data_folder="data_folder",
         area_settings=AreaSettings(cutoff_voltage=220, control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
@@ -133,7 +133,7 @@ def test_update_bus_masks_node_breaker_select_station(basic_node_breaker_network
 
 
 def test_make_masks_node_breaker(
-    basic_node_breaker_network_powsybl_not_disconnectable, cgmes_importer_parameters: CgmesImporterParameters
+    basic_node_breaker_network_powsybl_not_disconnectable, cgmes_importer_parameters: ImporterParameters
 ):
     network = basic_node_breaker_network_powsybl_not_disconnectable
     buses = network.get_buses(attributes=[])
@@ -164,7 +164,7 @@ def test_make_masks_node_breaker(
 
 def test_update_masks_from_power_factory_contingency_file_with_busbar_ids(
     basic_node_breaker_network_powsybl_grid: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     network = basic_node_breaker_network_powsybl_grid

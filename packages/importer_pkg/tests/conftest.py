@@ -53,7 +53,7 @@ from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopo
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     LimitAdjustmentParameters,
 )
 from toop_engine_interfaces.nminus1_definition import save_nminus1_definition
@@ -273,7 +273,7 @@ def test_pypowsybl_cgmes_with_3w_trafo() -> Path:
 @pytest.fixture(scope="function")
 def cgmes_importer_parameters(tmp_path_factory: pytest.TempPathFactory, test_pypowsybl_cgmes_with_3w_trafo):
     tmp_path = tmp_path_factory.mktemp("empty_folder")
-    return CgmesImporterParameters(
+    return ImporterParameters(
         grid_model_file=test_pypowsybl_cgmes_with_3w_trafo,
         data_folder=tmp_path,
         area_settings=AreaSettings(

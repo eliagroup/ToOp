@@ -114,7 +114,7 @@ from toop_engine_interfaces.folder_structure import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     LimitAdjustmentParameters,
     PreprocessParameters,
 )
@@ -733,7 +733,7 @@ def _node_breaker_grid_imported_data_folder(tmp_path_factory: pytest.TempPathFac
     tmp_path = tmp_path_factory.mktemp("node_breaker_grid_imported")
     node_breaker_folder_powsybl(tmp_path)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"],
         data_folder=tmp_path,
         area_settings=AreaSettings(

@@ -20,7 +20,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition, save_nminus1_definition
 
 
@@ -33,7 +33,7 @@ def test_load_grid_keeps_importer_nminus1_definition(tmp_path: Path, use_input_d
     if input_definition is not None:
         input_definition_file = tmp_path / "input_nminus1_definition.json"
         save_nminus1_definition(input_definition_file, input_definition)
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=grid_path,
         data_folder=tmp_path / "processed",
         fail_on_non_convergence=False,

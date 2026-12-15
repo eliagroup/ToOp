@@ -38,7 +38,7 @@ from omegaconf import DictConfig
 from toop_engine_grid_helpers.powsybl.example_grids import create_complex_grid_battery_hvdc_svc_3w_trafo
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
 )
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
@@ -58,7 +58,7 @@ data_folder.mkdir(parents=True, exist_ok=True)
 create_complex_grid_battery_hvdc_svc_3w_trafo().save(grid_file)
 
 # 2. Import it and prepare everything the GPU needs
-importer_parameters = CgmesImporterParameters(
+importer_parameters = ImporterParameters(
     grid_model_file=grid_file,
     data_folder=data_folder,
     area_settings=AreaSettings(cutoff_voltage=10, control_area=[""], view_area=[""], nminus1_area=[""]),

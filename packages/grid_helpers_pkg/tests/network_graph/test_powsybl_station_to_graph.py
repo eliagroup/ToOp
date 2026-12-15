@@ -64,7 +64,6 @@ from toop_engine_interfaces.asset_topology.topology_conversion import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
     ImporterParameters,
     RelevantStationRules,
 )
@@ -647,7 +646,7 @@ def test_get_station_edge_cases(asset_topo_edge_cases_node_breaker_grid):
 
 def test_get_topo_integration(basic_node_breaker_network_powsybl_grid: Network):
     net = basic_node_breaker_network_powsybl_grid
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("cgmes_file.zip"),
         data_folder="data_folder",
         area_settings=AreaSettings(cutoff_voltage=220, control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
@@ -687,7 +686,7 @@ def test_runtime_bus_groups_from_master_asset_topology_are_stable(
 ):
     """Verify that re-materializing node-breaker stations from master data is stable."""
     net = basic_node_breaker_network_powsybl_grid
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("cgmes_file.zip"),
         data_folder="data_folder",
         area_settings=AreaSettings(cutoff_voltage=220, control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
@@ -768,7 +767,7 @@ def test_create_complex_grid_battery_hvdc_svc_3w_trafo_asset_topo():
     net = create_complex_grid_battery_hvdc_svc_3w_trafo()
     pypowsybl.network.replace_3_windings_transformers_with_3_2_windings_transformers(net)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("cgmes_file.zip"),
         data_folder="data_folder",
         area_settings=AreaSettings(cutoff_voltage=1, control_area=[""], view_area=[""], nminus1_area=[""]),

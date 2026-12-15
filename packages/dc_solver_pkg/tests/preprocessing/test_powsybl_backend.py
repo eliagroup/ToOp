@@ -55,8 +55,8 @@ from toop_engine_interfaces.folder_structure import (
 from toop_engine_interfaces.loadflow_result_helpers_polars import extract_solver_matrices_polars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
     DoubleLimits,
+    ImporterParameters,
     LimitAdjustmentParameters,
 )
 from toop_engine_interfaces.nminus1_definition import (
@@ -459,7 +459,7 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
     preprocessing.import_grid_with_security_analysis(
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             grid_model_file=grid_file_path,
             data_folder=tmp_path,
             fail_on_non_convergence=False,
@@ -560,7 +560,7 @@ def test_extract_network_data(powsybl_case57_folder_xiidm: Path) -> None:
 def test_double_limits_match_ac_validation_metrics(tmp_path: Path) -> None:
     grid_file = tmp_path / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     basic_node_breaker_network_powsybl().save(grid_file)
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=grid_file,
         data_folder=tmp_path,
         area_settings=AreaSettings(

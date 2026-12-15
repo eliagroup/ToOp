@@ -885,33 +885,63 @@ def powsybl_case1354() -> pypowsybl.network.Network:
 
 
 def create_busbar_b_in_ieee(net: pypowsybl.network.Network) -> None:
-    """Create busbar B in the IEEE grid
+    """Split every bus of a bus-breaker IEEE grid into busbar A and busbar B, joined by a closed coupler.
 
-    This is needed to create a busbar B for each bus in the IEEE grid. The busbar A is already there, so we just need to
-    create the busbar B and connect it to the busbar A with a coupler.
-
-    The bus B will have an id similar to bus A but with '_b' suffixed.
+    Busbar A keeps the id of the bus, busbar B gets the id with '_b' suffixed and the coupler the id 'SWITCH-<bus id>'.
+    Every second asset end of a bus, in the order of the asset ids, moves to busbar B. A bus-breaker station cannot move
+    an asset to another busbar, so opening the coupler is the split of the station. While the coupler is closed, the
+    loadflow is the same as before.
 
     Parameters
     ----------
     net : pypowsybl.network.Network
         The network to create the busbar Bs in, will be modified in place
     """
-    for index, bus in net.get_bus_breaker_view_buses().iterrows():
-        net.create_buses(
-            id=index + "_b",
-            voltage_level_id=bus.voltage_level_id,
-            name=bus.name + "_b",
-        )
-        net.create_switches(
-            id="SWITCH-" + index,
-            bus1_id=index,
-            bus2_id=index + "_b",
-            voltage_level_id=bus.voltage_level_id,
-            kind="BREAKER",
-            open=False,
-            retained=True,
-        )
+    buses = net.get_bus_breaker_view_buses()
+    net.create_buses(
+        id=(buses.index + "_b").tolist(),
+        voltage_level_id=buses.voltage_level_id.tolist(),
+        name=(buses.name + "_b").tolist(),
+    )
+    net.create_switches(
+        id=("SWITCH-" + buses.index).tolist(),
+        bus1_id=buses.index.tolist(),
+        bus2_id=(buses.index + "_b").tolist(),
+        voltage_level_id=buses.voltage_level_id.tolist(),
+        kind=["BREAKER"] * len(buses),
+        open=[False] * len(buses),
+        retained=[True] * len(buses),
+    )
+
+    asset_ends = []
+    for get_elements, update_elements, bus_columns in [
+        (net.get_lines, net.update_lines, ["bus_breaker_bus1_id", "bus_breaker_bus2_id"]),
+        (
+            net.get_2_windings_transformers,
+            net.update_2_windings_transformers,
+            ["bus_breaker_bus1_id", "bus_breaker_bus2_id"],
+        ),
+        (net.get_generators, net.update_generators, ["bus_breaker_bus_id"]),
+        (net.get_loads, net.update_loads, ["bus_breaker_bus_id"]),
+        (net.get_shunt_compensators, net.update_shunt_compensators, ["bus_breaker_bus_id"]),
+    ]:
+        elements = get_elements(attributes=bus_columns)
+        for bus_column in bus_columns:
+            asset_ends.append(
+                pd.DataFrame(
+                    {
+                        "update": update_elements,
+                        "bus_column": bus_column,
+                        "id": elements.index,
+                        "bus_id": elements[bus_column].to_numpy(),
+                    }
+                )
+            )
+    asset_ends = pd.concat(asset_ends, ignore_index=True)
+    asset_ends = asset_ends[asset_ends.bus_id.isin(buses.index)].sort_values(["bus_id", "id", "bus_column"])
+    moved_ends = asset_ends[asset_ends.groupby("bus_id").cumcount() % 2 == 1]
+    for (update_elements, bus_column), ends in moved_ends.groupby(["update", "bus_column"], sort=False):
+        update_elements(id=ends.id.tolist(), **{bus_column: (ends.bus_id + "_b").tolist()})
 
 
 def extract_bus_group_info_powsybl(net: Network, base_folder: Path) -> None:

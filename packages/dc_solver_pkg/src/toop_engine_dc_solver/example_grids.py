@@ -92,8 +92,8 @@ from toop_engine_interfaces.folder_structure import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
     DoubleLimits,
+    ImporterParameters,
     LimitAdjustmentParameters,
     PreprocessParameters,
     ReassignmentLimits,
@@ -842,7 +842,7 @@ def case57_data_powsybl_xiidm(folder: Path) -> None:
     network_masks = make_masks(
         network=net,
         slack_id=lf_result.reference_bus_id,
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             area_settings=AreaSettings(control_area=[""], view_area=[""], nminus1_area=[""], cutoff_voltage=1),
             data_folder=folder,
             grid_model_file=Path(folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"],
@@ -1394,7 +1394,7 @@ def node_breaker_folder_powsybl(folder: Path) -> None:
     net = basic_node_breaker_network_powsybl()
     file_path = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     net.save(file_path)
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=file_path,
         data_folder=folder,
         area_settings=AreaSettings(
@@ -1438,7 +1438,7 @@ def parallel_switch_edge_cases_node_breaker_folder(folder: Path) -> NetworkData:
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=grid_file_path,
         data_folder=folder,
         area_settings=AreaSettings(
@@ -1546,7 +1546,7 @@ def complex_grid_battery_hvdc_svc_3w_trafo_data_folder(folder: Path, linear_pst:
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=folder / PREPROCESSING_PATHS["grid_file_path_powsybl"],
         data_folder=folder,
         area_settings=AreaSettings(
@@ -1597,7 +1597,7 @@ def complex_grid_with_nminus1_definition_data_folder(
     save_nminus1_definition(input_nminus1_definition_file, nminus1_definition)
 
     preprocessing.import_grid_with_security_analysis(
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             grid_model_file=grid_file_path,
             data_folder=folder,
             input_nminus1_definition_file=input_nminus1_definition_file,
@@ -1680,7 +1680,7 @@ def parallel_pst_data_folder(folder: Path) -> NetworkData:
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
 
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=folder / PREPROCESSING_PATHS["grid_file_path_powsybl"],
         data_folder=folder,
         area_settings=AreaSettings(

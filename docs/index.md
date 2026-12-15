@@ -45,6 +45,10 @@ We believe topology optimization works best when it is developed jointly and app
 * **Roadmap:** see the [open feature requests and planned work](roadmap.md).
 * **Contact:** do not hesitate to reach out if you are interested in the project or need help with the setup. Your first point of contact is <a href="mailto:ToOp@eliagroup.eu">ToOp@eliagroup.eu</a>.
 
+## Changelog
+
+ToOp is versioned through [GitHub Releases](https://github.com/eliagroup/ToOp/releases): every release has a version tag, and these docs are published once per release. The changes of each version are listed in its release notes at [github.com/eliagroup/ToOp/releases](https://github.com/eliagroup/ToOp/releases).
+
 ## Citing ToOp
 
 If you use our work in scientific research, please cite [our paper on load flow solving](https://arxiv.org/abs/2501.17529). The paper on the optimizer architecture will follow soon.

@@ -112,6 +112,27 @@ To run on an NVIDIA GPU, add JAX with CUDA support:
 uv pip install "jax[cuda12]"
 ```
 
+### Running the tests
+
+```bash
+uv run pytest -n auto --dist loadgroup packages/*/tests   # all package tests in parallel
+uv run pytest packages/<package_name>_pkg/tests           # one package
+```
+
+Set `JAX_PLATFORMS=cpu` if you have no GPU. The Kafka tests need Docker.
+
+Pull requests must keep the coverage of the whole code base at 90% or more and cover 99% of the lines they add or
+change. To check both like CI does, run:
+
+```bash
+git fetch origin main
+scripts/check_coverage.sh                  # all packages
+scripts/check_coverage.sh interfaces_pkg   # one package
+```
+
+It prints the coverage of every file, then the changed lines no test runs. The
+[contribution guide](./docs/contribution_guide.md#coverage) explains both checks.
+
 If you would like to contribute, we recommend the VS Code devcontainer, so everyone develops in the same environment. The [contribution guide](./docs/contribution_guide.md#local-development-setup) walks you through the setup.
 
 ## Documentation and further reading

@@ -442,3 +442,17 @@ def test_trafo3w_contingency_is_matched_on_its_declared_elements(
     filtered = filter_nminus1_definition_to_network(_definition_with_basecase([contingency]), network)
 
     assert filtered.contingencies[1].name == expected_name
+
+
+def test_legs_of_monitored_trafo3w_are_dropped_before_conversion(complex_grid_network_unconverted: Network) -> None:
+    """A monitored 3W transformer is kept with a warning, and its legs listed next to it are dropped with it."""
+    trafo3w = MonitoredElement(id="3W", name="3W 380/110/63", type="THREE_WINDINGS_TRANSFORMER", kind="branch")
+    legs = [MonitoredElement(id=f"3W-Leg{leg}", type="TWO_WINDINGS_TRANSFORMER", kind="branch") for leg in "12"]
+    definition = _definition_with_basecase([], monitored_elements=[trafo3w, *legs])
+
+    with structlog.testing.capture_logs() as cap_logs:
+        filtered = filter_nminus1_definition_to_network(definition, complex_grid_network_unconverted)
+
+    assert [element.id for element in filtered.monitored_elements] == ["3W"]
+    assert [entry["event"] for entry in cap_logs] == ["trafo3w_legs_dropped_from_monitored_elements"]
+    assert cap_logs[0]["dropped_leg_ids"] == ["3W-Leg1", "3W-Leg2"]

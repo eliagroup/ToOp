@@ -184,9 +184,12 @@ def test_detects_splits(
     to_node = static_information.dynamic_information.to_node
     nodal_injections = static_information.dynamic_information.nodal_injections
 
-    outage_scenarios = [[0, 1, 2, 3, 4, 5], [13, 14, 18]]
+    # Outaging every branch at a node islands that node
+    outage_scenarios = [
+        jnp.flatnonzero((from_node == node) | (to_node == node)) for node in (int(from_node[0]), int(to_node[-1]))
+    ]
     for outage in outage_scenarios:
-        outage = jnp.array(outage, dtype=int)
+        assert outage.size > 0
 
         _, success = build_modf_matrix(ptdf, from_node, to_node, outage)
         assert not jnp.all(success)

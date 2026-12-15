@@ -36,9 +36,6 @@ requires-python = ">=3.11.5,<3.15"
 
 [tool.hatch.metadata.hooks.uv-dynamic-versioning]
 dependencies = [
-    "pandapower (>=3.4.0,<4.0.0)",
-    "lxml>=5.0.0",
-    "numba (>=0.65.0,<0.66.0)",
     "sqlalchemy (>=1.4.17)",
     "openpyxl (>=3.1.2,<4.0.0)",
     "plotly (>=3.0.0,<6.0.0)",
@@ -68,14 +65,12 @@ dev = [
     "pep8-naming",
     "prek",
     "pre-commit-hooks",
-    # pytest 9.2 breaks pytest-xdist --dist loadgroup (xdist_group marks are ignored) until a pytest-xdist
-    # release after 3.8.0 ships the fix: https://github.com/pytest-dev/pytest-xdist/issues/1386
-    "pytest<9.2",
+    "pytest",
     "pytest-cov",
     "pytest-env",
     "pytest-mock",
     "pytest-timeout",
-    "pytest-xdist>=3.8.0",
+    "pytest-xdist>=3.9.0",
     "ipykernel>=6.25.2",
     "jupyter>=1.0.0",
     "seaborn>=0.13.0",

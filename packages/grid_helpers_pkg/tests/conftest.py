@@ -10,13 +10,10 @@ import shutil
 from copy import deepcopy
 from pathlib import Path
 
-import pandapower
 import pandera
 import pypowsybl
 import pytest
 from fsspec.implementations.local import LocalFileSystem
-from pandapower import pp_dir
-from pandapower.converter.matpower import to_mpc
 from toop_engine_grid_helpers.powsybl.example_grids import (
     case14_matching_asset_topo_powsybl,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
@@ -43,9 +40,7 @@ def ucte_file() -> Path:
 @pytest.fixture(scope="session")
 def ieee14_mat(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tmp_path = tmp_path_factory.mktemp("case14_mat")
-    net = pandapower.networks.case14()
-    pandapower.rundcpp(net)
-    to_mpc(net, tmp_path / "case14_matpower.mat")
+    pypowsybl.network.create_ieee14().save(tmp_path / "case14_matpower.mat", format="MATPOWER")
     return tmp_path / "case14_matpower.mat"
 
 
@@ -61,13 +56,6 @@ def eurostag_tutorial_example1_cgmes(tmp_path_factory: pytest.TempPathFactory) -
 def basic_node_breaker_grid_xiidm() -> Path:
     """Fixture get saved example_grid.basic_node_breaker_network_powsybl()"""
     return Path(__file__).parent / "files" / "basic_node_breaker.xiidm"
-
-
-@pytest.fixture(scope="session")
-def ieee14_json() -> Path:
-    pp_dir_path = Path(pp_dir)
-    ieee14_json_path = pp_dir_path / "networks" / "power_system_test_case_jsons" / "case14.json"
-    return ieee14_json_path
 
 
 @pytest.fixture(scope="session")

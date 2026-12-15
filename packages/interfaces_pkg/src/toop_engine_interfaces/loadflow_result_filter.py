@@ -30,13 +30,13 @@ Branch loading jumps - the branch-side counterpart of :attr:`NodeLoadflowResultF
 deliberately absent: unlike the node voltage jump, they need a basecase-relative column that ``BranchResultSchema`` does
 not have yet. They follow in a later PR, for which the design is already settled:
 
-- ``loading`` is built from a current *magnitude* in both backends, so it cannot express a flow reversal on its own. Sign
-  it by the flow direction instead - ``p`` is signed and sits in the same frame, per side, in both backends - with a
+- ``loading`` is built from a current *magnitude*, so it cannot express a flow reversal on its own. Sign
+  it by the flow direction instead - ``p`` is signed and sits in the same frame, per side - with a
   plain ``copysign`` and no deadband.
 - Persist the delta against N-0 as a ``loading_basecase_deviation`` column on ``BranchResultSchema``, mirroring
   ``vm_basecase_deviation`` on the node schema, so a reader can see why a row survived.
-- Source the base-case value the way the node side already does: pandapower snapshots it once into ``ResultConstants``
-  (see ``basecase_vm``), powsybl self-joins the base-case rows it already has.
+- Source the base-case value the way the node side already does (see ``basecase_vm``): self-join the base-case rows
+  that are already there.
 - Do not sign ``loading`` itself. ``count_critical_branches`` tests ``loading > 1.0`` and ``compute_max_load`` takes
   ``loading.max()``; both would quietly stop seeing reversed overloads.
 """

@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pypowsybl
 import structlog
 from beartype.typing import Callable, Optional
@@ -24,14 +25,13 @@ from toop_engine_contingency_analysis.compute_metrics import (
     get_branch_results_for_metrics,
     get_worst_k_contingencies_ac,
 )
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import PandapowerRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.filesystem_helper import load_pydantic_model_fs
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_result_helpers_polars import load_loadflow_results_polars, save_loadflow_results_polars
+from toop_engine_interfaces.loadflow_results import ConvergenceStatus
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.lf_service.loadflow_results import StoredLoadflowReference
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition
@@ -41,7 +41,7 @@ from toop_engine_topology_optimizer.ac.evolution_functions import INF_FITNESS, e
 from toop_engine_topology_optimizer.ac.listener import poll_results_topic
 from toop_engine_topology_optimizer.ac.scoring_functions import (
     ACScoringParameters,
-    compute_loadflow_and_metrics,
+    compute_loadflow,
     compute_metrics_single_timestep,
     score_strategy_worst_k_batch,
     score_topology_batch,
@@ -54,7 +54,7 @@ from toop_engine_topology_optimizer.ac.types import (
     TopologyScoringResult,
 )
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACOptimizerParameters
-from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
+from toop_engine_topology_optimizer.interfaces.messages.commons import GridFile, OptimizerType
 from toop_engine_topology_optimizer.interfaces.messages.results import (
     Metrics,
     OptimizationStoppedResult,
@@ -82,6 +82,36 @@ class DcStoppedWithoutResultsError(Exception):
     def __init__(self, result: OptimizationStoppedResult) -> None:
         super().__init__(f"DC stopped before publishing results: reason={result.reason}, message={result.message}")
         self.result = result
+
+
+def raise_if_base_case_not_converged(loadflow: LoadflowResultsPolars, base_case_id: Optional[str]) -> None:
+    """Raise if the AC loadflow of the base case did not converge.
+
+    Without base case results, neither the N-0 metrics nor the fitness of the unsplit grid can be computed.
+
+    Parameters
+    ----------
+    loadflow : LoadflowResultsPolars
+        The initial AC loadflow results of the unsplit grid.
+    base_case_id : Optional[str]
+        The id of the base case in the loadflow results. Without a base case, there is nothing to check.
+
+    Raises
+    ------
+    AcNotConvergedError
+        If the base case has no converged result.
+    """
+    if base_case_id is None:
+        return
+    base_case_statuses = (
+        loadflow.converged.filter(pl.col("contingency") == base_case_id).select("status").collect()["status"].to_list()
+    )
+    # The base case can have one row per synchronous component. It passes if any of them converged, so a failing
+    # island does not stop the optimization while the main component converged.
+    if ConvergenceStatus.CONVERGED.value not in base_case_statuses:
+        raise AcNotConvergedError(
+            f"Initial AC loadflow did not converge in the base case {base_case_id!r}: statuses {base_case_statuses}"
+        )
 
 
 def update_initial_metrics_with_worst_k_contingencies(
@@ -144,11 +174,11 @@ def make_runner(
     n_processes: int,
     batch_size: Optional[int],
     processed_gridfile_fs: AbstractFileSystem,
-    lf_params: pypowsybl.loadflow.Parameters | dict | None = None,
+    lf_params: pypowsybl.loadflow.Parameters | None = None,
     result_filter: Optional[LoadflowResultFilter] = None,
     use_limit_violations: bool = False,
     contingency_propagation: bool = True,
-) -> AbstractLoadflowRunner:
+) -> PowsyblRunner:
     """Initialize a runner for a gridfile, action set and n-1 def
 
     Parameters
@@ -170,7 +200,7 @@ def make_runner(
         Internally, only the data folder is passed around as a dirfs.
         Note that the unprocessed_gridfile_fs is not needed here anymore, as all preprocessing steps that need the
         unprocessed gridfiles were already done.
-    lf_params: Optional[pypowsybl.loadflow.Parameters | dict]
+    lf_params: Optional[pypowsybl.loadflow.Parameters]
         The loadflow parameters to use for the runner, if any. This is passed in the preprocessing results
         and can be used to run the loadflows with the same parameters
         as the initial loadflow in the preprocessing step.
@@ -180,49 +210,31 @@ def make_runner(
         If None, every row is kept.
     use_limit_violations: bool
         Whether the N-1 loadflows of a powsybl runner read the limit violation table instead of monitoring the elements
-        for every contingency, from the ACGAParameters. Not supported by pandapower.
+        for every contingency, from the ACGAParameters.
     contingency_propagation: bool
         Whether powsybl propagates the contingencies to the breakers isolating them, from the ACGAParameters. If False,
-        the busbar contingencies are propagated like the DC solver models busbar outages. Has no effect on pandapower.
+        the busbar contingencies are propagated like the DC solver models busbar outages.
 
     Returns
     -------
-    AbstractLoadflowRunner
-        The initialized loadflow runner, either Pandapower or Powsybl
-
-    Raises
-    ------
-    ValueError
-        If the framework is unknown, or if use_limit_violations is set for a pandapower grid.
+    PowsyblRunner
+        The initialized loadflow runner
     """
     logger.debug(
         "Initializing loadflow runner "
-        f"framework={grid_file.framework}, grid_folder={grid_file.grid_folder}, "
+        f"grid_folder={grid_file.grid_folder}, "
         f"n_processes={n_processes}, batch_size={batch_size}"
     )
 
-    if grid_file.framework == Framework.PANDAPOWER:
-        if use_limit_violations:
-            raise ValueError("use_limit_violations is only supported for powsybl grids")
-        runner = PandapowerRunner(
-            n_processes=n_processes,
-            batch_size=batch_size,
-            lf_params=lf_params if isinstance(lf_params, dict) else None,
-            result_filter=result_filter,
-        )
-        grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_pandapower"]
-    elif grid_file.framework == Framework.PYPOWSYBL:
-        runner = PowsyblRunner(
-            n_processes=n_processes,
-            batch_size=batch_size,
-            lf_params=lf_params if isinstance(lf_params, pypowsybl.loadflow.Parameters) else None,
-            result_filter=result_filter,
-            use_limit_violations=use_limit_violations,
-            dc_solver_propagation=not contingency_propagation,
-        )
-        grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    else:
-        raise ValueError(f"Unknown framework {grid_file.framework}")
+    runner = PowsyblRunner(
+        n_processes=n_processes,
+        batch_size=batch_size,
+        lf_params=lf_params,
+        result_filter=result_filter,
+        use_limit_violations=use_limit_violations,
+        dc_solver_propagation=not contingency_propagation,
+    )
+    grid_file_path = Path(grid_file.grid_folder) / PREPROCESSING_PATHS["grid_file_path_powsybl"]
     runner.load_base_grid_fs(filesystem=processed_gridfile_fs, grid_path=grid_file_path)
     runner.store_action_set(action_set)
     runner.store_nminus1_definition(nminus1_definition)
@@ -272,7 +284,7 @@ def initialize_optimization(
         The initial strategy
     """
     ga_config = params.ga_config
-    logger.info("Initializing AC optimization", framework={grid_file.framework}, seed={ga_config.seed})
+    logger.info("Initializing AC optimization", seed={ga_config.seed})
     if ga_config.use_limit_violations and ga_config.enable_critical_voltage_rejection:
         logger.warning(
             "The critical voltage rejection is not implemented for loadflows from the limit violation table, "
@@ -366,33 +378,32 @@ def initialize_optimization(
     initial_loadflow_reference = params.initial_loadflow
     if initial_loadflow_reference is None:
         logger.info("No initial loadflow provided, computing initial AC loadflow")
-        initial_loadflow, _, initial_metrics = compute_loadflow_and_metrics(
-            topology=unsplit_topology,
+        initial_loadflow, initial_additional_info = compute_loadflow(
+            actions=unsplit_topology.actions,
+            disconnections=unsplit_topology.disconnections,
+            pst_setpoints=unsplit_topology.pst_setpoints,
             runner=runner_group[0],
-            base_case_id=base_case_id,
-            critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
-            critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
-            limit_scope=params.ga_config.limit_scope,
         )
         initial_loadflow_reference = store_loadflow(initial_loadflow)
         logger.debug(f"Initial AC loadflow computed and stored under reference={initial_loadflow_reference}")
     else:
         logger.info(f"Using precomputed initial loadflow reference={initial_loadflow_reference}")
         # If the initial loadflow is passed in, we load it from the database
-        initial_loadflow = loadflow_ref(initial_loadflow_reference)
-        # Compute the metrics for the initial loadflow
-        initial_metrics = compute_metrics_single_timestep(
-            actions=unsplit_topology.actions,
-            disconnections=unsplit_topology.disconnections,
-            loadflow=initial_loadflow,
-            additional_info=None,
-            base_case_id=base_case_id,
-            critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
-            critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
-            limit_scope=params.ga_config.limit_scope,
-            displayed_branch_ids=nminus1_definition.displayed_branch_ids,
-        )
-        logger.debug("Computed initial metrics from provided loadflow")
+        initial_loadflow, initial_additional_info = loadflow_ref(initial_loadflow_reference), None
+
+    # The metrics need the base case results, so a non-converging base case stops the optimization here
+    raise_if_base_case_not_converged(initial_loadflow, base_case_id)
+    initial_metrics = compute_metrics_single_timestep(
+        actions=unsplit_topology.actions,
+        disconnections=unsplit_topology.disconnections,
+        loadflow=initial_loadflow,
+        additional_info=initial_additional_info,
+        base_case_id=base_case_id,
+        critical_voltage_jump_percent=params.ga_config.critical_voltage_jump_percent,
+        critical_va_diff_degree=params.ga_config.critical_va_diff_degree,
+        limit_scope=params.ga_config.limit_scope,
+        displayed_branch_ids=nminus1_definition.displayed_branch_ids,
+    )
 
     # Update the initial metrics with the worst k contingencies
     update_initial_metrics_with_worst_k_contingencies(
@@ -475,7 +486,6 @@ def initialize_optimization(
             store_loadflow_fn=store_loadflow,
             load_loadflow_fn=loadflow_ref,
             rng=rng,
-            framework=grid_file.framework,
             runners=runner_group,
             worst_k_runner_groups=worst_k_runner_group,
             action_set=action_set,

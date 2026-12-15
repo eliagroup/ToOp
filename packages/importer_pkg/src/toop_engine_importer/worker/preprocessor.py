@@ -285,7 +285,6 @@ def preprocess(
     lf_params = load_lf_params_from_fs(output_dirfs, Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]))
     info, _, _ = load_grid(
         data_folder_dirfs=output_dirfs,
-        pandapower=False,
         parameters=preprocess_parameters,
         status_update_fn=status_update_fn,
         lf_params=lf_params,

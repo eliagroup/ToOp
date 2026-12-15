@@ -13,8 +13,8 @@ views {
     title 'Asset topology -- master to runtime to simplified'
     description '
       For anyone holding an asset topology and needing to know which one it is.
-      The model is backend-neutral -- that is why pandapower and PyPowSyBl are
-      interchangeable here -- but it is not a single object. It passes through
+      The model is independent of the grid file format, but it is not a
+      single object. It passes through
       three forms, and the two transitions between them are where the confusion
       usually is, so this view shows only those.
 

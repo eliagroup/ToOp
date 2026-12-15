@@ -11,21 +11,21 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import numpy as np
-import pandapower as pp
 import pandas as pd
 import polars as pl
 import pypowsybl
 import pytest
 import structlog
+import structlog.testing
 from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.network import Network
 from toop_engine_dc_solver.preprocess.convert_to_jax import load_grid
+from toop_engine_grid_helpers.powsybl.example_grids import create_complex_grid_nminus1_definition
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import get_powsybl_loadflow_parameters, get_single_slack_parameters
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs, save_lf_params_to_fs
 from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import get_node_breaker_master_asset_topology
-from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id
-from toop_engine_importer.pandapower_import.preprocessing import modify_constan_z_load
+from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id, get_trafo3w_leg_ids
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
 from toop_engine_importer.pypowsybl_import.contingency_from_file import (
     get_all_element_names,
@@ -768,86 +768,9 @@ def test_import_grid_with_security_analysis_node_breaker_with_svc(
     # make sure the dc solver does not crash with the svc
     info, _, _ = load_grid(
         data_folder_dirfs=DirFileSystem(str(import_result.data_folder)),
-        pandapower=False,
         parameters=PreprocessParameters(),
     )
     assert isinstance(info, DynamicInformationStats)
-
-
-def test_modify_constan_z_load():
-    # Create a simple pandapower network
-    net = pp.create_empty_network()
-
-    # Add some buses
-    b1 = pp.create_bus(net, vn_kv=20)
-    b2 = pp.create_bus(net, vn_kv=0.4)
-
-    # Add loads with voltage-dependent active and reactive shares.
-    pp.create_load(net, bus=b1, p_mw=0.1, q_mvar=0.05, const_z_p_percent=100.0, const_z_q_percent=100.0)
-    pp.create_load(net, bus=b2, p_mw=0.2, q_mvar=0.1, const_z_p_percent=50.0, const_z_q_percent=50.0)
-
-    # Modify constant z load
-    modify_constan_z_load(net, value=0.0)
-
-    # Check if the load with const_z_percent = 100.0 is modified
-    assert (
-        net.load.loc[np.isclose(net.load["const_z_p_percent"], 0.0) & np.isclose(net.load["const_z_q_percent"], 0.0)].shape[
-            0
-        ]
-        == 1
-    )
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 100.0) & np.isclose(net.load["const_z_q_percent"], 100.0)
-        ].shape[0]
-        == 0
-    )
-
-    # Check if the load with const_z_percent != 100.0 is not modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 50.0) & np.isclose(net.load["const_z_q_percent"], 50.0)
-        ].shape[0]
-        == 1
-    )
-
-
-def test_modify_constan_z_load_with_different_value():
-    # Create a simple pandapower network
-    net = pp.create_empty_network()
-
-    # Add some buses
-    b1 = pp.create_bus(net, vn_kv=20)
-    b2 = pp.create_bus(net, vn_kv=0.4)
-
-    # Add loads with voltage-dependent active and reactive shares.
-    pp.create_load(net, bus=b1, p_mw=0.1, q_mvar=0.05, const_z_p_percent=100.0, const_z_q_percent=100.0)
-    pp.create_load(net, bus=b2, p_mw=0.2, q_mvar=0.1, const_z_p_percent=50.0, const_z_q_percent=50.0)
-
-    # Modify constant z load
-    modify_constan_z_load(net, value=75.0)
-
-    # Check if the load with const_z_percent = 100.0 is modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 75.0) & np.isclose(net.load["const_z_q_percent"], 75.0)
-        ].shape[0]
-        == 1
-    )
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 100.0) & np.isclose(net.load["const_z_q_percent"], 100.0)
-        ].shape[0]
-        == 0
-    )
-
-    # Check if the load with const_z_percent != 100.0 is not modified
-    assert (
-        net.load.loc[
-            np.isclose(net.load["const_z_p_percent"], 50.0) & np.isclose(net.load["const_z_q_percent"], 50.0)
-        ].shape[0]
-        == 1
-    )
 
 
 def test_create_nminus1_definition_from_masks_basic(ucte_file):
@@ -922,3 +845,53 @@ def test_create_nminus1_definition_from_masks_busbars(
     # Only the busbars and couplers of the relevant station VL2 are monitored, not those of the outaged busbar's station
     assert {element.id for element in monitored if element.kind == "bus"} == set(busbar_sections.index[is_vl2])
     assert {"VL2_BREAKER", "VL2_BREAKER#0"} <= {element.id for element in monitored if element.kind == "switch"}
+
+
+def test_import_grid_with_security_analysis_monitored_trafo3w_legs_in_input_are_replaced_by_its_legs(
+    complex_grid_network_unconverted: Network,
+    cgmes_importer_parameters: CgmesImporterParameters,
+    tmp_path: Path,
+) -> None:
+    """A monitored 3W transformer named together with its legs is monitored through its legs only.
+
+    The legs only exist after the 3W to 2W conversion, so the input legs are removed with a warning before the
+    conversion. The converted 3W transformer then provides its three legs once in the grid-validated N-1 definition.
+    """
+    trafo3w_id = "3W"
+    input_definition = create_complex_grid_nminus1_definition()
+    leg_ids = get_trafo3w_leg_ids(trafo3w_id)
+    input_definition = input_definition.model_copy(
+        update={
+            "monitored_elements": [
+                *input_definition.monitored_elements,
+                *[MonitoredElement(id=leg_id, type="TWO_WINDINGS_TRANSFORMER", kind="branch") for leg_id in leg_ids],
+            ]
+        }
+    )
+    input_nminus1_definition_file = tmp_path / "input_nminus1_definition.json"
+    save_nminus1_definition(input_nminus1_definition_file, input_definition)
+    input_grid_path = tmp_path / "complex_grid.xiidm"
+    complex_grid_network_unconverted.save(input_grid_path)
+    importer_parameters = cgmes_importer_parameters.model_copy(
+        update={
+            "grid_model_file": input_grid_path,
+            "data_folder": tmp_path / "processed",
+            "fail_on_non_convergence": False,
+            "input_nminus1_definition_file": input_nminus1_definition_file,
+        }
+    )
+
+    with structlog.testing.capture_logs() as cap_logs:
+        import_result = preprocessing.import_grid_with_security_analysis(
+            importer_parameters=importer_parameters
+        ).import_result
+
+    dropped_legs = [entry for entry in cap_logs if entry["event"] == "trafo3w_legs_dropped_from_monitored_elements"]
+    assert len(dropped_legs) == 1
+    assert dropped_legs[0]["trafo3w_id"] == trafo3w_id
+    assert dropped_legs[0]["dropped_leg_ids"] == leg_ids
+
+    definition = load_nminus1_definition(import_result.data_folder / PREPROCESSING_PATHS["nminus1_definition_file_path"])
+    monitored_ids = [element.id for element in definition.monitored_elements]
+    assert trafo3w_id not in monitored_ids
+    assert [monitored_ids.count(leg_id) for leg_id in leg_ids] == [1, 1, 1]

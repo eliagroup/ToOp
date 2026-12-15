@@ -125,7 +125,7 @@ class ImportResult(BaseModel):
     optimization_required: bool = True
     """Whether the imported AC overload energies require topology optimization for the configured threshold."""
 
-    grid_type: Literal["ucte", "cgmes", "power_factory", "hybrid"] = "cgmes"
+    grid_type: Literal["ucte", "cgmes"] = "cgmes"
     """Deprecated. Retained for backward compatibility and not set; the import does not depend on the grid format."""
 
 

@@ -68,7 +68,7 @@ def imported_complex_node_breaker_grid(tmp_path_factory: pytest.TempPathFactory)
     )
     # The DC preprocessing writes the action set the optimizer loads. The loadflow parameters the importer found and
     # saved stay as they are: the optimizer has to run with the same ones to reproduce the initial loadflow.
-    load_grid(data_folder_dirfs=DirFileSystem(str(folder)), pandapower=False)
+    load_grid(data_folder_dirfs=DirFileSystem(str(folder)))
     return root, imported.initial_loadflow
 
 

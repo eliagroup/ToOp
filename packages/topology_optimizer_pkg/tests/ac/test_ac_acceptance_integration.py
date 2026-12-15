@@ -76,7 +76,6 @@ def acceptance_grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
         importer_parameters=importer_parameters,
         data_folder=data_folder,
         preprocessing_parameters=preprocessing_parameters,
-        is_pandapower_net=False,
     )
     return data_folder
 

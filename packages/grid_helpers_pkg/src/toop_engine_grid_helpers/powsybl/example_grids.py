@@ -3201,8 +3201,16 @@ def create_complex_grid_nminus1_definition() -> Nminus1Definition:
         ],
         "THREE_WINDINGS_TRANSFORMER": list(three_winding_names),
     }
+    # Tie lines are named by the names of their boundary lines, as the import names them
+    tie_line_names = {
+        "Tie_NL_BE_1": "NL-BE border 1 NL side ## NL-BE border 1 BE side",
+        "Tie_NL_BE_2": "NL-BE border 2 NL side ## NL-BE border 2 BE side",
+        "Tie_NL_4_1": "NL 4 tie line station side ## NL 4 tie line remote side",
+        "Dangling_outbound + Dangling_ch_inbound": "Dangling outbound ## Dangling CH inbound",
+    }
+    element_names = {**three_winding_names, **tie_line_names}
     monitored_elements = [
-        MonitoredElement(id=element_id, name=three_winding_names.get(element_id, ""), type=element_type, kind="branch")
+        MonitoredElement(id=element_id, name=element_names.get(element_id, ""), type=element_type, kind="branch")
         for element_type, element_ids in monitored_ids.items()
         for element_id in element_ids
     ]

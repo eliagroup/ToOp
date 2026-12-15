@@ -27,6 +27,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     get_branches_with_i,
     get_branches_with_i_max,
     get_injections_with_i,
+    get_tie_line_names,
     get_voltage_level_ids_in_area,
     get_voltage_level_with_region,
     load_lf_params_from_fs,
@@ -438,3 +439,43 @@ def test_ucte_country_codes_match_the_country_the_powsybl_ucte_import_assigns(uc
     net = pypowsybl.network.load_from_string("country_test.uct", ucte)
 
     assert set(net.get_substations(attributes=["country"])["country"]) == {iso_code}
+
+
+def test_get_tie_line_names_joins_the_ucte_names_of_the_halves_when_grid_is_ucte(ucte_file: Path) -> None:
+    net = pypowsybl.network.load(ucte_file)
+
+    names = get_tie_line_names(net)
+
+    assert names["XB__F_21 B_SU1_21 1 + XB__F_21 D8SU1_21 1"] == "Test TL 2/2 ## Test TL 2/1"
+    assert names["XB__F_11 B_SU1_11 1 + XB__F_11 D8SU1_11 1"] == "Test TL 1/2 ## Test TL 1/1"
+
+
+def test_get_tie_line_names_takes_the_boundary_line_names_when_ucte_halves_have_no_element_name(ucte_file: Path) -> None:
+    net = pypowsybl.network.load(ucte_file)
+    tie_line = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]).iloc[0]
+    net.remove_elements_properties(ids=[tie_line.boundary_line1_id, tie_line.boundary_line2_id], properties="elementName")
+    boundary_names = net.get_boundary_lines(attributes=["name"])["name"]
+
+    names = get_tie_line_names(net)
+
+    assert names[tie_line.name] == (
+        boundary_names[tie_line.boundary_line1_id] + " ## " + boundary_names[tie_line.boundary_line2_id]
+    )
+
+
+def test_get_tie_line_names_names_each_half_by_its_own_format_when_grids_merged(
+    complex_grid_merged_with_lu_ucte: pypowsybl.network.Network,
+) -> None:
+    names = get_tie_line_names(complex_grid_merged_with_lu_ucte)
+
+    assert names["1WEST_11 XBE_LU11 1 + Dangling_LU_BE"] == "BE-LU ## BE-LU border BE side"
+    assert names["Tie_NL_BE_1"] == "NL-BE border 1 NL side ## NL-BE border 1 BE side"
+
+
+def test_get_tie_line_names_names_tie_line_by_id_when_no_half_has_a_name() -> None:
+    net = pypowsybl.network.create_eurostag_tutorial_example1_with_tie_lines_and_areas()
+    assert (net.get_boundary_lines(attributes=["name"])["name"] == "").all()
+
+    names = get_tie_line_names(net)
+
+    assert names.to_dict() == {tie_line_id: tie_line_id for tie_line_id in net.get_tie_lines().index}

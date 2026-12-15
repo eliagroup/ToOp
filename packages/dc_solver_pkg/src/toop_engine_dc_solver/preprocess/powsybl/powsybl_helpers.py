@@ -24,6 +24,7 @@ from beartype.typing import Literal, Optional
 from pandera import Field
 from pandera.typing import Index, Series
 from pypowsybl.network import Network
+from toop_engine_grid_helpers.powsybl.powsybl_helpers import get_tie_line_names
 from toop_engine_interfaces.interface_helpers import get_empty_dataframe_from_model
 from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 from toop_engine_interfaces.types import OperationalLimit
@@ -126,7 +127,7 @@ def has_ucte_element_name(elements: pd.DataFrame, element_name_column: str = "el
     """Return which elements carry a UCTE element name.
 
     UCTE stores the names of lines, transformers and boundary lines in the property elementName. In a grid that merges
-    formats, only elements from UCTE can have it; powsybl reports a missing property as an empty string.
+    UCTE with other formats, only the elements from UCTE have it; powsybl reports a missing property as an empty string.
 
     Parameters
     ----------
@@ -147,7 +148,7 @@ def has_ucte_element_name(elements: pd.DataFrame, element_name_column: str = "el
 
 
 def get_display_names(elements: pd.DataFrame, element_name_column: str) -> np.ndarray:
-    """Name elements of a grid that merges formats, element by element.
+    """Name the elements of a grid element by element, independent of the source format of the grid.
 
     An element with a UCTE element name is named ``"<id>: <element name>"``, any other element by its name, or by its id
     if it has no name.
@@ -319,21 +320,7 @@ def get_trafos(net: Network, net_pu: Optional[Network] = None) -> pat.DataFrame[
     # equal pypowsybls to dc_use_transformer_ratio = True
     trafos["x"] = trafos["x"] / trafos["rho"]
 
-    if net._source_format == "UCTE":
-        trafos["name"] = trafos.index + ": " + trafos.elementName
-    elif net._source_format == "CGMES":
-        trafos["name"] = trafos.name
-    elif net._source_format == "hybrid":
-        trafos["name"] = get_display_names(trafos, "elementName")
-
-    else:
-        trafos["name"] = (
-            trafos["bus_breaker_bus1_id"]
-            + " ## "
-            + trafos["bus_breaker_bus2_id"]
-            + " ## "
-            + (trafos["elementName"] if "elementName" in trafos.keys() else trafos["name"])
-        )
+    trafos["name"] = get_display_names(trafos, "elementName")
     linear_psts = get_linear_pst(net, mode="dc")
     trafos["pst_linear"] = False
     trafos["has_pst_tap"] = False
@@ -510,27 +497,7 @@ def get_tie_lines(net: Network, net_pu: Optional[Network] = None) -> pat.DataFra
     tie_lines.index = tie_lines_nopu.index
     tie_lines["x"] = tie_lines["x_d1"] + tie_lines["x_d2"]
     tie_lines["r"] = tie_lines["r_d1"] + tie_lines["r_d2"]
-    if net._source_format == "UCTE":
-        tie_lines["name"] = tie_lines.index
-    elif net._source_format == "CGMES":
-        tie_lines["name"] = tie_lines["name_d1"] + " ## " + tie_lines["name_d2"]
-    elif net._source_format == "hybrid":
-        is_ucte = has_ucte_element_name(tie_lines, "elementName_nopu_d1") | has_ucte_element_name(
-            tie_lines, "elementName_nopu_d2"
-        )
-        tie_lines["name"] = np.where(is_ucte, tie_lines.index, tie_lines["name_d1"] + " ## " + tie_lines["name_d2"])
-    else:
-        tie_lines["name"] = (
-            tie_lines["bus_breaker_bus_id_nopu_d1"]
-            + " ## "
-            + tie_lines["pairing_key"]
-            + " ## "
-            + tie_lines["bus_breaker_bus_id_nopu_d2"]
-            + " ## "
-            + (tie_lines["elementName_nopu_d1"] if "elementName_nopu_d1" in tie_lines.keys() else tie_lines["name_d1"])
-            + " ## "
-            + (tie_lines["elementName_nopu_d2"] if "elementName_nopu_d2" in tie_lines.keys() else tie_lines["name_d2"])
-        )
+    tie_lines["name"] = get_tie_line_names(net)
 
     return add_missing_branch_model_columns(tie_lines[["x", "r", "name"]])
 
@@ -564,20 +531,7 @@ def get_lines(net: Network, net_pu: Optional[Network] = None) -> pat.DataFrame[B
         right_index=True,
         how="left",
     )
-    if net._source_format == "UCTE":
-        lines["name"] = lines.index + lines.name + lines.elementName_nopu
-    elif net._source_format == "CGMES":
-        lines["name"] = lines.name
-    elif net._source_format == "hybrid":
-        lines["name"] = get_display_names(lines, "elementName_nopu")
-    else:
-        lines["name"] = (
-            lines["bus_breaker_bus1_id_nopu"]
-            + " ## "
-            + lines["bus_breaker_bus2_id_nopu"]
-            + " ## "
-            + (lines["elementName_nopu"] if "elementName_nopu" in lines.keys() else lines["name"])
-        )
+    lines["name"] = get_display_names(lines, "elementName_nopu")
     return add_missing_branch_model_columns(lines[["x", "r", "name"]])
 
 

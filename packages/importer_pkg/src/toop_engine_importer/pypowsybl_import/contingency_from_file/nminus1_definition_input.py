@@ -16,6 +16,7 @@ import structlog
 from fsspec import AbstractFileSystem
 from pypowsybl.network import ElementType
 from pypowsybl.network.impl.network import Network
+from toop_engine_grid_helpers.powsybl.powsybl_helpers import get_tie_line_names
 from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, get_trafo3w_id
 from toop_engine_importer.pypowsybl_import.contingency_from_file.helper_functions import get_all_element_names
 from toop_engine_interfaces.nminus1_definition import (
@@ -52,8 +53,8 @@ GridElementT = TypeVar("GridElementT", bound=GridElement)
 def _get_grid_element_names(network: Network) -> dict[str, str]:
     """Get the name per grid element id as the DC solver preprocessing names it. Unnamed elements are left out.
 
-    UCTE lines and transformers are named ``<id>: <elementName>``, UCTE tie lines by their id and other UCTE elements by
-    their ``elementName``. Everything else keeps its Powsybl ``name``.
+    UCTE lines and transformers are named ``<id>: <elementName>`` and other UCTE elements by their ``elementName``. Tie
+    lines are named by their halves, see :func:`get_tie_line_names`. Everything else keeps its Powsybl ``name``.
     """
     names = []
     for element_type in get_args(GridElementType):
@@ -62,13 +63,15 @@ def _get_grid_element_names(network: Network) -> dict[str, str]:
         elements = network.get_elements(powsybl_type, all_attributes=True)
         element_names = elements["name"].fillna("")
         ids = elements.index.to_series()
-        if "elementName" in elements:
+        if element_type == "TIE_LINE":
+            # A tie line named by its id has no name of its own
+            tie_line_names = get_tie_line_names(network)
+            element_names = tie_line_names.where(tie_line_names != tie_line_names.index, "")
+        elif "elementName" in elements:
             ucte_names = elements["elementName"].fillna("")
             if element_type in ("LINE", "TWO_WINDINGS_TRANSFORMER"):
                 ucte_names = (ids + ": " + ucte_names).where(ucte_names != "", "")
             element_names = ucte_names.where(ucte_names != "", element_names)
-        elif element_type == "TIE_LINE" and "elementName_1" in elements:
-            element_names = element_names.where(elements["elementName_1"].isna(), ids)
         names.append(element_names)
     names = pd.concat(names)
     return names[names != ""].to_dict()

@@ -28,6 +28,8 @@ from toop_engine_dc_solver.preprocess.powsybl.powsybl_helpers import (
     get_trafos,
 )
 from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
     grouped_pst_grid_example,
     parallel_pst_example,
 )
@@ -180,29 +182,9 @@ def test_get_tie_lines():
         assert tie_lines.loc[id, "r"] == connected_dangling_pu["r"].sum(), (
             f"Expected r for tie line {id} to match sum of per unit dangling lines"
         )
-        bus_breaker_d1 = dangling_lines.loc[dangling_1, "bus_breaker_bus_id"]
-        bus_breaker_d2 = dangling_lines.loc[dangling_2, "bus_breaker_bus_id"]
-        pairing = orig_tie_lines.loc[id, "pairing_key"]
-        element_name_d1 = (
-            dangling_lines.loc[dangling_1, "elementName"]
-            if "elementName" in dangling_lines.columns
-            else dangling_lines.loc[dangling_1, "name"]
-        )
-        element_name_d2 = (
-            dangling_lines.loc[dangling_2, "elementName"]
-            if "elementName" in dangling_lines.columns
-            else dangling_lines.loc[dangling_2, "name"]
-        )
-        expected_name = " ## ".join(
-            [
-                bus_breaker_d1,
-                pairing,
-                bus_breaker_d2,
-                element_name_d1,
-                element_name_d2,
-            ]
-        )
-        assert tie_lines.loc[id, "name"] == expected_name
+        # Without a UCTE half and without names of its boundary lines, a tie line is named by its id
+        assert dangling_lines.loc[[dangling_1, dangling_2], "name"].tolist() == ["", ""]
+        assert tie_lines.loc[id, "name"] == id
 
 
 def test_get_tie_lines_empty():
@@ -211,21 +193,19 @@ def test_get_tie_lines_empty():
     assert tie_lines.empty, "Expected no tie lines in IEEE 57 network"
 
 
-def test_get_tie_lines_hybrid_names_ucte_tie_lines_by_id_when_no_cgmes_part(ucte_file: Path) -> None:
+def test_get_tie_lines_names_ucte_tie_lines_by_their_halves_when_grid_is_only_ucte(ucte_file: Path) -> None:
     net = pypowsybl.network.load(ucte_file)
-    net._source_format = "hybrid"
 
     tie_lines = get_tie_lines(net)
 
-    assert np.array_equal(tie_lines["name"].values, net.get_tie_lines().index.values)
+    assert tie_lines.loc["XB__F_21 B_SU1_21 1 + XB__F_21 D8SU1_21 1", "name"] == "Test TL 2/2 ## Test TL 2/1"
 
 
-def test_get_tie_lines_hybrid_names_tie_lines_per_element_when_grids_merged(
+def test_get_tie_lines_names_tie_lines_per_element_when_grids_merged(
     complex_grid_merged_with_lu_ucte: Network,
 ) -> None:
-    """A tie line between the complex grid and the UCTE LU grid has a UCTE half, so it is named by its id."""
+    """A tie line between the complex grid and the UCTE LU grid names each half by its own format."""
     net = complex_grid_merged_with_lu_ucte
-    net._source_format = "hybrid"
     names_d1 = net.get_boundary_lines(attributes=["name"])["name"]
     non_ucte_tie_line = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]).loc[
         "Dangling_outbound + Dangling_ch_inbound"
@@ -233,15 +213,14 @@ def test_get_tie_lines_hybrid_names_tie_lines_per_element_when_grids_merged(
 
     tie_lines = get_tie_lines(net)
 
-    assert tie_lines.loc["1WEST_11 XBE_LU11 1 + Dangling_LU_BE", "name"] == "1WEST_11 XBE_LU11 1 + Dangling_LU_BE"
+    assert tie_lines.loc["1WEST_11 XBE_LU11 1 + Dangling_LU_BE", "name"] == "BE-LU ## BE-LU border BE side"
     assert tie_lines.loc["Dangling_outbound + Dangling_ch_inbound", "name"] == (
         names_d1[non_ucte_tie_line["boundary_line1_id"]] + " ## " + names_d1[non_ucte_tie_line["boundary_line2_id"]]
     )
 
 
-def test_get_trafos_hybrid_names_ucte_trafos_by_element_name_or_id_when_no_cgmes_part(ucte_file: Path) -> None:
+def test_get_trafos_names_ucte_trafos_by_element_name_or_id_when_grid_is_only_ucte(ucte_file: Path) -> None:
     net = pypowsybl.network.load(ucte_file)
-    net._source_format = "hybrid"
     trafos_orig = net.get_2_windings_transformers(all_attributes=True)
 
     trafos = get_trafos(net)
@@ -252,11 +231,10 @@ def test_get_trafos_hybrid_names_ucte_trafos_by_element_name_or_id_when_no_cgmes
     assert trafos.loc["0BBBBB5  0AAAAA2  1", "name"] == "0BBBBB5  0AAAAA2  1"
 
 
-def test_get_trafos_hybrid_names_trafo_by_id_when_it_has_neither_element_name_nor_name(
+def test_get_trafos_names_trafo_by_id_when_it_has_neither_element_name_nor_name(
     complex_grid_merged_with_lu_ucte: Network,
 ) -> None:
     net = complex_grid_merged_with_lu_ucte
-    net._source_format = "hybrid"
     trafo_names = net.get_2_windings_transformers(attributes=["name"])["name"]
     assert (trafo_names == "").all()
 
@@ -380,12 +358,11 @@ def test_is_linear_pst_step_table_detects_variable_impedance() -> None:
     assert _is_linear_pst_step_table(non_linear_step_table) is False
 
 
-def test_get_lines_hybrid_names_lines_per_element_when_grids_merged(
+def test_get_lines_names_lines_per_element_when_grids_merged(
     complex_grid_merged_with_lu_ucte: Network,
 ) -> None:
     """UCTE lines are named "<id>: <elementName>", the other lines by their name, or their id without one."""
     net = complex_grid_merged_with_lu_ucte
-    net._source_format = "hybrid"
     line_names = net.get_lines(attributes=["name"])["name"]
 
     lines = get_lines(net)
@@ -394,3 +371,18 @@ def test_get_lines_hybrid_names_lines_per_element_when_grids_merged(
     non_ucte_names = line_names[~line_names.index.str.startswith("1")]
     expected_names = non_ucte_names.where(non_ucte_names != "", non_ucte_names.index.to_series())
     assert np.array_equal(lines.loc[non_ucte_names.index, "name"].values, expected_names.values)
+
+
+def test_branch_getters_name_branches_alike_when_merge_order_differs() -> None:
+    """The network merged first sets the source format of the merged grid; the branch names must not depend on it."""
+    node_breaker_first = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    node_breaker_first.merge(create_lu_ucte_grid())
+    ucte_first = create_lu_ucte_grid()
+    ucte_first.merge(create_complex_grid_battery_hvdc_svc_3w_trafo())
+    assert node_breaker_first._source_format != ucte_first._source_format
+
+    for get_branches in (get_lines, get_trafos, get_tie_lines):
+        names_node_breaker_first = get_branches(node_breaker_first)["name"].sort_index()
+        names_ucte_first = get_branches(ucte_first)["name"].sort_index()
+        assert names_node_breaker_first.equals(names_ucte_first), get_branches.__name__
+    assert get_lines(ucte_first).loc["1NORD_11 1MITTE11 1", "name"] == "1NORD_11 1MITTE11 1: Nord-Mitte"

@@ -144,7 +144,6 @@ def test_validate_loadflow_results_unsplit_complex_grid_with_busbar_outages(
     bb_network_data = preprocess(backend, parameters=PreprocessParameters(preprocess_bb_outages=True))
     _info, bb_static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(data_folder)),
-        pandapower=False,
         parameters=PreprocessParameters(preprocess_bb_outages=True),
     )
     bb_static_information = update_static_information(
@@ -301,7 +300,6 @@ def test_validate_loadflows_with_psts(tmp_path: Path) -> None:
 
     _stats, static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(tmp_path)),
-        pandapower=False,
         lf_params=get_cgmes_distributed_slack_parameters(),
     )
     static_information = replace(
@@ -350,7 +348,6 @@ def test_validate_loadflows_with_nonlinear_psts(
 
     _stats, static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(powsybl_data_folder)),
-        pandapower=False,
     )
     static_information = replace(
         static_information,

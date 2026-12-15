@@ -120,7 +120,7 @@ branches. A stale cache is ignored.
 
 `ACGAParameters.use_limit_violations` (default `False`) switches the loadflows of the AC optimizer to the violation
 table. It is passed to `PowsyblRunner(use_limit_violations=True)`, whose N-1 loadflows, AC and DC, then come from
-`run_contingency_analysis_powsybl_violation_table`. It is not available for pandapower grids. A caller of the runner
+`run_contingency_analysis_powsybl_violation_table`. A caller of the runner
 that needs the full N-1 flows, like `validate_loadflow_results`, uses a runner without it.
 
 The AC optimizer measures the fitness and the overload acceptance with the N-1 overload current and ranks the worst

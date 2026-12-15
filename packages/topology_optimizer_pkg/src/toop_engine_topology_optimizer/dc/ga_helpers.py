@@ -11,6 +11,7 @@ import time
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
+from typing import TypeVar
 
 import jax
 from average import EWMA
@@ -22,6 +23,8 @@ from qdax.core.emitters.standard_emitters import EmitterState, ExtraScores, Mixi
 from qdax.custom_types import Descriptor, Fitness
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire
+
+T = TypeVar("T")
 
 
 class MixingEmitterState(EmitterState):
@@ -230,3 +233,26 @@ def update_running_means(running_means: RunningMeans, emitter_state: EmitterStat
     running_means.last_emitter_state = emitter_state
 
     return running_means
+
+
+def first_device_copy(tree: T, distributed: bool) -> T:
+    """Take the first device's copy of a pytree that a distributed run replicated on every device.
+
+    A distributed epoch adds a leading device dimension to the repertoire, the emitter state and the dynamic
+    information. All copies are equal after an epoch, so the first one stands for all of them.
+
+    Parameters
+    ----------
+    tree : T
+        The pytree, with a leading device dimension on every leaf if ``distributed`` is True. ``None`` stays ``None``.
+    distributed : bool
+        Whether the run is distributed over several devices.
+
+    Returns
+    -------
+    T
+        The tree without the device dimension, or the unchanged tree if the run is not distributed.
+    """
+    if not distributed:
+        return tree
+    return jax.tree_util.tree_map(lambda leaf: leaf[0], tree)

@@ -27,7 +27,6 @@ from toop_engine_contingency_analysis.pypowsybl.powsybl_helpers import (
     resolve_branch_limits_for_powsybl,
     translate_contingency_to_powsybl,
     translate_monitored_elements_to_powsybl,
-    validate_powsybl_id_type,
 )
 from toop_engine_interfaces.nminus1_definition import (
     Contingency,
@@ -121,12 +120,7 @@ def translate_nminus1_for_limit_table(
     PowsyblLimitTableDefinition
         The translated definition.
 
-    Raises
-    ------
-    ValueError
-        If the definition uses an id type powsybl does not support.
     """
-    validate_powsybl_id_type(nminus1_definition)
     if nminus1_definition.spps_rules:
         logger.warning("powsybl_spps_rules_ignored", n_spps_rules=len(nminus1_definition.spps_rules))
 

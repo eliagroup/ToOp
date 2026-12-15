@@ -7,8 +7,8 @@
 
 """Translate a :class:`LoadflowResultFilter` policy into polars predicates and apply it.
 
-The policy itself lives in ``toop_engine_interfaces.loadflow_result_filter``; this module owns the interpretation, which is
-backend independent: both the pandapower and the powsybl runner apply the same predicates to the same result schemas.
+The policy itself lives in ``toop_engine_interfaces.loadflow_result_filter``; this module owns the interpretation, i.e.
+the predicates the powsybl runner applies to the result schemas.
 
 The predicates are written in *keep* space, so call sites read ``frame.filter(branch_keep_expr(...))``. Internally each one
 is the negation of a conjunction: every clause has to agree before a row is dropped, which is what makes "any active filter
@@ -43,8 +43,8 @@ def _value_is_known_and_below_threshold(column: str, threshold: float | None) ->
     if threshold is None:
         return pl.lit(True)
     value = pl.col(column)
-    # Both null and NaN occur: the converged pandapower path blanks p/q to null where the terminal carries no current,
-    # while the non-converged path fills every electrical column with NaN. In polars neither test covers the other.
+    # Both null and NaN can occur in the results, e.g. a non-converged outage fills every electrical column with NaN.
+    # In polars neither test covers the other.
     return value.is_not_null() & value.is_not_nan() & (value.abs() < threshold)
 
 

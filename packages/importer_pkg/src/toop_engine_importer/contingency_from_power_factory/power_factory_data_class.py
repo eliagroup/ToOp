@@ -91,7 +91,7 @@ class ContingencyImportSchemaPowerFactory(pa.DataFrameModel):
 class AllGridElementsSchema(pa.DataFrameModel):
     """A AllGridElementsSchema is a DataFrameModel for all grid elements in the grid model.
 
-    The grid model is loaded from the CGMES file in either PyPowsybl or Pandapower.
+    The grid model is loaded from the CGMES file in PyPowsybl.
     """
 
     element_type: pat.Series[str] = pa.Field(nullable=True, isin=list(GridElementType.__args__))

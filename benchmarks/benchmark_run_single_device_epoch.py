@@ -10,7 +10,6 @@ import json
 import os
 import statistics
 import sys
-import tempfile
 import time
 from functools import partial
 from pathlib import Path
@@ -30,8 +29,6 @@ for pkg in [
 ]:
     sys.path.insert(0, str(ROOT / pkg))
 
-from fsspec.implementations.dirfs import DirFileSystem  # noqa: E402
-from toop_engine_dc_solver.example_grids import oberrhein_data  # noqa: E402
 from toop_engine_dc_solver.jax.aggregate_results import aggregate_to_metric_batched, get_worst_k_contingencies  # noqa: E402
 from toop_engine_dc_solver.jax.bsdf import compute_bus_splits  # noqa: E402
 from toop_engine_dc_solver.jax.compute_batch import (  # noqa: E402
@@ -57,9 +54,6 @@ from toop_engine_dc_solver.jax.lodf import calc_lodf_matrix  # noqa: E402
 from toop_engine_dc_solver.jax.multi_outages import build_modf_matrices  # noqa: E402
 from toop_engine_dc_solver.jax.nodal_inj_optim import apply_pst_taps, nodal_inj_optimization  # noqa: E402
 from toop_engine_dc_solver.jax.topology_computations import convert_action_set_index_to_topo  # noqa: E402
-from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax  # noqa: E402
-from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend  # noqa: E402
-from toop_engine_dc_solver.preprocess.preprocess import preprocess  # noqa: E402
 from toop_engine_topology_optimizer.dc.genetic_functions.initialization import (  # noqa: E402
     initialize_genetic_algorithm,
 )
@@ -103,6 +97,7 @@ from toop_engine_topology_optimizer.dc.worker.optimizer import (  # noqa: E402
     run_single_iteration,
 )
 from toop_engine_topology_optimizer.interfaces.messages.commons import DescriptorDef  # noqa: E402
+
 # flake8-in-file-ignores: noqa: PLW0108,T201 (inline function call and no prints)
 
 
@@ -186,7 +181,7 @@ def _get_supported_observed_metrics(dynamic_information, solver_config):
 
 
 def _initialize_small_optimizer(static_information_file: Path, batch_size: int):
-    static_information = _load_or_generate_static_information(static_information_file)
+    static_information = _load_static_information(static_information_file)
     dynamic_information = static_information.dynamic_information
 
     mutation_config = MutationConfig(
@@ -237,15 +232,8 @@ def _initialize_small_optimizer(static_information_file: Path, batch_size: int):
     return algo, jax_data
 
 
-def _load_or_generate_static_information(static_information_file: Path):
-    try:
-        return load_static_information(str(static_information_file))
-    except Exception:
-        tmp_dir = Path(tempfile.mkdtemp(prefix="toop_benchmark_oberrhein_"))
-        oberrhein_data(tmp_dir)
-        backend = PandaPowerBackend(DirFileSystem(str(tmp_dir)))
-        network_data = preprocess(backend)
-        return convert_to_jax(network_data, enable_bb_outage=False)
+def _load_static_information(static_information_file: Path):
+    return load_static_information(str(static_information_file))
 
 
 def _default_static_information_file() -> Path:
@@ -269,7 +257,7 @@ def main() -> None:
         raise FileNotFoundError(f"Static information file not found: {args.static_information_file}")
 
     algo, jax_data = _initialize_small_optimizer(args.static_information_file, batch_size=args.batch_size)
-    static_information = _load_or_generate_static_information(args.static_information_file)
+    static_information = _load_static_information(args.static_information_file)
     dynamic_information = jax_data.dynamic_informations[0]
     solver_config = replace(static_information.solver_config, batch_size_bsdf=args.batch_size)
     supported_observed_metrics = _get_supported_observed_metrics(dynamic_information, solver_config)

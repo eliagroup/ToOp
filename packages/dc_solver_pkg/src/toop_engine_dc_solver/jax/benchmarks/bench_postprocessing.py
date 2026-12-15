@@ -8,7 +8,7 @@
 """Postprocessing benchmarker functions
 
 Provides some helper functions and a command line utility to benchmark DC and
-AC power flows on pandapower using simple ray parallelization.
+AC power flows on powsybl.
 """
 
 import datetime
@@ -23,36 +23,27 @@ from pydantic import BaseModel, PositiveInt
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_dc_solver.jax.topology_computations import random_topology
 from toop_engine_dc_solver.jax.types import ActionIndexComputations
-from toop_engine_dc_solver.postprocess.abstract_runner import (
-    AbstractLoadflowRunner,
-)
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
-    PandapowerRunner,
-)
-from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
-    PowsyblRunner,
-)
+from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_result_helpers_polars import extract_solver_matrices_polars
 from toop_engine_interfaces.nminus1_definition import Nminus1Definition, load_nminus1_definition
 from toop_engine_interfaces.stored_action_set import ActionSet, load_action_set
 
-LoadflowType: TypeAlias = Literal["ac", "dc", "ac_cross_coupler", "dc_cross_coupler"]
+LoadflowType: TypeAlias = Literal["ac", "dc"]
 
 
 def compute_loadflows(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topologies: list[list[int]],
     method: LoadflowType,
 ) -> tuple[list[int], list[int]]:
     """Compute the loadflows for the given topologies
 
-    This can involve multiple methods, e.g. AC and DC loadflows. If no method is passed,
-    this does nothing.
+    Each topology gets a full N-1 loadflow with the given method.
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The runner object
     topologies : list[list[int]]
         The topologies to compute the loadflows for. Includes split busbars but no disconnections.
@@ -69,25 +60,12 @@ def compute_loadflows(
     converged = []
     failures = []
     nminus1_definition = runner.get_nminus1_definition()
+    run_loadflow = runner.run_dc_loadflow if method == "dc" else runner.run_ac_loadflow
     for action in topologies:
-        if method == "dc":
-            res = runner.run_dc_loadflow(action, [])
-            _, _, success = extract_solver_matrices_polars(res, nminus1_definition, 0)
-            converged.append(success.sum().item())
-            failures.append((~success).sum().item())
-        elif method == "ac":
-            res = runner.run_ac_loadflow(action, [])
-            _, _, success = extract_solver_matrices_polars(res, nminus1_definition, 0)
-            converged.append(success.sum().item())
-            failures.append((~success).sum().item())
-        elif method == "ac_cross_coupler":
-            res = runner.run_ac_cross_coupler_loadflow(action)
-            converged.append(res.results[0].converged.sum().item())
-            failures.append((~res.results[0].converged).sum().item())
-        elif method == "dc_cross_coupler":
-            res = runner.run_dc_cross_coupler_loadflow(action)
-            converged.append(res.results[0].converged.sum().item())
-            failures.append((~res.results[0].converged).sum().item())
+        res = run_loadflow(action, [])
+        _, _, success = extract_solver_matrices_polars(res, nminus1_definition, 0)
+        converged.append(success.sum().item())
+        failures.append((~success).sum().item())
     return converged, failures
 
 
@@ -97,9 +75,8 @@ def setup_benchmark(
     n_substations_split: int,
     n_processes_per_topology: int,
     batch_size_per_topology: Optional[int],
-    framework: Literal["pandapower", "powsybl"] = "pandapower",
     seed: int = 0,
-) -> tuple[AbstractLoadflowRunner, list[list[int]]]:
+) -> tuple[PowsyblRunner, list[list[int]]]:
     """Set up a benchmark with dummy data
 
     Parameters
@@ -114,23 +91,18 @@ def setup_benchmark(
         Number of processes to run per topology
     batch_size_per_topology : Optional[int]
         The batch size to use for running the N-1 analysis.
-    framework : Literal["pandapower", "powsybl"]
-        Framework to use
     seed : int
         Seed for the random number generator
 
     Returns
     -------
-    AbstractLoadflowRunner
+    PowsyblRunner
         A loadflow runner which is ready to run loadflows
     list[list[int]]
         A list of topologies of length n_topologies with actions to try
     """
-    grid_path = data_folder / PREPROCESSING_PATHS[f"grid_file_path_{framework}"]
-    if framework == "pandapower":
-        runner = PandapowerRunner(n_processes=n_processes_per_topology, batch_size=batch_size_per_topology)
-    else:
-        runner = PowsyblRunner(n_processes=n_processes_per_topology, batch_size=batch_size_per_topology)
+    grid_path = data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
+    runner = PowsyblRunner(n_processes=n_processes_per_topology, batch_size=batch_size_per_topology)
     runner.load_base_grid(grid_path)
     action_set, nminus1_definition = load_benchmark_aux_data(data_folder)
     runner.store_action_set(action_set)
@@ -178,7 +150,7 @@ def sample_topologies(
 
 
 def run_benchmark(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topologies: list[list[int]],
     method: LoadflowType = "dc",
 ) -> tuple[int, int, float]:
@@ -186,7 +158,7 @@ def run_benchmark(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         A loadflow runner which is ready to run loadflows
     topologies : list[list[int]]
         A list of topologies of length n_topologies with actions to try
@@ -226,9 +198,6 @@ class Args(BaseModel):
     data_folder: str
     """Path to the preprocessing folder containing the stored action set and N-1 definition"""
 
-    framework: Literal["pandapower", "powsybl"]
-    """Framework to use, which also determines the grid file path inside the preprocessing folder"""
-
     n_topologies: PositiveInt
     """Number of topologies to generate"""
 
@@ -262,7 +231,6 @@ def main(args: Args) -> None:
         n_substations_split=args.n_substations_split,
         n_processes_per_topology=args.n_processes_per_topology,
         batch_size_per_topology=args.batch_size_per_topology,
-        framework=args.framework,
         seed=args.seed,
     )
     setup_time = time.time() - setup_start

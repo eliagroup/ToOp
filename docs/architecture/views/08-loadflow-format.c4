@@ -17,9 +17,7 @@ views {
       One folder per evaluated topology, so the AC-Validator writes most of
       them and the importer contributes the initial baseline.
 
-      Five files are always written. Three are optional and only appear when
-      the producing backend filled them -- which in practice means a pandapower
-      run, since PyPowSyBl never populates those tables.
+      Five Parquet files are always written.
 
       Every table is indexed by (timestep, contingency, ...). That prefix is the
       join key across the whole folder, and `converged` is the authoritative
@@ -44,12 +42,6 @@ views {
     }
     style loadflowStore.lfMetadata {
       color slate
-    }
-    style element.tag = #bothBackends {
-      color green
-    }
-    style element.tag = #pandapowerOnly {
-      color amber
     }
   }
 

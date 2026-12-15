@@ -6,6 +6,7 @@
 # Mozilla Public License, version 2.0
 
 import logging
+import multiprocessing
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -14,7 +15,6 @@ import jax.numpy as jnp
 import numpy as np
 import pypowsybl
 import pytest
-import ray
 import structlog
 from confluent_kafka import Consumer, Producer
 from fsspec import AbstractFileSystem
@@ -113,7 +113,6 @@ def ac_main_wrapper(
     ac_main(args, loadflow_result_fs, processed_gridfile_fs, producer, command_consumer, result_consumer)
 
 
-@ray.remote
 def launch_dc_worker(
     kafka_command_topic: str,
     kafka_heartbeat_topic: str,
@@ -140,7 +139,6 @@ def launch_dc_worker(
         pass
 
 
-@ray.remote
 def launch_ac_worker(
     kafka_command_topic: str,
     kafka_heartbeat_topic: str,
@@ -180,28 +178,35 @@ def test_ac_dc_integration(
     grid_folder: Path,
     loadflow_result_folder: Path,
 ) -> None:
-    # Start the ray runtime
-    ray.init(num_cpus=4)
+    # Run each worker in its own process, as in production
+    spawn_context = multiprocessing.get_context("spawn")
 
     loadflow_result_fs = DirFileSystem(str(loadflow_result_folder))
     processed_gridfile_fs = DirFileSystem(str(grid_folder))
+    ac_process = spawn_context.Process(
+        target=launch_ac_worker,
+        kwargs={
+            "kafka_command_topic": kafka_command_topic,
+            "kafka_heartbeat_topic": kafka_heartbeat_topic,
+            "kafka_results_topic": kafka_results_topic,
+            "kafka_connection_str": kafka_connection_str,
+            "processed_gridfile_fs": processed_gridfile_fs,
+            "loadflow_result_fs": loadflow_result_fs,
+        },
+    )
+    dc_process = spawn_context.Process(
+        target=launch_dc_worker,
+        kwargs={
+            "kafka_command_topic": kafka_command_topic,
+            "kafka_heartbeat_topic": kafka_heartbeat_topic,
+            "kafka_results_topic": kafka_results_topic,
+            "kafka_connection_str": kafka_connection_str,
+            "processed_gridfile_fs": processed_gridfile_fs,
+        },
+    )
+    ac_process.start()
+    dc_process.start()
     try:
-        ac_future = launch_ac_worker.remote(
-            kafka_command_topic=kafka_command_topic,
-            kafka_heartbeat_topic=kafka_heartbeat_topic,
-            kafka_results_topic=kafka_results_topic,
-            kafka_connection_str=kafka_connection_str,
-            processed_gridfile_fs=processed_gridfile_fs,
-            loadflow_result_fs=loadflow_result_fs,
-        )
-        dc_future = launch_dc_worker.remote(
-            kafka_command_topic=kafka_command_topic,
-            kafka_heartbeat_topic=kafka_heartbeat_topic,
-            kafka_results_topic=kafka_results_topic,
-            kafka_connection_str=kafka_connection_str,
-            processed_gridfile_fs=processed_gridfile_fs,
-        )
-
         grid_files = [GridFile(framework=Framework.PYPOWSYBL, grid_folder="case57")]
         ac_parameters = ACOptimizerParameters(
             ga_config=ACGAParameters(
@@ -285,11 +290,14 @@ def test_ac_dc_integration(
         producer.flush()
 
         # Give everyone a chance to shutdown
-        ray.get(ac_future)
-        ray.get(dc_future)
+        ac_process.join(timeout=60)
+        dc_process.join(timeout=60)
 
     finally:
-        ray.shutdown()
+        for process in (ac_process, dc_process):
+            if process.is_alive():
+                process.terminate()
+                process.join()
 
 
 @pytest.mark.timeout(100)

@@ -131,9 +131,9 @@ def test_compute_bsdf_lodf_static_flows_with_outages(
 
 
 def test_compute_batch_symmetric_with_bb_outage(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
 ) -> None:
-    topo_indices, static_information = jax_inputs_oberrhein
+    topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     static_information = replace(
         static_information,
         solver_config=replace(
@@ -170,6 +170,12 @@ def test_compute_batch_symmetric_with_bb_outage(
         static_information.dynamic_information.n_branches_monitored,
     )
 
+    # The complex grid has 21 relevant busbars. We compare the load flows corresponding to these busbars in the
+    # n-1 matrix with the load flows calculated using the busbar outage function.
+    n_rel_busbars = 21
+    assert di.action_set.rel_bb_outage_data.valid_busbar_flat_indices.shape == (n_rel_busbars,)
+    bb_outage_index = n_n_1_cases - di.n_bb_outages
+
     # Calculate loadflows due to busbar outage for reference.
     for batch_id in range(topo_indices.action.shape[0]):
         topo_index = topo_indices[batch_id]
@@ -191,10 +197,9 @@ def test_compute_batch_symmetric_with_bb_outage(
             to_nodes=to_node,
             branches_monitored=di.branches_monitored,
         )
-        bb_outage_index = n_n_1_cases - di.n_bb_outages
-        # Note: In oberrhein data, there are total 6 relevant busbars. We compare the load flows corresponding
-        # to these busbars in the n-1 matrix with the load flows calculated using the busbar outage function.
-        n_minus_1_bb_outage = jnp.transpose(full_n_1[batch_id, :, bb_outage_index : bb_outage_index + 6, :], (1, 0, 2))
+        n_minus_1_bb_outage = jnp.transpose(
+            full_n_1[batch_id, :, bb_outage_index : bb_outage_index + n_rel_busbars, :], (1, 0, 2)
+        )
 
         assert jnp.allclose(n_minus_1_bb_outage, lfs_bb_outage_ref, equal_nan=True)
 
@@ -228,14 +233,14 @@ def test_compute_batch_symmetric_with_bb_outage(
 
 
 def test_compute_batch_symmetric_with_bb_outage_nminus1_with_baseline(
-    jax_inputs_oberrhein: tuple[ActionIndexComputations, StaticInformation],
+    jax_inputs_complex_grid_bb_outage: tuple[ActionIndexComputations, StaticInformation],
 ) -> None:
     """Regression test: keep baseline present with bb_outage_as_nminus1 enabled.
 
     In this setup, N-1 contains busbar outages and contingency_success must have
     matching failure-axis length.
     """
-    topo_indices, static_information = jax_inputs_oberrhein
+    topo_indices, static_information = jax_inputs_complex_grid_bb_outage
     di = static_information.dynamic_information
     baseline_analysis = di.bb_outage_baseline_analysis
     if baseline_analysis is None:

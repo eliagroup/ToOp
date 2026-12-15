@@ -22,31 +22,18 @@ from multiprocessing.connection import Connection
 from pathlib import Path
 
 import jax
-import pandapower
 
 # Domain-specific imports (may raise if not available in the environment)
 import pypowsybl
 import structlog
-from beartype.typing import Any, Literal, Optional, Tuple
+from beartype.typing import Any, Optional, Tuple
 from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from omegaconf import DictConfig
 from structlog import DropEvent
 from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
 from toop_engine_dc_solver.jax.types import StaticInformation
-from toop_engine_dc_solver.postprocess.abstract_runner import AbstractLoadflowRunner, AdditionalActionInfo
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
-    PandapowerRunner,
-)
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
-    apply_disconnections as pandapower_apply_disconnections,
-)
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import (
-    apply_topology as pandapower_apply_topology,
-)
-from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
-    PowsyblRunner,
-)
+from toop_engine_dc_solver.postprocess.postprocess_powsybl import AdditionalActionInfo, PowsyblRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import (
     apply_disconnections as powsybl_apply_disconnections,
 )
@@ -151,9 +138,6 @@ class PipelineConfig:
 
     num_cuda_devices: int = 1
     """Number of CUDA devices (GPUs) to utilize."""
-
-    grid_type: Literal["powsybl", "pandapower"] = "powsybl"
-    """Type of grid model being used (power system analysis libraries)."""
 
 
 def set_environment_variables(cfg: DictConfig) -> None:
@@ -340,7 +324,6 @@ def run_preprocessing(
     importer_parameters: CgmesImporterParameters,
     data_folder: Path,
     preprocessing_parameters: PreprocessParameters,
-    is_pandapower_net: bool = False,
 ) -> tuple[DynamicInformationStats, StaticInformation]:
     """
     Run importer preprocessing and extract static information.
@@ -353,8 +336,6 @@ def run_preprocessing(
         Path to the folder where data files are stored and processed.
     preprocessing_parameters : PreprocessParameters
         Parameters for preprocessing and loading the grid.
-    is_pandapower_net : bool, optional
-        Whether to use pandapower for loading the grid. Default is False.
 
     Returns
     -------
@@ -374,7 +355,6 @@ def run_preprocessing(
     jax.clear_caches()
     info, static_information, _ = load_grid(
         data_folder_dirfs=DirFileSystem(data_folder),
-        pandapower=is_pandapower_net,
         status_update_fn=empty_status_update_fn,
         parameters=preprocessing_parameters,
         lf_params=lf_params,
@@ -447,7 +427,6 @@ def apply_topology_and_save(
     disconnections: list[Optional[int]],
     action_set: ActionSet,
     save_path: Path,
-    is_pandapower_grid: bool = False,
 ) -> pypowsybl.network.Network:
     """
     Apply a set of topology actions and disconnections to the grid, then saves the modified network to a specified path.
@@ -464,8 +443,6 @@ def apply_topology_and_save(
         Set of possible actions that can be applied to the network.
     save_path : Path
         Path where the modified network will be saved.
-    is_pandapower_grid : bool, optional
-        Whether the grid is a pandapower grid. Default is False (powsybl grid).
 
     Returns
     -------
@@ -473,26 +450,19 @@ def apply_topology_and_save(
         The modified network after applying the topology changes and disconnections.
     """
     # Load grid
-    base_net = pypowsybl.network.load(grid_path) if not is_pandapower_grid else pandapower.from_json(grid_path)
+    modified_net = pypowsybl.network.load(grid_path)
 
-    # Apply topology and disconnections
-    if is_pandapower_grid:
-        # Pandapower version returns (net, realized_topology)
-        modified_net, _ = pandapower_apply_topology(net=base_net, actions=actions, action_set=action_set)
-        modified_net = pandapower_apply_disconnections(modified_net, disconnections=disconnections, action_set=action_set)
-    else:
-        # Powsybl version modifies in-place and returns AdditionalActionInfo
-        _ = powsybl_apply_topology(net=base_net, actions=actions, action_set=action_set)
-        powsybl_apply_disconnections(base_net, disconnections=disconnections, action_set=action_set)
-        modified_net = base_net
+    # Apply topology and disconnections, in-place
+    _ = powsybl_apply_topology(net=modified_net, actions=actions, action_set=action_set)
+    powsybl_apply_disconnections(modified_net, disconnections=disconnections, action_set=action_set)
 
-    modified_net.save(save_path) if not is_pandapower_grid else modified_net.to_json(save_path)
+    modified_net.save(save_path)
     logger.info(f"Saved modified network to {save_path}")
     return modified_net
 
 
 def calculate_and_save_loadflow_results(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topology_path: Path,
     actions: Optional[list[int]] = None,
     disconnections: Optional[list[int]] = None,
@@ -502,7 +472,7 @@ def calculate_and_save_loadflow_results(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         An instance capable of running AC and DC loadflow calculations.
     topology_path : Path
         The directory path where the result CSV files will be saved.
@@ -533,7 +503,7 @@ def calculate_and_save_loadflow_results(
 
 
 def save_ac_metrics_summary(
-    runner: AbstractLoadflowRunner,
+    runner: PowsyblRunner,
     topology_path: Path,
     loadflow_results: LoadflowResultsPolars,
     actions: list[int],
@@ -547,7 +517,7 @@ def save_ac_metrics_summary(
 
     Parameters
     ----------
-    runner : AbstractLoadflowRunner
+    runner : PowsyblRunner
         The loadflow runner used to compute the loadflow results.
     topology_path : Path
         The output directory for the topology artifacts.
@@ -594,9 +564,7 @@ def save_ac_metrics_summary(
     return metrics
 
 
-def create_loadflow_runner(
-    data_folder: Path, grid_file_path: Path, n_processes: int = 1, pandaflow_runner: bool = False
-) -> AbstractLoadflowRunner:
+def create_loadflow_runner(data_folder: Path, grid_file_path: Path, n_processes: int = 1) -> PowsyblRunner:
     """
     Create and configure a PowsyblRunner instance for loadflow analysis.
 
@@ -612,12 +580,10 @@ def create_loadflow_runner(
         The path to the base grid file to be loaded.
     n_processes : int, optional
         The number of processes to use for the loadflow runner. Default is 1.
-    pandaflow_runner : bool, optional
-        Whether to use a PandapowerRunner instead of PowsyblRunner. Default is False.
 
     Returns
     -------
-    AbstractLoadflowRunner
+    PowsyblRunner
         An instance of `PowsyblRunner` configured with the loaded n-1 definition, action set, and base grid.
 
     Raises
@@ -625,14 +591,11 @@ def create_loadflow_runner(
     FileNotFoundError
         If the n-1 definition file or action set file is not found in the specified `data_folder`.
     """
-    if pandaflow_runner:
-        runner = PandapowerRunner(n_processes=n_processes)
-    else:
-        lf_params = load_lf_params_from_fs(
-            DirFileSystem(data_folder),
-            Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
-        )
-        runner = PowsyblRunner(n_processes=n_processes, lf_params=lf_params)
+    lf_params = load_lf_params_from_fs(
+        DirFileSystem(data_folder),
+        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
+    )
+    runner = PowsyblRunner(n_processes=n_processes, lf_params=lf_params)
     n_minus1_def_path = data_folder / "nminus1_definition.json"
     if n_minus1_def_path.exists():
         logger.info(f"Loading n-1 definition from: {n_minus1_def_path}")
@@ -746,9 +709,7 @@ def _get_serialized_topology_fitness(topology: dict) -> float:
     return float(topology["metrics"]["fitness"])
 
 
-def perform_ac_analysis(
-    data_folder: Path, optimisation_run_path: Path, ac_validation_cfg: DictConfig, pandapower_runner: bool = False
-) -> list[Path]:
+def perform_ac_analysis(data_folder: Path, optimisation_run_path: Path, ac_validation_cfg: DictConfig) -> list[Path]:
     """Perform AC loadflow and n-1 analysis on the best k topologies from the optimization results.
 
     Parameters
@@ -761,8 +722,6 @@ def perform_ac_analysis(
         Configuration dictionary for AC validation, including:
         - 'n_processes': int, number of processes to use for loadflow analysis.
         - 'k_best_topos': int, number of best topologies to validate.
-    pandapower_runner : bool, optional
-        Whether to use a PandapowerRunner for loadflow analysis. Default is False (PowsyblRunner).
 
     Returns
     -------
@@ -803,9 +762,7 @@ def perform_ac_analysis(
     n_assessed_topos = min(ac_validation_cfg.get("k_best_topos", 1), len(best_topos))
     logger.info(f"Performing AC analysis on the top {n_assessed_topos} topologies...")
 
-    unsplit_metrics = run_unsplit_ac_analysis(
-        data_folder, optimisation_run_path, ac_validation_cfg, pandapower_runner, grid_path, res
-    )
+    unsplit_metrics = run_unsplit_ac_analysis(data_folder, optimisation_run_path, ac_validation_cfg, grid_path, res)
 
     topology_paths = []
     best_ac_fitness: float | None = None
@@ -820,9 +777,7 @@ def perform_ac_analysis(
 
         out_modified = topology_path / "modified_network.xiidm"
 
-        loadflow_runner = create_loadflow_runner(
-            data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1), pandaflow_runner=pandapower_runner
-        )
+        loadflow_runner = create_loadflow_runner(data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1))
         action_set = loadflow_runner.action_set
 
         logger.info("Applying topology and saving modified network...")
@@ -854,20 +809,16 @@ def perform_ac_analysis(
             best_ac_fitness = ac_metrics.fitness
             best_ac_topology_path = topology_path
 
-        if not pandapower_runner:
-            logger.info("Saving ORAO summary...")
-            save_orao_summary(
-                action_set=action_set,
-                output_dir=topology_path,
-                actions=actions,
-                disconnections=disconnections,
-            )
+        logger.info("Saving ORAO summary...")
+        save_orao_summary(
+            action_set=action_set,
+            output_dir=topology_path,
+            actions=actions,
+            disconnections=disconnections,
+        )
 
         logger.info("Saving SLDs of split stations...")
-
-        if not pandapower_runner:
-            # Only for powsybl networks, we get the SLDs for the split stations
-            save_slds_of_split_stations(action_set, actions, topology_path, modified_net)
+        save_slds_of_split_stations(action_set, actions, topology_path, modified_net)
         topology_paths.append(topology_path)
     if best_ac_fitness is not None and best_ac_topology_path is not None:
         logger.info(f"Best AC fitness {best_ac_fitness} found in folder: {best_ac_topology_path}")
@@ -879,7 +830,6 @@ def run_unsplit_ac_analysis(
     data_folder: Path,
     optimisation_run_path: Path,
     ac_validation_cfg: DictConfig,
-    pandapower_runner: bool,
     grid_path: Path,
     res: dict,
 ) -> Metrics:
@@ -899,8 +849,6 @@ def run_unsplit_ac_analysis(
     ac_validation_cfg : DictConfig
         Configuration dictionary for AC validation, including:
         - 'n_processes': int, number of processes to use for loadflow analysis.
-    pandapower_runner : bool
-        Whether to use a PandapowerRunner for loadflow analysis. Default is False (PowsyblRunner).
     grid_path : Path
         The path to the base grid file to be loaded for unsplit AC analysis.
     res : dict
@@ -911,9 +859,7 @@ def run_unsplit_ac_analysis(
     Metrics
         The computed AC metrics for the unsplit topology.
     """
-    unsplit_runner = create_loadflow_runner(
-        data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1), pandaflow_runner=pandapower_runner
-    )
+    unsplit_runner = create_loadflow_runner(data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1))
     unsplit_loadflow_results = unsplit_runner.run_ac_loadflow([], [])
     unsplit_action_info = unsplit_runner.get_last_action_info()
     unsplit_metrics = save_ac_metrics_summary(
@@ -1053,7 +999,6 @@ def run_pipeline(
             importer_parameters,
             data_folder,
             preprocessing_parameters,
-            is_pandapower_net=True if pipeline_cfg.grid_type == "pandapower" else False,
         )
     else:
         logger.info("Skipping preprocessing stage as per configuration.")
@@ -1083,7 +1028,6 @@ def run_pipeline(
             data_folder,
             run_dir,
             ac_validation_cfg=ac_validation_cfg,
-            pandapower_runner=True if pipeline_cfg.grid_type == "pandapower" else False,
         )
     else:
         logger.info("Skipping AC validation stage as per configuration.")

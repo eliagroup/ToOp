@@ -23,45 +23,40 @@ on:
 
 permissions: {}
 
-env:
-  CHANGELOG_FILE: "docs/changelog.md"
-
 jobs:
-  # Runs without approval. It works out the next version and, for a stable
-  # release, opens a draft GitHub release with generated notes. Curate the draft
-  # while the release job below waits for approval.
-  prepare:
+  bump-version:
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      is-dev-release: ${{ steps.version.outputs.is-dev-release }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
         with:
           fetch-depth: 0 # fetch full history
           fetch-tags: true # ensure tags are fetched
-          persist-credentials: false
+          ssh-key: ${{ secrets.RELEASE_KEY }}
+          persist-credentials: true # keeps GITHUB_TOKEN set up for pushing back to remote
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
         with:
           sync-args: '--frozen --only-group ci'
 
+      - name: Set development release flag
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "isDevRelease=false" >> $GITHUB_ENV
+          else
+            echo "isDevRelease=true" >> $GITHUB_ENV
+          fi
+
+          echo "Developmental release: $isDevRelease"
+
       - name: Get new version
-        id: version
         env:
           BUMP_TYPE: ${{ inputs.bump_type }}
         run: |
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            isDevRelease=false
-          else
-            isDevRelease=true
-          fi
-          echo "Developmental release: $isDevRelease"
-
           # "auto" derives the increment from the conventional commits; an explicit bump type overrides it,
           # for stable and development releases alike.
           bumpArgs=(--get-next --yes)
@@ -77,176 +72,41 @@ jobs:
           if [[ -z "$newVersion" ]]; then
             echo "No new version to release. Exiting."
             exit 1
+          else
+            echo "New version: $newVersion"
+            echo "newVersion=$newVersion" >> $GITHUB_ENV
           fi
-
-          echo "New version: $newVersion"
-          echo "tag=v$newVersion" >> "$GITHUB_OUTPUT"
-          echo "is-dev-release=$isDevRelease" >> "$GITHUB_OUTPUT"
-
-      # The draft has no tag yet: the release job pushes it after approval. Drafts
-      # are only visible to people with write access to the repository.
-      - name: Open a draft GitHub release
-        if: steps.version.outputs.is-dev-release == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          echo "Opening draft GitHub release $RELEASE_TAG with generated notes"
-          url=$(gh release create "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --target "$GITHUB_SHA" \
-            --title "$RELEASE_TAG" \
-            --generate-notes)
-          {
-            echo "### Draft release $RELEASE_TAG"
-            echo
-            echo "Curate the release notes in the [draft]($url), then approve the \`release\` job."
-            echo "The release and the changelog in the docs both use the notes as they are when the job starts."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # The single approval of a release, through the release environment. It
-  # pushes the tag and, for a stable release, publishes the curated draft and
-  # deploys the docs for every published stable release, with the new one as
-  # `latest`.
-  release:
-    needs: prepare
-    runs-on: ubuntu-latest
-    environment: release
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    env:
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      isDevRelease: ${{ needs.prepare.outputs.is-dev-release }}
-    steps:
-      - name: Check out repository code
-        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
-        with:
-          fetch-depth: 0 # fetch full history
-          fetch-tags: true # ensure tags are fetched
-          ssh-key: ${{ secrets.RELEASE_KEY }}
-          persist-credentials: true # keeps the key set up for pushing the tag and gh-pages
 
       - name: Configure git profile
         uses: ./.github/actions/configure-git-profile
-
-      # Skipped when the tag exists, so re-running this job only rebuilds the docs.
-      - name: Create and push the release tag
+      - name: Create release tag
         run: |
-          set -euo pipefail
-          if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" > /dev/null; then
-            echo "Tag $RELEASE_TAG exists already, not creating it again."
-          else
-            echo "Creating and pushing tag $RELEASE_TAG"
-            git tag "$RELEASE_TAG" "$GITHUB_SHA"
-            git push origin "refs/tags/$RELEASE_TAG"
-          fi
+          echo "Creating git tag"
+          git tag "v$newVersion"
 
-      - name: Publish the curated GitHub release
+      - name: Push tags to remote
+        run: |
+          echo "Pushing changes to remote."
+          git push --tags
+
+      # Only stable releases get a GitHub release. It stays a draft, visible only
+      # to people with write access, until you have curated the notes and
+      # published it by hand. Publishing it starts the docs workflow.
+      - name: Open a draft GitHub release
         if: env.isDevRelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = "true" ]; then
-            echo "Publishing GitHub release $RELEASE_TAG"
-            gh release edit "$RELEASE_TAG" --draft=false --latest
-          else
-            echo "GitHub release $RELEASE_TAG is published already."
-          fi
-
-      - name: "Set up Python"
-        if: env.isDevRelease == 'false'
-        uses: ./.github/actions/setup-python
-
-      # Staged outside the work tree because the build loop below checks out
-      # each release tag, and older tags do not contain this script.
-      - name: Stage the architecture app builder
-        if: env.isDevRelease == 'false'
-        run: |
-          set -euo pipefail
-          cp scripts/build_architecture_app.sh "$RUNNER_TEMP/build_architecture_app.sh"
-          chmod +x "$RUNNER_TEMP/build_architecture_app.sh"
-
-      - name: Build documentation
-        if: env.isDevRelease == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          echo "Getting stable releases"
-          releases_json=$(gh release list --exclude-drafts --exclude-pre-releases --limit 200 --json tagName)
-          latest_tag=$(echo "$releases_json" | jq -r '.[0].tagName // empty')
-
-          if [ -z "$latest_tag" ]; then
-            echo "No stable GitHub releases found. Exiting without deployment."
-            exit 0
-          fi
-
-          echo "Latest stable release tag: $latest_tag"
-          echo "$releases_json" | jq -r 'reverse | .[].tagName' | while IFS= read -r release_tag; do
-              [ -z "$release_tag" ] && continue
-
-              echo "Building documentation for tag $release_tag"
-
-              echo "Checking out commit tag"
-              git checkout --force "$release_tag"
-
-              # Each tag brings its own doc group: older releases build with MkDocs and
-              # upstream mike, newer ones with Zensical and the Zensical fork of mike.
-              echo "Syncing documentation dependencies for tag $release_tag"
-              uv sync --frozen --only-group doc
-
-              mkdir -p "$(dirname "$CHANGELOG_FILE")"
-
-              echo "Adding changelog to the docs nav"
-              # NOTE:
-              # - We are in a detached HEAD after checking out the tag above.
-              # - The change to mkdocs.yml is temporary and only used for this build. Releases
-              #   built with Zensical read the same file, so this works for both builders.
-              # - It is discarded when the workflow checks out the next tag or the gh-pages branch.
-              # - We intentionally mutate mkdocs.yml in-place here instead of maintaining a separate config file.
-              echo "  - Changelog: changelog.md" >> mkdocs.yml
-
-              echo "Fetching release url"
-              url=$(gh release view "$release_tag" --json url | jq -r '.url')
-              printf '# [%s](%s)\n' "$release_tag" "$url" > "$CHANGELOG_FILE"
-
-              echo "Fetching release body"
-              gh release view "$release_tag" --json body | jq -r '.body' >> "$CHANGELOG_FILE"
-
-              if [ "$release_tag" = "$latest_tag" ]; then
-                # Only the newest release carries the interactive app: it is
-                # 6 MB of static assets, and shipping a copy per release would
-                # grow the gh-pages branch without bound.
-                echo "Building the interactive architecture app for $release_tag"
-                "$RUNNER_TEMP/build_architecture_app.sh"
-
-                echo "Writing to gh-pages branch with latest alias"
-                uv run mike deploy --update-aliases "$release_tag" latest
-              else
-                echo "Writing to gh-pages branch"
-                uv run mike deploy "$release_tag"
-              fi
-          done
-
-      - name: Set default version tag
-        if: env.isDevRelease == 'false'
-        run: |
-          uv run mike set-default latest --allow-empty
-
-      - name: Publish documentation
-        if: env.isDevRelease == 'false'
-        run: |
-          git checkout gh-pages --force || git checkout -b gh-pages origin/gh-pages
-          git push origin gh-pages
-
-      - name: Restore initial checkout for post-job cleanup
-        if: always()
-        run: |
-          git checkout --force "$GITHUB_SHA"
+          echo "Opening draft GitHub release v$newVersion with generated notes"
+          url=$(gh release create "v$newVersion" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --verify-tag \
+            --title "v$newVersion" \
+            --generate-notes)
+          {
+            echo "### Draft release v$newVersion"
+            echo
+            echo "Curate the release notes in the [draft]($url) and publish it. Publishing starts the docs workflow."
+          } >> "$GITHUB_STEP_SUMMARY"

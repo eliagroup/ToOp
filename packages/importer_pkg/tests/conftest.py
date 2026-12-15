@@ -9,6 +9,7 @@
 import os
 import time
 import uuid
+from copy import deepcopy
 from pathlib import Path
 
 import docker

@@ -849,7 +849,7 @@ def test_create_nminus1_definition_from_masks_busbars(
 
 def test_import_grid_with_security_analysis_monitored_trafo3w_legs_in_input_are_replaced_by_its_legs(
     complex_grid_network_unconverted: Network,
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
     tmp_path: Path,
 ) -> None:
     """A monitored 3W transformer named together with its legs is monitored through its legs only.

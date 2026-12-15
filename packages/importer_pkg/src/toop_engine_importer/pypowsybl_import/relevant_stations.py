@@ -15,7 +15,7 @@ import pandas as pd
 from beartype.typing import Optional, Sequence
 from pypowsybl.network.impl.network import Network
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import get_voltage_level_ids_in_area
-from toop_engine_interfaces.asset_topology.asset_types import AssetBranchTypePowsybl, AssetInjectionTypePowsybl
+from toop_engine_interfaces.asset_topology.asset_types import AssetBranchType, AssetInjectionType
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import RelevantStationRules
 
 
@@ -100,8 +100,8 @@ def get_most_connected_bus_at_voltage_level(
     if n_busbars < relevant_station_rules.min_busbars or n_busbars - 1 < n_buses:
         return None
     element_types = bus_breaker_topology.elements["type"]
-    branch_types = list(AssetBranchTypePowsybl.__args__)
-    element_types_allowed = branch_types + list(AssetInjectionTypePowsybl.__args__)
+    branch_types = list(AssetBranchType.__args__)
+    element_types_allowed = branch_types + list(AssetInjectionType.__args__)
     if element_types.isin(element_types_allowed).sum() < relevant_station_rules.min_connected_elements:
         return None
     if element_types.isin(branch_types).sum() < relevant_station_rules.min_connected_branches:

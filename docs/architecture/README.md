@@ -12,6 +12,8 @@ For a lighter, narrated tour of the same pipeline, open the interactive tour,
 step that walks input → importer → DC-Optimizer → AC-Validator → results, with an
 animated sketch per component and the package dependency graph.
 
+[▶ Take the interactive tour](../tour/index.html){ .md-button .md-button--primary }
+
 ## Start the viewer
 
 ```bash

@@ -8,21 +8,18 @@
 """Defines the commands that can be sent to a preprocessing worker."""
 
 import uuid
-import warnings
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from beartype.typing import Annotated, Any, Final, Literal, Optional, TypeAlias, Union
+from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
 from pydantic import (
     BaseModel,
     ConfigDict,
-    Discriminator,
     Field,
     NonNegativeFloat,
     PositiveFloat,
     PositiveInt,
-    Tag,
     model_validator,
 )
 from toop_engine_interfaces.types import LimitCase
@@ -61,8 +58,6 @@ AllCountriesRegionType: TypeAlias = Literal[""]
 
 # An area code: an ISO 3166 country code, a UCTE country code, an ENTSO-E area code or "" for all areas.
 RegionType: TypeAlias = Union[UCTERegionType, EntsoeAreaType, CGMESRegionType, AllCountriesRegionType]
-
-GridModelType: TypeAlias = Literal["cgmes"]
 
 
 class LimitAdjustmentParameters(BaseModel):
@@ -230,8 +225,12 @@ class Trafo3wLegMonitoring(str, Enum):
     monitored elements."""
 
 
-class BaseImporterParameters(BaseModel):
-    """Parameters that are required to import any data format."""
+class ImporterParameters(BaseModel):
+    """Parameters to import a grid of any format.
+
+    The import decides per voltage level how to read its stations: node-breaker voltage levels from their switch graph,
+    bus-breaker voltage levels from their bus-breaker buses and switches. It never adds switches to the grid.
+    """
 
     area_settings: AreaSettings
     """Which areas of the grid are to be imported and how to handle boundaries"""
@@ -264,9 +263,6 @@ class BaseImporterParameters(BaseModel):
     Any format powsybl loads, e.g. a .uct UCTE file, a CGMES .zip or an .xiidm file. One file may mix formats and
     node-breaker and bus-breaker voltage levels.
     """
-
-    data_type: Optional[GridModelType] = None
-    """Deprecated. Retained for backward compatibility and ignored; the import does not depend on the grid format."""
 
     ignore_list_file: Optional[Path] = None
     """The path to the ignore lists if present
@@ -354,7 +350,7 @@ class BaseImporterParameters(BaseModel):
 
     loadflow_parameters_file: Optional[Path] = None
     """The path to the loadflow parameters file if present.
-    This file should contain the loadflow parameters in the format defined by the data_type.
+    This file should contain pypowsybl loadflow parameters, as the importer saves them.
     """
 
     network_reduction_voltage_level_range: int = -1
@@ -378,58 +374,6 @@ class BaseImporterParameters(BaseModel):
     If False, the contingencies are run as defined, with the busbar contingencies propagated like the DC solver models
     busbar outages, see ``propagate_busbar_contingencies``. The artificial limits are derived from these analyses, so
     the setting should match the ``contingency_propagation`` of the AC optimizer that runs on the imported grid."""
-
-
-class ImporterParameters(BaseImporterParameters):
-    """Parameters to import a grid of any format.
-
-    The import decides per voltage level how to read its stations: node-breaker voltage levels from their switch graph,
-    bus-breaker voltage levels from their bus-breaker buses and switches. It never adds switches to the grid.
-    """
-
-
-class CgmesImporterParameters(ImporterParameters):
-    """Deprecated, use :class:`ImporterParameters`. Keeps the former CGMES default area settings."""
-
-    @model_validator(mode="after")
-    def warn_deprecated(self) -> "CgmesImporterParameters":
-        """Warn that the CGMES importer parameters are deprecated.
-
-        Returns
-        -------
-        CgmesImporterParameters
-            The unchanged model.
-        """
-        warnings.warn(
-            "CgmesImporterParameters is deprecated, use ImporterParameters instead", DeprecationWarning, stacklevel=2
-        )
-        return self
-
-    area_settings: AreaSettings = AreaSettings(
-        control_area=["BE"],
-        view_area=["BE", "LU", "D4", "D2", "NL", "FR"],
-        nminus1_area=["BE"],
-        cutoff_voltage=220,
-    )
-    """The area settings for the CGMES importer"""
-
-    grid_model_file: Path
-    """The path to the CGMES .zip file to load.
-
-    Note that only a single timestep, i.e. only a single
-    CGMES .zip file will be loaded in one import/preprocessing run. For multiple timesteps, the
-    preprocessing is triggered multiple times.
-    Note: the .zip file must contain all xml files in the same root folder, i.e. the following files:
-    - EQ.xml
-    - SSH.xml
-    - SV.xml
-    - TP.xml
-    - EQBD.xml
-    - TPBD.xml
-    """
-
-    data_type: Literal["cgmes"] = "cgmes"
-    """A constant field to indicate that this is a CGMES importer"""
 
 
 class ReassignmentLimits(BaseModel):
@@ -507,7 +451,7 @@ class PreprocessParameters(BaseModel):
     This does not decide whether the optimizer will eventually include busbar outage effects."""
 
     # ---- Parameters for the initial loadflow -----
-    # The initial AC loadflow is the security analysis of the import, see BaseImporterParameters.n_contingency_worker
+    # The initial AC loadflow is the security analysis of the import, see ImporterParameters.n_contingency_worker
 
     minimum_initial_ac_overload_current: Optional[NonNegativeFloat] = None
     """Skip DC preprocessing when both initial AC N-0 and N-1 overload currents, in A against the artificial limits,
@@ -522,38 +466,10 @@ class PreprocessParameters(BaseModel):
     Larger reactances, also negative ones, are kept. If 0, no replacement is done. Only used by the Powsybl backend."""
 
 
-def _importer_parameters_tag(value: Any) -> str:  # noqa: ANN401
-    """Return the tag of the importer parameters class for the deprecated ``data_type``, or ``"any"`` without one.
-
-    Parameters
-    ----------
-    value : Any
-        The raw input or an importer parameters instance.
-
-    Returns
-    -------
-    str
-        ``"cgmes"`` for the deprecated CGMES parameters, ``"any"`` otherwise.
-    """
-    data_type = value.get("data_type") if isinstance(value, dict) else getattr(value, "data_type", None)
-    return "cgmes" if data_type == "cgmes" else "any"
-
-
-# Importer parameters as they are stored and sent. Inputs with the deprecated ``data_type`` "cgmes" validate into the
-# deprecated CGMES parameters, which keep their former default area settings.
-AnyImporterParameters: TypeAlias = Annotated[
-    Union[
-        Annotated[ImporterParameters, Tag("any")],
-        Annotated[CgmesImporterParameters, Tag("cgmes")],
-    ],
-    Discriminator(_importer_parameters_tag),
-]
-
-
 class StartPreprocessingCommand(BaseModel):
     """A command to launch a preprocessing run of a timestep upon reception."""
 
-    importer_parameters: AnyImporterParameters
+    importer_parameters: ImporterParameters
     """The parameters to the importer."""
 
     preprocess_parameters: PreprocessParameters = PreprocessParameters()

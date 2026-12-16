@@ -75,7 +75,6 @@ from toop_engine_interfaces.filesystem_helper import copy_file_fs, save_pydantic
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    BaseImporterParameters,
     ImporterParameters,
     Trafo3wLegMonitoring,
 )
@@ -449,7 +448,7 @@ def get_input_nminus1_definition_voltage_level_ids(
 
 
 def load_and_prepare_network(
-    importer_parameters: BaseImporterParameters,
+    importer_parameters: ImporterParameters,
     processed_gridfile_fs: AbstractFileSystem,
     unprocessed_gridfile_fs: AbstractFileSystem,
     status_update_fn: StatusUpdateFn,
@@ -460,7 +459,7 @@ def load_and_prepare_network(
 
     Parameters
     ----------
-    importer_parameters : BaseImporterParameters
+    importer_parameters : ImporterParameters
         Parameters describing the input grid file and output folder.
     processed_gridfile_fs : AbstractFileSystem
         Filesystem where the original input grid is archived.
@@ -533,7 +532,7 @@ class ImportedGridModel:
 
 
 def import_grid_with_security_analysis(  # noqa: PLR0915
-    importer_parameters: BaseImporterParameters,
+    importer_parameters: ImporterParameters,
     status_update_fn: StatusUpdateFn = empty_status_update_fn,
     processed_gridfile_fs: Optional[AbstractFileSystem] = None,
     unprocessed_gridfile_fs: Optional[AbstractFileSystem] = None,
@@ -547,7 +546,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 
     Parameters
     ----------
-    importer_parameters: BaseImporterParameters
+    importer_parameters: ImporterParameters
         Parameters that are required to import the grid file. This will utilize
         powsybl and the powsybl backend to the loadflow solver
     status_update_fn: StatusUpdateFn
@@ -836,13 +835,13 @@ def get_slack_ids(network: Network) -> list[str] | None:
 
 
 def _run_initial_loadflow(
-    importer_parameters: BaseImporterParameters, network: Network, filesystem: AbstractFileSystem
+    importer_parameters: ImporterParameters, network: Network, filesystem: AbstractFileSystem
 ) -> tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]:
     """Run the initial AC loadflow, using only the user supplied loadflow parameters if there are any.
 
     Parameters
     ----------
-    importer_parameters : BaseImporterParameters
+    importer_parameters : ImporterParameters
         The importer parameters, possibly pointing to a loadflow parameters file.
     network : Network
         The network to run the loadflow on.
@@ -862,7 +861,7 @@ def _run_initial_loadflow(
 
 
 def find_converging_loadflow_params(
-    importer_parameters: BaseImporterParameters, network: Network
+    importer_parameters: ImporterParameters, network: Network
 ) -> tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]:
     """Iterate over Loadflow parameters and voltage initialization methods to find a converging loadflow.
 
@@ -871,7 +870,7 @@ def find_converging_loadflow_params(
 
     Parameters
     ----------
-    importer_parameters: BaseImporterParameters
+    importer_parameters: ImporterParameters
         The importer parameters to use for the loadflow parameters.
     network: Network
         The network to run the loadflow on.

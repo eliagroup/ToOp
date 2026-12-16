@@ -12,8 +12,6 @@ from beartype.typing import Callable
 from pydantic import ValidationError
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    BaseImporterParameters,
-    CgmesImporterParameters,
     Command,
     DoubleLimits,
     ImporterParameters,
@@ -80,7 +78,7 @@ def test_double_limits_rejects_unknown_field_when_extra_given() -> None:
 
 
 def test_base_importer_parameters():
-    params = BaseImporterParameters(
+    params = ImporterParameters(
         area_settings=AreaSettings(
             control_area=["BE", "D2"],
             view_area=["LU", "D4"],
@@ -88,7 +86,6 @@ def test_base_importer_parameters():
             cutoff_voltage=220,
         ),
         data_folder=Path("/some/path"),
-        data_type="cgmes",
         grid_model_file=Path("/some/grid/model.zip"),
     )
     assert params.area_settings.control_area == ["BE", "D2"]
@@ -96,29 +93,15 @@ def test_base_importer_parameters():
     assert params.area_settings.nminus1_area == ["FR", "D8"]
     assert params.area_settings.cutoff_voltage == 220
     assert params.data_folder == Path("/some/path")
-    assert params.data_type == "cgmes"
     assert params.grid_model_file == Path("/some/grid/model.zip")
     assert params.area_settings.dso_trafo_weight == 1.0
     assert params.area_settings.border_line_weight == 1.0
 
     assert params.model_dump_json() is not None
 
-    params2 = BaseImporterParameters.model_validate_json(params.model_dump_json())
+    params2 = ImporterParameters.model_validate_json(params.model_dump_json())
     assert params == params2
     assert params.area_settings == params2.area_settings
-
-    with pytest.raises(ValidationError):
-        params = BaseImporterParameters(
-            area_settings=AreaSettings(
-                control_area=["D1", "D2"],
-                view_area=["D3", "D4"],
-                nminus1_area=["D5", "D6"],
-                cutoff_voltage=220,
-            ),
-            data_folder=Path("/some/path"),
-            grid_model_file=Path("/some/grid/model.zip"),
-            data_type="Not a valid type",
-        )
 
     limit_params = LimitAdjustmentParameters(
         n_0_factor=1.2,
@@ -127,7 +110,7 @@ def test_base_importer_parameters():
         n_1_min_increase=0.05,
     )
 
-    params = BaseImporterParameters(
+    params = ImporterParameters(
         area_settings=AreaSettings(
             control_area=["BE", "D2"],
             view_area=["LU", "D4"],
@@ -139,7 +122,6 @@ def test_base_importer_parameters():
             border_line_factors=limit_params,
         ),
         data_folder=Path("/some/path"),
-        data_type="cgmes",
         grid_model_file=Path("/some/grid/model.zip"),
     )
     assert params.area_settings.dso_trafo_weight == 2.0
@@ -152,20 +134,6 @@ def test_importer_parameters_reject_former_nminus1_definition_file_name() -> Non
         ImporterParameters.model_validate(
             _importer_parameters_dict(nminus1_definition_file="/some/input_nminus1_definition.json")
         )
-
-
-def test_cgmes_importer_parameters_keep_former_default_areas_when_constructed_without_area_settings() -> None:
-    params = CgmesImporterParameters(
-        data_folder=Path("/some/path"),
-        grid_model_file=Path("/some/cgmes/model.zip"),
-    )
-    assert params.area_settings.control_area == ["BE"]
-    assert params.area_settings.view_area == ["BE", "LU", "D4", "D2", "NL", "FR"]
-    assert params.area_settings.nminus1_area == ["BE"]
-    assert params.area_settings.cutoff_voltage == 220
-    assert params.data_folder == Path("/some/path")
-    assert params.grid_model_file == Path("/some/cgmes/model.zip")
-    assert params.data_type == "cgmes"
 
 
 def test_importer_parameters_security_analysis_settings():
@@ -200,14 +168,14 @@ def test_start_preprocessing_command():
     assert command.preprocess_id == "test_id"
 
 
-def test_start_preprocessing_command_rejects_ucte_data_type() -> None:
-    with pytest.raises(ValidationError, match="data_type"):
+def test_start_preprocessing_command_rejects_former_cgmes_command_without_area_settings() -> None:
+    with pytest.raises(ValidationError, match="area_settings"):
         StartPreprocessingCommand.model_validate(
             {
                 "importer_parameters": {
                     "data_folder": "/some/path",
-                    "grid_model_file": "/some/ucte/file.uct",
-                    "data_type": "ucte",
+                    "grid_model_file": "/some/cgmes/model.zip",
+                    "data_type": "cgmes",
                 },
                 "preprocess_id": "test_id",
             }
@@ -275,36 +243,20 @@ def test_importer_parameters_need_area_settings_when_constructed() -> None:
         ImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.xiidm"))
 
 
-def test_importer_parameters_have_no_data_type_when_constructed() -> None:
-    params = ImporterParameters.model_validate(_importer_parameters_dict())
+def test_importer_parameters_ignore_former_data_type_when_validated() -> None:
+    """Stored importer parameters of former versions carry a data_type, which is ignored."""
+    params = ImporterParameters.model_validate(_importer_parameters_dict(data_type="cgmes"))
 
-    assert params.data_type is None
+    assert "data_type" not in params.model_dump()
     assert params.area_settings.control_area == ["1"]
 
 
-def test_cgmes_importer_parameters_warn_when_constructed() -> None:
-    with pytest.warns(DeprecationWarning, match="CgmesImporterParameters is deprecated"):
-        params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.zip"))
-
-    assert isinstance(params, ImporterParameters)
-
-
-def test_start_preprocessing_command_validates_importer_parameters_when_data_type_missing() -> None:
+def test_start_preprocessing_command_validates_importer_parameters_when_given_as_dict() -> None:
     command = StartPreprocessingCommand.model_validate(
         {"importer_parameters": _importer_parameters_dict(), "preprocess_id": "test_id"}
     )
 
     assert type(command.importer_parameters) is ImporterParameters
-
-
-def test_start_preprocessing_command_keeps_former_cgmes_default_areas_when_data_type_cgmes() -> None:
-    raw_parameters = {"data_folder": "/some/path", "grid_model_file": "/some/grid/model.zip", "data_type": "cgmes"}
-
-    with pytest.warns(DeprecationWarning):
-        command = StartPreprocessingCommand.model_validate({"importer_parameters": raw_parameters, "preprocess_id": "x"})
-
-    assert type(command.importer_parameters) is CgmesImporterParameters
-    assert command.importer_parameters.area_settings.control_area == ["BE"]
 
 
 def test_start_preprocessing_command_round_trips_importer_parameters_when_serialized() -> None:

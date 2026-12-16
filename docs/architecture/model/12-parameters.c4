@@ -43,14 +43,14 @@ model {
         '
       }
       pLists = schema 'Ignore list and station selection' {
-        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.BaseImporterParameters 'BaseImporterParameters'
+        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.ImporterParameters 'ImporterParameters'
         description '
           ignore_list_file and select_by_voltage_level_id_list. Operator overrides on top of the
           area rules, applied during importer preprocessing.
         '
       }
       pContingencies = schema 'Contingency list' {
-        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.BaseImporterParameters 'BaseImporterParameters'
+        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.ImporterParameters 'ImporterParameters'
         description '
           contingency_list_file plus its schema_format, either the PowerFactory
           import schema or the generic one. Becomes the N-1 definition. Without
@@ -58,7 +58,7 @@ model {
         '
       }
       pSecurityAnalysis = schema 'Import security analysis' {
-        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.BaseImporterParameters 'BaseImporterParameters'
+        link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.ImporterParameters 'ImporterParameters'
         description '
           n_contingency_worker (8 OpenLoadFlow threads) and
           contingency_batch_size (all outages at once by default) size the one

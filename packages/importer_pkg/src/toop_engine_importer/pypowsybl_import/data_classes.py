@@ -14,7 +14,7 @@ Created: 2024-09-04
 
 from beartype.typing import Any, Literal, Optional, TypeAlias
 from pydantic import BaseModel, Field
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AnyImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import ImporterParameters
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
     ImportResult,
 )
@@ -55,7 +55,7 @@ class PreProcessingStatistics(BaseModel):
     keys: black_list
     """
 
-    import_parameter: Optional[AnyImporterParameters] = None
+    import_parameter: Optional[ImporterParameters] = None
     """ Contains the statistics of the post processing. """
 
 

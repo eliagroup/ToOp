@@ -31,6 +31,8 @@ or the test of some package via
    uv run pytest packages/<package_name>_pkg/tests
 ```
 
+To get the same coverage numbers as CI, see [Coverage](#coverage).
+
 ## Reporting bugs and proposing enhancements
 
 We track bugs and enhancements in [GitHub issues](https://github.com/eliagroup/ToOp/issues). Search open and closed
@@ -124,11 +126,13 @@ For that, we provide [commit message types](./contribution_guide.md#commit-types
    git checkout -b feat/your-change
    ```
 
-4. **Implement and validate** (tests + checks):
+4. **Implement and validate** (tests, coverage + checks):
    ```bash
-   uv run pytest
+   git fetch upstream main
+   COMPARE_BRANCH=upstream/main scripts/check_coverage.sh
    uv run prek run --all-files
    ```
+   See [Coverage](#coverage) for what the coverage script checks.
 
 5. **Sync with upstream before pushing to your fork**:
    ```bash
@@ -160,8 +164,10 @@ You will make your life easier by adhering to conventional commits throughout al
 - Pull request squash commit message has to include **Developer Certificate of Origin**. Under some circumstances GitHub automatically adds author's signature, but in some cases it has to be added manually.
 - Code must pass all pre-commit hooks `uv run prek run --all-files`.
 - Tests must pass.
-   - Code coverage must be over 90% and aimed for 100%.
-   - Test locally by running `uv run pytest`
+   - Coverage of the whole code base must stay at 90% or more, and we aim for 100%.
+   - Coverage of the lines the PR adds or changes must be 99% or more.
+   - Both are checked by CI; check them locally with `scripts/check_coverage.sh`
+     (see [Coverage](#coverage)).
 - Documentation should be updated if needed
 
 ### PR Commit Message Standards
@@ -282,8 +288,43 @@ Know what a test costs before you add it:
 - **Service tests** need Docker (Kafka). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
 - Give slow tests an explicit `@pytest.mark.timeout(...)`.
 
-Coverage must stay above 90% (`.coveragerc`). Treat it as a signal for untested behaviour, not as a target to hit with
-assertion-free tests.
+### Coverage
+
+CI checks two coverage gates:
+
+| Check | Threshold | Configured in |
+| --- | --- | --- |
+| Coverage of each package and of the whole code base | 90% | `fail_under` in `.coveragerc` |
+| Coverage of the lines the PR adds or changes | 99% | `[tool.diff_cover]` in `pyproject.toml` |
+
+Coverage is measured on `packages/*/src` only. Notebooks and tests are not measured. The CI summary of each run shows
+the coverage of every file and the coverage of the changed lines, with the lines that are not covered. Those lines are
+also marked as errors in the "Files changed" view of the PR.
+
+To get the same numbers locally, fetch the current `main` and run the coverage script:
+
+```bash
+git fetch origin main
+scripts/check_coverage.sh                                     # all packages, like CI
+scripts/check_coverage.sh interfaces_pkg                      # one package, faster while you iterate
+COMPARE_BRANCH=upstream/main scripts/check_coverage.sh        # in a fork, compare with the upstream main
+```
+
+The script runs the tests of each package with coverage of that package only, as CI does, so code that another
+package's tests run does not count. It prints the coverage of each package and of the code base and writes
+`coverage.xml`, then runs [diff-cover](https://github.com/Bachmann1234/diff_cover) on it. diff-cover compares your branch, including
+staged and unstaged changes, with `origin/main` and lists the changed lines no test runs. With one package, both gates
+only see that package. It exits with an error if either gate fails.
+
+If you already have a `coverage.xml`, run only the second gate:
+
+```bash
+uv run diff-cover coverage.xml --config-file pyproject.toml
+uv run diff-cover coverage.xml --config-file pyproject.toml --format html:diff-coverage.html  # annotated source
+```
+
+Treat coverage as a signal for untested behaviour, not as a target to hit with assertion-free tests. Excluding lines
+with `# pragma: no cover` needs a reason in the PR description.
 
 ## Naming & documentation
 

@@ -53,6 +53,9 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - **Test Names:** `test_<unit>_<does_what>_<when>`; one behaviour per test, asserting concrete values.
 - **Fixtures:** Reuse fixtures from the package `conftest.py`. A session-scoped `_name` fixture builds expensive data
   once; the function-scoped `name` fixture returns a copy. Prefer the smallest grid (case14 before Oberrhein).
+- **Coverage:** CI fails below 90% coverage of the code base (`.coveragerc`) or below 99% coverage of the lines a PR
+  changes (`[tool.diff_cover]` in `pyproject.toml`). Check both with `scripts/check_coverage.sh [package ...]` after
+  `git fetch origin main`. Do not add `# pragma: no cover` to reach the threshold; write the test.
 - **Environment:** Set `JAX_PLATFORMS=cpu` without a GPU. Beartype runtime checks are on in tests
   (`ENABLE_BEARTYPE=true` via `pytest_env`).
 

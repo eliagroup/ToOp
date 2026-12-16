@@ -37,6 +37,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions impor
 from toop_engine_topology_optimizer.dc_bruteforce.generator import (
     WorksetEntry,
     count_workset_size,
+    get_split_action_groups,
     iter_workset,
     take_workset_chunk,
 )
@@ -460,10 +461,7 @@ def _initialize_runtime_state(
     action_set = dynamic_information.action_set
     assert action_set is not None, "Bruteforce optimization requires an action set."
 
-    split_action_groups = tuple(
-        tuple(range(int(start), int(start) + int(count)))
-        for start, count in zip(action_set.action_start_indices.tolist(), action_set.n_actions_per_sub.tolist(), strict=True)
-    )
+    split_action_groups = get_split_action_groups(action_set)
     n_disconnectable_branches = dynamic_information.n_disconnectable_branches
     max_num_splits = params.loadflow_solver_config.max_num_splits
     max_num_disconnections = params.loadflow_solver_config.max_num_disconnections
@@ -496,8 +494,7 @@ def _initialize_runtime_state(
         dynamic_information=dynamic_information,
         solver_config=solver_config,
         workset=iter_workset(
-            action_start_indices=action_set.action_start_indices.tolist(),
-            n_actions_per_sub=action_set.n_actions_per_sub.tolist(),
+            split_action_groups=split_action_groups,
             max_num_splits=max_num_splits,
             n_disconnectable_branches=n_disconnectable_branches,
             max_num_disconnections=max_num_disconnections,

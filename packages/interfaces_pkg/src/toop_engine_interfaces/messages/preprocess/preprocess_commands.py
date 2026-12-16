@@ -43,7 +43,7 @@ AllCountriesRegionType: TypeAlias = Literal[""]
 CustomRegionType: TypeAlias = Literal["S3"]
 
 RegionType: TypeAlias = Union[UCTERegionType, CGMESRegionType, AllCountriesRegionType, CustomRegionType]
-GridModelType: TypeAlias = Literal["ucte", "cgmes"]
+GridModelType: TypeAlias = Literal["cgmes"]
 
 
 class LimitAdjustmentParameters(BaseModel):
@@ -234,20 +234,14 @@ class BaseImporterParameters(BaseModel):
     grid_model_file: Path
     """The path to the input grid model file.
 
-    This file should contain the grid model in the format defined by the data_type.
-    For instance a .uct for UCTE data or a .zip for CGMES data.
+    This file should contain the grid model in the format defined by the data_type,
+    for instance a .zip for CGMES data.
     """
 
     data_type: Final[GridModelType]
     """The type of data that is being imported.
 
     This will determine the importer that is used to load the data."""
-
-    white_list_file: Optional[Path] = None
-    """The path to the white lists if present"""
-
-    black_list_file: Optional[Path] = None
-    """The path to the balck lists if present"""
 
     ignore_list_file: Optional[Path] = None
     """The path to the ignore lists if present
@@ -359,28 +353,6 @@ class BaseImporterParameters(BaseModel):
     If False, the contingencies are run as defined, with the busbar contingencies propagated like the DC solver models
     busbar outages, see ``propagate_busbar_contingencies``. The artificial limits are derived from these analyses, so
     the setting should match the ``contingency_propagation`` of the AC optimizer that runs on the imported grid."""
-
-
-class UcteImporterParameters(BaseImporterParameters):
-    """Parameters that are required to import the data from a UCTE file.
-
-    This will utilize powsybl and the powsybl backend to the loadflow solver
-    """
-
-    area_settings: AreaSettings = AreaSettings(
-        control_area=["D8"],
-        view_area=["D2", "D4", "D7", "D8"],
-        nminus1_area=["D2", "D4", "D7", "D8"],
-    )
-    """By default the D8 is controllable and the german grid is viewable"""
-
-    grid_model_file: Path
-    """The path to the UCTE file to load. Note that only a single timestep, i.e. only a single UCTE
-    file will be loaded in one import/preprocessing run. For multiple timesteps, the preprocessing
-    is triggered multiple times."""
-
-    data_type: Literal["ucte"] = "ucte"
-    """A constant field to indicate that this is a UCTE importer"""
 
 
 class CgmesImporterParameters(BaseImporterParameters):
@@ -509,8 +481,8 @@ class PreprocessParameters(BaseModel):
 class StartPreprocessingCommand(BaseModel):
     """A command to launch a preprocessing run of a timestep upon reception."""
 
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters] = Field(discriminator="data_type")
-    """The parameters to the importer, depending which input source was chosen"""
+    importer_parameters: CgmesImporterParameters
+    """The parameters to the importer"""
 
     preprocess_parameters: PreprocessParameters = PreprocessParameters()
     """Parameters required for preprocessing independent of the data source"""

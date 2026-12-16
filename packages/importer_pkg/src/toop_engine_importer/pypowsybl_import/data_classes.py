@@ -12,11 +12,10 @@ Author:  Benjamin Petrick
 Created: 2024-09-04
 """
 
-from beartype.typing import Any, Literal, Optional, TypeAlias, Union
+from beartype.typing import Any, Literal, Optional, TypeAlias
 from pydantic import BaseModel, Field
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
     ImportResult,
@@ -33,7 +32,6 @@ PreProcessingIds: TypeAlias = Literal[
     "switch_for_nminus1",
     "line_disconnectable",
     "trafo_disconnectable",
-    "white_list",
     "black_list",
 ]
 
@@ -46,7 +44,7 @@ class PreProcessingStatistics(BaseModel):
     keys: relevant_subs, line_for_nminus1, trafo_for_nminus1,
             tie_line_for_nminus1, boundary_line_for_nminus1, generator_for_nminus1,
           load_for_nminus1, switches_for_nminus1
-    white_list, black_list"""
+    black_list"""
 
     import_result: ImportResult
     """ Statistics and results from an import process."""
@@ -56,10 +54,10 @@ class PreProcessingStatistics(BaseModel):
 
     network_changes: dict[str, Any] = Field(default_factory=dict)
     """ Contains the statistics of the changes made to the network.
-    keys: black_list, white_list, low_impedance_lines, branches_across_switch
+    keys: black_list
     """
 
-    import_parameter: Optional[Union[UcteImporterParameters, CgmesImporterParameters]] = None
+    import_parameter: Optional[CgmesImporterParameters] = None
     """ Contains the statistics of the post processing. """
 
 

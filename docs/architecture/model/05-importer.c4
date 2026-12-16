@@ -31,7 +31,7 @@ model {
 
         loadGrid = component 'Load and merge' {
           link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.preprocessing.load_and_prepare_network 'load_and_prepare_network'
-          description 'Parse UCTE/CGMES/PowerFactory. Dominates importer runtime on CGMES.'
+          description 'Parse the grid file. Dominates importer runtime on CGMES.'
         }
         inputValidation = component 'load_nminus1_definition_for_network' {
           #journeyA
@@ -60,8 +60,9 @@ model {
             well, so the input definition takes precedence over the areas.
           '
         }
-        whitelists = component 'Apply whitelists' {
-          description 'Apply the CB / black- and whitelists that scope the switchable area.'
+        whitelists = component 'apply_ignore_list' {
+          link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.network_analysis.apply_ignore_list 'apply_ignore_list'
+          description 'Read the ignore list, whose elements and stations the masks exclude.'
         }
         convergingParams = component 'find_converging_loadflow_params' {
           link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.preprocessing.find_converging_loadflow_params 'find_converging_loadflow_params'
@@ -111,17 +112,16 @@ model {
             '
           }
         }
-        topologyModel = component 'get_master_asset_topology_artifact' {
-          link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.pypowsybl_import.preprocessing.get_master_asset_topology_artifact 'get_master_asset_topology_artifact'
+        topologyModel = component 'Asset topology extraction' {
           description '
-            Extraction. Dispatches on the importer data_type and hands off to
-            one of the readers below -- which is the whole reason the rest of
-            the engine never has to know which file format was parsed.
+            Extraction. The import reads its stations with the node-breaker
+            reader -- which is the whole reason the rest of the engine never
+            has to know which file format was parsed.
           '
 
           busBreakerExtract = component 'get_bus_breaker_master_asset_topology' {
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_asset_topo.get_bus_breaker_master_asset_topology 'get_bus_breaker_master_asset_topology'
-            description 'UCTE. Bus-breaker source, so bays and busbars have to be inferred rather than read.'
+            description 'Bus-breaker example grids of the tests, outside the import. Bays and busbars are inferred rather than read.'
           }
           nodeBreakerExtract = component 'get_node_breaker_master_asset_topology' {
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_node_breaker_master_asset_topology 'get_node_breaker_master_asset_topology'

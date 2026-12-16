@@ -1,6 +1,5 @@
 {
     "id_lists": {
-        "white_list": [],
         "black_list": [],
         "relevant_subs": [
             "VL2_0",
@@ -207,7 +206,6 @@
     "import_result": {
         "data_folder": "/Users/leonardhilfrich/libraries/ToOp-3/packages/dc_solver_pkg/tests/files/test_grid_node_breaker",
         "n_relevant_subs": 2,
-        "n_low_impedance_lines": 0,
         "n_branch_across_switch": 0,
         "n_line_for_nminus1": 10,
         "n_line_for_relieve": 3,
@@ -223,8 +221,6 @@
         "n_load_for_nminus1": 3,
         "n_switch_for_nminus1": 157,
         "n_switch_for_relieve": 0,
-        "n_white_list": 0,
-        "n_white_list_applied": 0,
         "n_black_list": 0,
         "n_black_list_applied": 0,
         "grid_type": "cgmes"
@@ -262,8 +258,6 @@
         "data_folder": "/Users/leonardhilfrich/libraries/ToOp-3/packages/dc_solver_pkg/tests/files/test_grid_node_breaker",
         "grid_model_file": "/Users/leonardhilfrich/libraries/ToOp-3/packages/dc_solver_pkg/tests/files/test_grid_node_breaker/grid.xiidm",
         "data_type": "cgmes",
-        "white_list_file": null,
-        "black_list_file": null,
         "ignore_list_file": null,
         "select_by_voltage_level_id_list": null,
         "ingress_id": null,

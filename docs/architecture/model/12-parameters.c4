@@ -42,11 +42,10 @@ model {
           the set of switchable substations.
         '
       }
-      pLists = schema 'White / black / ignore lists' {
+      pLists = schema 'Ignore list and station selection' {
         link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.messages.preprocess.preprocess_commands.BaseImporterParameters 'BaseImporterParameters'
         description '
-          white_list_file, black_list_file, ignore_list_file and
-          select_by_voltage_level_id_list. Operator overrides on top of the
+          ignore_list_file and select_by_voltage_level_id_list. Operator overrides on top of the
           area rules, applied during importer preprocessing.
         '
       }

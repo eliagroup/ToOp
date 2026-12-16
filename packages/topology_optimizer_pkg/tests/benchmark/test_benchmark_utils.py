@@ -16,7 +16,6 @@ from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_ne
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     PreprocessParameters,
-    UcteImporterParameters,
 )
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
     PipelineConfig,
@@ -84,13 +83,6 @@ def test_prepare_importer_parameters(pipeline_and_configs):
     assert importer_params.area_settings.cutoff_voltage == 10
     assert isinstance(importer_params, CgmesImporterParameters), (
         "Importer parameters should be of type CgmesImporterParameters"
-    )
-
-    # UCTE
-    file_path = file_path.with_suffix(".uct")
-    importer_params = prepare_importer_parameters(file_path, data_folder)
-    assert isinstance(importer_params, UcteImporterParameters), (
-        "Importer parameters should be of type UcteImporterParameters"
     )
 
 

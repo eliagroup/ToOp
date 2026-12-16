@@ -91,7 +91,6 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
 from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
     get_cgmes_distributed_slack_parameters,
     get_single_slack_parameters,
-    get_ucte_distributed_slack_parameters,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import save_lf_params_to_fs
 from toop_engine_importer.pypowsybl_import import preprocessing
@@ -105,7 +104,6 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     LimitAdjustmentParameters,
     PreprocessParameters,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.nminus1_definition import LoadingConstraint
 
@@ -488,34 +486,6 @@ def jax_inputs_test_grid(
 def ucte_file() -> Path:
     ucte_file = Path(f"{os.path.dirname(__file__)}/files/test_ucte_powsybl_example.uct")
     return ucte_file
-
-
-@pytest.fixture(scope="session")
-def _create_ucte_data_path(ucte_file: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    tmp_path = tmp_path_factory.mktemp("ucte_grid")
-    create_ucte_data_folder(tmp_path, ucte_file=ucte_file)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def create_ucte_data_path(_create_ucte_data_path: Path, tmp_path: Path) -> Path:
-    shutil.copytree(_create_ucte_data_path, tmp_path, dirs_exist_ok=True)
-    return tmp_path
-
-
-@pytest.fixture(scope="function")
-def basic_ucte_data_folder(create_ucte_data_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    powsybl_data_folder = create_ucte_data_path
-    tmp_path = tmp_path_factory.mktemp("ucte_grid", numbered=True)
-
-    # Copy over the grid file
-    shutil.copytree(
-        powsybl_data_folder,
-        tmp_path,
-        dirs_exist_ok=True,
-    )
-
-    return tmp_path
 
 
 @pytest.fixture(scope="session")
@@ -1173,56 +1143,3 @@ def default_nodal_inj_start_options(static_information: StaticInformation):
         previous_results=NodalInjOptimResults(pst_tap_idx=jnp.zeros((batch_size, n_timesteps, n_pst), dtype=jnp.float32)),
         precision_percent=jnp.array(1.0),
     )
-
-
-def create_ucte_data_folder(folder: Path, ucte_file: Path) -> None:
-    """Create a preprocessed folder for an ucte file.
-
-    Runs the importer and preprocessing.
-
-    Parameter:
-    folder: Path
-        The root folder where the data is saved to.
-    ucte_file: Path
-        The path to the UCTE file to load.
-    """
-    net = pypowsybl.network.load(ucte_file)
-    pypowsybl.loadflow.run_dc(net, get_ucte_distributed_slack_parameters())
-    save_lf_params_to_fs(
-        get_ucte_distributed_slack_parameters(),
-        DirFileSystem(str(folder)),
-        Path(PREPROCESSING_PATHS["loadflow_parameters_file_path"]),
-    )
-
-    output_path_grid = folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
-    output_path_lf_parameters = folder / PREPROCESSING_PATHS["loadflow_parameters_file_path"]
-    output_path_grid.parent.mkdir(parents=True, exist_ok=True)
-    net.save(output_path_grid)
-    output_path_masks = folder / PREPROCESSING_PATHS["masks_path"]
-    output_path_masks.mkdir(parents=True, exist_ok=True)
-
-    importer_parameters = UcteImporterParameters(
-        grid_model_file=output_path_grid,
-        loadflow_parameters_file=output_path_lf_parameters,
-        data_folder=folder,
-        area_settings=AreaSettings(
-            cutoff_voltage=1,
-            control_area=[""],
-            view_area=[""],
-            nminus1_area=[""],
-            cross_border_limits_n0=None,
-            cross_border_limits_n1=None,
-        ),
-    )
-    preprocessing_parameters = PreprocessParameters(action_set_clip=2**4, preprocess_bb_outages=False)
-
-    _import_result = preprocessing.import_grid_with_security_analysis(importer_parameters=importer_parameters).import_result
-
-    filesystem_dir = DirFileSystem(str(folder))
-    _info, _static_information, network_data = load_grid(
-        data_folder_dirfs=filesystem_dir,
-        status_update_fn=None,
-        parameters=preprocessing_parameters,
-        lf_params=get_ucte_distributed_slack_parameters(),
-    )
-    save_network_data(folder / "network_data.pkl", network_data)

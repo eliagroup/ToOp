@@ -104,7 +104,7 @@ jobs:
           uv run pytest \
             packages/interfaces_pkg/tests/test_interface_helpers.py \
             packages/grid_helpers_pkg/tests/network_graph/test_data_classes.py \
-            packages/importer_pkg/tests/contingency_from_power_factory/test_contingency_from_file.py \
+            packages/importer_pkg/tests/pypowsybl_import/test_nminus1_definition_conversion.py \
             packages/dc_solver_pkg/tests/jax/test_compute_batch.py::test_compute_batch_symmetric_with_bb_outage \
             -q
 

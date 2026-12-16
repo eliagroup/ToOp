@@ -19,7 +19,6 @@ The Importer package is organized into several focused modules, each addressing 
 - **[Network Graph Processing](https://eliagroup.github.io/ToOp/importer/network_graph/)**: Tooling to build canonical asset-topology master data plus runtime station snapshots from detailed station graphs
 - **[PowerFactory Contingency Import](https://eliagroup.github.io/ToOp/importer/contingency_from_power_factory/)**: Specialized functionality for importing contingency definitions from PowerFactory projects
 - **[Worker Processes](https://eliagroup.github.io/ToOp/importer/worker/worker/)**: A Kafka worker for deploying the importer as a service
-- **[Data Export](https://eliagroup.github.io/ToOp/importer/exporter/)**: UCTE only: Tool to export the topological changes back as a UCTE format
 
 The importer writes the processed grid folder consumed by the DC solver: the normalized backend grid snapshot, masks, loadflow parameters, importer auxiliary data, asset topology metadata, and an initial `nminus1_definition.json`.
 

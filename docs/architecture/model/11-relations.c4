@@ -169,11 +169,9 @@ model {
   toop.postprocess.applyPw -> toop.postprocess.sldExport 'modified network'
 
   toop.interfaces.switchUpdate -> toop.postprocess.dgsExport 'switch list'
-  toop.interfaces.switchUpdate -> toop.postprocess.ucteExport 'switch list'
   toop.acValidator.summaryWriter -> toop.interfaces.switchUpdate 'accepted topology'
 
   toop.postprocess.dgsExport -> processedGrid.snapshots 'DGS tables (.dgs / .xlsx)'
-  toop.postprocess.ucteExport -> processedGrid.snapshots 'UCTE file'
   toop.postprocess.sldExport -> processedGrid.snapshots 'single line diagrams (.svg)'
 
   toop.interfaces.nminus1Def -> toop.contingency.dispatcher 'monitored elements and contingencies'

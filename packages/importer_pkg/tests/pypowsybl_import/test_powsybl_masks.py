@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import pypowsybl
-import pytest
 from fsspec.implementations.local import LocalFileSystem
 from pypowsybl.network import Network
 from toop_engine_importer.pypowsybl_import import network_analysis, powsybl_masks, preprocessing
@@ -386,45 +385,12 @@ def test_make_masks_node_breaker_with_ignore_file(
         slack_id=lf_result.reference_bus_id,
         importer_parameters=importer_parameters,
         statistics=statistics,
-        filesystem=LocalFileSystem(),
     )
 
     assert statistics.id_lists["black_list"] == [ignored_station_id]
     assert baseline_masks.relevant_subs[relevant_sub_idx]
     assert not ignored_masks.relevant_subs[relevant_sub_idx]
     assert powsybl_masks.validate_network_masks(ignored_masks, default_masks)
-
-
-def test_update_masks_from_power_factory_contingency_file_with_busbar_ids(
-    basic_node_breaker_network_powsybl_grid: Network,
-    cgmes_importer_parameters: ImporterParameters,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    network = basic_node_breaker_network_powsybl_grid
-    busbar_sections = network.get_busbar_sections(attributes=["bus_id", "voltage_level_id"])
-    selected_bus_id = str(busbar_sections.iloc[0]["bus_id"])
-
-    contingency_file = tmp_path_factory.mktemp("contingency_busbar_file") / "contingency.csv"
-    contingency_file.write_text(
-        """index;contingency_name;contingency_id;power_factory_grid_model_name;power_factory_grid_model_fid;power_factory_grid_model_rdf_id;power_factory_element_type
-1;busbar;1;{bus_id};{bus_id};{bus_id};BUS
-""".format(bus_id=selected_bus_id)
-    )
-    cgmes_importer_parameters.contingency_list_file = contingency_file
-
-    default_masks = powsybl_masks.create_default_network_masks(network)
-    network_masks = powsybl_masks.update_masks_from_power_factory_contingency_list_file(
-        network_masks=default_masks,
-        network=network,
-        importer_parameters=cgmes_importer_parameters,
-        filesystem=LocalFileSystem(),
-    )
-
-    expected_busbar_mask = (
-        powsybl_masks.get_voltage_from_voltage_level_id(network, busbar_sections["voltage_level_id"])
-        >= cgmes_importer_parameters.area_settings.cutoff_voltage
-    ) & busbar_sections["bus_id"].isin([selected_bus_id]).to_numpy()
-    assert np.array_equal(network_masks.busbar_for_nminus1, expected_busbar_mask)
 
 
 def test_get_switchable_buses_selects_listed_two_busbar_station_when_node_breaker() -> None:

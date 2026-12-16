@@ -287,12 +287,6 @@ class ImporterParameters(BaseModel):
     database or a specific user.
     """
 
-    contingency_list_file: Optional[Path] = None
-    """The path to the contingency lists if present
-    expected format see:
-    importer/contingency_from_power_factory/PF_data_class.py
-    """
-
     input_nminus1_definition_file: Optional[Path] = None
     """The path to an input N-1 definition (JSON dump of toop_engine_interfaces.nminus1_definition.Nminus1Definition).
 
@@ -312,11 +306,11 @@ class ImporterParameters(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_renamed_nminus1_definition_file(cls, data: Any) -> Any:  # noqa: ANN401
-        """Reject the former name of ``input_nminus1_definition_file``.
+    def reject_former_nminus1_inputs(cls, data: Any) -> Any:  # noqa: ANN401
+        """Reject the former name of ``input_nminus1_definition_file`` and a contingency list file.
 
         Unknown fields are ignored, so without this check an old command would silently fall back to the
-        mask-derived N-1 definition.
+        mask-derived N-1 definition. Stored parameters with ``contingency_list_file`` set to None stay valid.
 
         Parameters
         ----------
@@ -331,19 +325,15 @@ class ImporterParameters(BaseModel):
         Raises
         ------
         ValueError
-            If the input still uses ``nminus1_definition_file``.
+            If the input still uses ``nminus1_definition_file`` or sets ``contingency_list_file``.
         """
         if isinstance(data, dict) and "nminus1_definition_file" in data:
             raise ValueError("nminus1_definition_file was renamed to input_nminus1_definition_file")
+        if isinstance(data, dict) and data.get("contingency_list_file") is not None:
+            raise ValueError(
+                "contingency_list_file is no longer supported, give the N-1 definition as input_nminus1_definition_file"
+            )
         return data
-
-    schema_format: Optional[Literal["ContingencyImportSchemaPowerFactory", "ContingencyImportSchema"]] = None
-    """The schema format of the contingency list file if present.
-    This can be either "ContingencyImportSchemaPowerFactory" or "ContingencyImportSchema".
-    found in:
-    - importer/contingency_from_power_factory/PF_data_class.py
-    - importer/pypowsybl_import/contingency_from_file/contingency_file_models.py
-    """
 
     relevant_station_rules: RelevantStationRules = RelevantStationRules()
     """Rules to determine whether a substation is relevant or not."""

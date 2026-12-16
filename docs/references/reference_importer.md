@@ -4,11 +4,6 @@
 ::: toop_engine_importer.worker.worker
 ::: toop_engine_importer.worker.preprocessor
 
-## Contingency from PowerFactory
-::: toop_engine_importer.contingency_from_power_factory
-::: toop_engine_importer.contingency_from_power_factory.power_factory_data_class
-::: toop_engine_importer.contingency_from_power_factory.contingency_from_file
-
 ## UCTE Toolset
 ::: toop_engine_importer.ucte_toolset
 

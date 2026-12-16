@@ -200,6 +200,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # diff-cover compares the pull request with its base branch.
+          fetch-depth: 0
 
       - name: Download coverage reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -213,13 +216,26 @@ jobs:
         with:
           sync-args: "--only-group ci --frozen"
 
+      # The coverage gates are checked in the steps below, so the reports are written even when coverage is too low.
       - name: Merge coverage reports
         run: |
           uv run --no-sync coverage combine coverage-data-*
-          uv run --no-sync coverage report --format=markdown > coverage.md
-          uv run --no-sync coverage xml -o coverage.xml
+          uv run --no-sync coverage report --format=markdown --fail-under=0 > coverage.md
+          uv run --no-sync coverage xml -o coverage.xml --fail-under=0
+
+      # Gate 1: the lines a pull request adds or changes, threshold in [tool.diff_cover] of pyproject.toml.
+      # github-annotations marks each uncovered line in the pull request's "Files changed" view.
+      - name: Check coverage of new code
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          uv run --no-sync diff-cover coverage.xml --config-file pyproject.toml \
+            --compare-branch "origin/${BASE_REF}" \
+            --format "github-annotations:error,markdown:diff-coverage.md"
 
       - name: Publish CI summary
+        if: ${{ !cancelled() }}
         env:
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -229,14 +245,27 @@ jobs:
             echo
             echo "[Open commit ${SOURCE_SHA}](${GITHUB_SERVER_URL}/${SOURCE_REPOSITORY}/commit/${SOURCE_SHA})"
             echo
+            if [ -f diff-coverage.md ]; then
+              cat diff-coverage.md
+              echo
+            fi
             echo "## Combined test coverage"
             echo
             cat coverage.md
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Gate 2: the whole code base, threshold in .coveragerc.
+      - name: Check coverage of the code base
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync coverage report --skip-covered
+
       - name: Upload combined coverage report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-combined
-          path: coverage.xml
+          path: |
+            coverage.xml
+            diff-coverage.md
+          if-no-files-found: ignore
           retention-days: 7

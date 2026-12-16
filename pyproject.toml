@@ -76,6 +76,7 @@ mike = { git = "https://github.com/squidfunk/mike.git", tag = "2.2.0+zensical-0.
 ci = [
     "commitizen>=4.16.2",
     "coverage>=7.14.3",
+    "diff-cover>=11.0.5",
 ]
 dev = [
     "pep8-naming",
@@ -99,7 +100,8 @@ dev = [
     "types-confluent-kafka>=1.3.3",
     "pypowsybl-jupyter>=1.0.0",
     "docker>=7.1.0",
-    "ipympl>=0.9.8"
+    "ipympl>=0.9.8",
+    "diff-cover>=11.0.5",
 ]
 doc = [
     "zensical>=0.1.1",
@@ -155,6 +157,13 @@ timeout = 300
 timeout_func_only = true
 filterwarnings = [
 ]
+
+# Coverage of the lines a pull request adds or changes. The coverage of the whole code base is set in .coveragerc.
+[tool.diff_cover]
+compare_branch = "origin/main"
+fail_under = 99
+exclude = ["notebooks/*"]
+show_uncovered = true
 
 # Misc
 [tool.bandit]

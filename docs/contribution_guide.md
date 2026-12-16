@@ -294,7 +294,7 @@ CI checks two coverage gates:
 
 | Check | Threshold | Configured in |
 | --- | --- | --- |
-| Coverage of the whole code base | 90% | `fail_under` in `.coveragerc` |
+| Coverage of each package and of the whole code base | 90% | `fail_under` in `.coveragerc` |
 | Coverage of the lines the PR adds or changes | 99% | `[tool.diff_cover]` in `pyproject.toml` |
 
 Coverage is measured on `packages/*/src` only. Notebooks and tests are not measured. The CI summary of each run shows
@@ -309,8 +309,9 @@ scripts/check_coverage.sh interfaces_pkg                      # one package, fas
 COMPARE_BRANCH=upstream/main scripts/check_coverage.sh        # in a fork, compare with the upstream main
 ```
 
-The script runs the package tests with coverage, prints the coverage of the code base and writes `coverage.xml`, then
-runs [diff-cover](https://github.com/Bachmann1234/diff_cover) on it. diff-cover compares your branch, including
+The script runs the tests of each package with coverage of that package only, as CI does, so code that another
+package's tests run does not count. It prints the coverage of each package and of the code base and writes
+`coverage.xml`, then runs [diff-cover](https://github.com/Bachmann1234/diff_cover) on it. diff-cover compares your branch, including
 staged and unstaged changes, with `origin/main` and lists the changed lines no test runs. With one package, both gates
 only see that package. It exits with an error if either gate fails.
 

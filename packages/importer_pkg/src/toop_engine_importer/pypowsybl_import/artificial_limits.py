@@ -486,14 +486,6 @@ def compute_dc_artificial_limit_metrics(
         double_limits=double_limits,
         limits=ARTIFICIAL_DC_LIMITS,
     )
-    # The metrics measure against the artificial limits, so expose the DC limits under their names
-    dc_limit_names = {
-        dc_limit.value: limit.value for dc_limit, limit in zip(ARTIFICIAL_DC_LIMITS, ARTIFICIAL_LIMITS, strict=True)
-    }
-    branch_limits = dc_loadflow.branch_limits.filter(
-        ~pl.col("limit_name").is_in(list(dc_limit_names.values()))
-    ).with_columns(pl.col("limit_name").replace(dc_limit_names))
-    # The DC optimizer measures its overloads as overload energy in MW, so the DC metrics include it
-    return compute_initial_metrics(
-        dc_loadflow.model_copy(update={"branch_limits": branch_limits}), nminus1_definition, include_overload_energy=True
-    )
+    # The DC optimizer measures its overloads as overload energy in MW against the artificial DC limits, so the DC metrics
+    # include it and measure against these limits
+    return compute_initial_metrics(dc_loadflow, nminus1_definition, include_overload_energy=True)

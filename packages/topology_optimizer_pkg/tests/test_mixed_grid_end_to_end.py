@@ -12,7 +12,7 @@
       -> load_grid -> DC worker loop (splits only) -> AC optimizer seeded with the DC topologies
 
 The LU grid is designed so that the N-1 overloads of Nord-Mitte and Mitte-Stadt 1/2 are relieved by opening the coupler of
-1MITTE1. The import must find this split from the switches in the grid, without inventing any.
+1MITTE1. The import must offer this split without adding switches to the grid.
 """
 
 from dataclasses import dataclass
@@ -233,33 +233,43 @@ def test_mixed_grid_import_adds_no_switch_when_importing(mixed_grid_run: MixedGr
     assert set(processed_grid.get_switches().index) <= mixed_grid_run.source_switch_ids
 
 
-def test_mixed_grid_action_set_has_only_the_coupler_split_at_1mitte1(mixed_grid_run: MixedGridRun) -> None:
-    """1MITTE1 has no disconnectors, so its only action opens the coupler and moves no asset."""
+def test_mixed_grid_action_set_has_coupler_and_reassignment_splits_at_1mitte1(mixed_grid_run: MixedGridRun) -> None:
+    """1MITTE1 has the unsplit action and 10 splits that open the coupler, one of them with the assets where they are."""
     starting = next(
         bus_group
         for bus_group in mixed_grid_run.action_set.starting_bus_groups
         if bus_group.voltage_level_id == MITTE_VOLTAGE_LEVEL_ID
     )
-    mitte_actions = [
+    unsplit_action, *split_actions = [
         action for action in mixed_grid_run.action_set.local_actions if action.voltage_level_id == MITTE_VOLTAGE_LEVEL_ID
     ]
+    # A split is the same with busbar A and busbar B swapped
+    keeps_assets = [
+        (action.branch_switching_table == starting.branch_switching_table).all()
+        or (action.branch_switching_table[::-1] == starting.branch_switching_table).all()
+        for action in split_actions
+    ]
 
-    assert len(mitte_actions) == 1
-    assert {coupler.grid_model_id: coupler.open for coupler in mitte_actions[0].couplers} == {MITTE_COUPLER_ID: True}
-    assert (mitte_actions[0].branch_switching_table == starting.branch_switching_table).all()
+    assert {coupler.grid_model_id: coupler.open for coupler in unsplit_action.couplers} == {MITTE_COUPLER_ID: False}
+    assert len(split_actions) == 10
+    assert all(
+        {coupler.grid_model_id: coupler.open for coupler in action.couplers} == {MITTE_COUPLER_ID: True}
+        for action in split_actions
+    )
+    assert sum(keeps_assets) == 1
 
 
 def test_dc_optimizer_finds_the_1mitte1_split_when_run_on_the_mixed_grid(mixed_grid_run: MixedGridRun) -> None:
-    """DC publishes a topology with the 1MITTE1 coupler split that is better than the unsplit grid."""
+    """DC publishes a topology with a 1MITTE1 split that is better than the unsplit grid."""
     action_set = mixed_grid_run.action_set
-    mitte_action = next(
+    mitte_actions = {
         index for index, action in enumerate(action_set.local_actions) if action.voltage_level_id == MITTE_VOLTAGE_LEVEL_ID
-    )
+    }
     improving = [
         topology for topology in mixed_grid_run.dc_topologies if topology.metrics.fitness > mixed_grid_run.dc_initial_fitness
     ]
 
-    assert any(mitte_action in topology.actions for topology in improving)
+    assert any(mitte_actions & set(topology.actions) for topology in improving)
     assert all(
         _action_voltage_level_ids(action_set, topology.actions) <= mixed_grid_run.lu_voltage_level_ids
         for topology in mixed_grid_run.dc_topologies

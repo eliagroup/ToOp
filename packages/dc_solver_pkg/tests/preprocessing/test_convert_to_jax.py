@@ -142,16 +142,13 @@ def test_run_initial_loadflow(network_data_preprocessed: NetworkData) -> None:
         lambda lf_res: (lf_res.n_0_matrix, lf_res.n_1_matrix),
     )
 
-    n_0_overload_ref = jnp.sum(
-        jnp.clip(np.abs(n_0_ref[0, 0]) - static_info.dynamic_information.branch_limits.max_mw_flow, min=0, max=None)
+    branch_limits = static_info.dynamic_information.branch_limits
+    # A branch with a loading constraint hold has its own N-1 limit
+    max_mw_flow_n_1 = (
+        branch_limits.max_mw_flow_n_1 if branch_limits.max_mw_flow_n_1 is not None else branch_limits.max_mw_flow
     )
-    n_1_overload_ref = jnp.sum(
-        jnp.clip(
-            jnp.max(np.abs(n_1_ref[0, 0]), axis=0) - static_info.dynamic_information.branch_limits.max_mw_flow,
-            min=0,
-            max=None,
-        )
-    )
+    n_0_overload_ref = jnp.sum(jnp.clip(np.abs(n_0_ref[0, 0]) - branch_limits.max_mw_flow, min=0, max=None))
+    n_1_overload_ref = jnp.sum(jnp.clip(jnp.max(np.abs(n_1_ref[0, 0]), axis=0) - max_mw_flow_n_1, min=0, max=None))
     assert abs(n_0_overload - n_0_overload_ref) <= 1e-5
     assert abs(n_1_overload - n_1_overload_ref) <= 1e-5
 

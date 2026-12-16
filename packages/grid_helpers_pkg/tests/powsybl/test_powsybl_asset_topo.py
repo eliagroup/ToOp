@@ -853,8 +853,8 @@ def test_get_bus_breaker_structural_bus_groups_ignores_retained_flag() -> None:
     assert structural_groups == [{"bus_a", "bus_b", "bus_c"}]
 
 
-def test_get_bus_breaker_master_asset_topology_connects_assets_only_to_their_busbar_when_ucte() -> None:
-    """Without disconnectors, an asset can only stay on the bus-breaker bus it is connected to."""
+def test_get_bus_breaker_master_asset_topology_connects_assets_to_every_busbar_when_ucte() -> None:
+    """Every asset of a bus-breaker station is connectable to every bus-breaker bus of the station."""
     network = create_lu_ucte_grid()
     relevant_subs = network.get_buses().index == "1MITTE1_0"
 
@@ -867,11 +867,11 @@ def test_get_bus_breaker_master_asset_topology_connects_assets_only_to_their_bus
         for column, connection in enumerate(bus_group.branch_connections)
     }
     assert connectable_busbars == {
-        "1NORD_11 1MITTE11 1": ["1MITTE11"],
-        "1MITTE11 1OST__11 1": ["1MITTE11"],
-        "1SUED_11 1MITTE12 1": ["1MITTE12"],
-        "1MITTE12 1STADT11 1": ["1MITTE12"],
-        "1MITTE12 1STADT11 2": ["1MITTE12"],
+        "1NORD_11 1MITTE11 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE11 1OST__11 1": ["1MITTE11", "1MITTE12"],
+        "1SUED_11 1MITTE12 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE12 1STADT11 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE12 1STADT11 2": ["1MITTE11", "1MITTE12"],
     }
     assert [coupler.grid_model_id for coupler in bus_group.couplers] == ["1MITTE11 1MITTE12 1"]
 

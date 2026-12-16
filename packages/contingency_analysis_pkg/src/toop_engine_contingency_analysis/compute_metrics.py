@@ -33,6 +33,12 @@ METRIC_LIMITS: dict[MetricLimitScope, dict[LimitCase, OperationalLimit]] = {
     "artificial_limit": {"n_0": OperationalLimit.ARTIFICIAL_N_0, "n_1": OperationalLimit.ARTIFICIAL_N_1},
 }
 
+# The artificial DC limits, mapped to the artificial limits they stand in for when a DC loadflow is measured
+ARTIFICIAL_DC_LIMIT_NAMES = {
+    OperationalLimit.ARTIFICIAL_DC_N_0.value: OperationalLimit.ARTIFICIAL_N_0.value,
+    OperationalLimit.ARTIFICIAL_DC_N_1.value: OperationalLimit.ARTIFICIAL_N_1.value,
+}
+
 
 def compute_overload_column(
     branch_results: patpl.LazyFrame[BranchResultSchemaPolars], field: Literal["p", "i"] = "i"
@@ -438,6 +444,20 @@ def _family_metrics_for_limit(
     return _family_metrics(limit_frame, include_overload_energy)
 
 
+def _with_artificial_dc_limits(branch_limits: pl.LazyFrame) -> pl.LazyFrame:
+    """Replace the artificial limit of a branch side by its artificial DC limit, where the side has one.
+
+    A DC loadflow is measured against the limits the DC optimizer uses: the artificial DC limit of a branch side, or its
+    artificial limit if it has no DC one.
+    """
+    keys = ["timestep", "element", "side", "limit_name"]
+    dc_limits = branch_limits.filter(pl.col("limit_name").is_in(list(ARTIFICIAL_DC_LIMIT_NAMES))).with_columns(
+        pl.col("limit_name").replace(ARTIFICIAL_DC_LIMIT_NAMES)
+    )
+    other_limits = branch_limits.filter(~pl.col("limit_name").is_in(list(ARTIFICIAL_DC_LIMIT_NAMES)))
+    return pl.concat([other_limits.join(dc_limits.select(keys), on=keys, how="anti"), dc_limits], how="vertical")
+
+
 def _compute_branch_limit_metrics(
     branch_results: pl.LazyFrame,
     branch_limits: Optional[pl.LazyFrame],
@@ -463,7 +483,8 @@ def _compute_branch_limit_metrics(
         Whether the branch results are the current violations of the limit violation table, see
         get_branch_results_for_metrics. No result then means no overload instead of no limit.
     include_overload_energy : bool
-        Whether the overload energy in P is computed as well, see compute_metrics.
+        Whether the results are a DC loadflow: the overload energy in P is computed as well, and the artificial limit
+        of a branch side is its artificial DC limit where it has one, see compute_metrics.
 
     Returns
     -------
@@ -477,6 +498,8 @@ def _compute_branch_limit_metrics(
             "artificial_limit": None,
         }
     else:
+        if include_overload_energy:
+            branch_limits = _with_artificial_dc_limits(branch_limits)
         scope_metrics = {
             scope: _family_metrics_for_limit(
                 branch_results, branch_limits, limits[contingency_level], violations_only, include_overload_energy
@@ -563,7 +586,9 @@ def compute_metrics(
         are None if no displayed branch has a result. If None, these metrics are not computed.
     include_overload_energy : bool
         Whether the overload energy metrics overload_energy_<scope>_<level> are computed as well, by default False.
-        Set it for DC loadflows only. Without it, the results have no overload energy metrics at all.
+        Set it for DC loadflows only. Without it, the results have no overload energy metrics at all. With it, the
+        artificial limit metrics measure a branch side against its artificial DC limit, or its artificial limit if it
+        has no DC one, like the DC optimizer.
 
     Returns
     -------

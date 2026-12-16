@@ -296,8 +296,7 @@ def _get_station_asset_inputs_from_topology(
     switching_matrix : np.ndarray
         Station-local switching matrix aligned with `station_elements`.
     asset_connectivity : np.ndarray
-        Connectivity matrix aligned with `station_elements`. A bus-breaker voltage level has no disconnectors that could
-        move an asset to another bus, so every asset is only connectable to the bus it is connected to.
+        Connectivity matrix aligned with `station_elements`. Every asset is connectable to every busbar of the station.
     """
     station_elements, switching_matrix = get_asset_info_from_topology(
         station_topology_elements,
@@ -323,7 +322,7 @@ def _get_station_asset_inputs_from_topology(
             raise ValueError(f"Unsupported asset_type {asset_type!r} for asset {asset_kwargs['grid_model_id']}")
         asset_branch_ends.append(station_element.branch_end if include_branch_end else None)
 
-    asset_connectivity = switching_matrix.copy()
+    asset_connectivity = np.ones(switching_matrix.shape, dtype=bool)
     return station_elements, normalized_assets, asset_branch_ends, switching_matrix, asset_connectivity
 
 

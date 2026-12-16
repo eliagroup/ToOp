@@ -940,7 +940,7 @@ def get_network_masks(
         network=network,
         slack_id=slack_id,
         importer_parameters=importer_parameters,
-        blacklisted_ids=statistics.id_lists.get("black_list", []),
+        blacklisted_ids=statistics.id_lists["black_list"],
         filesystem=filesystem,
     )
     fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=network_masks)

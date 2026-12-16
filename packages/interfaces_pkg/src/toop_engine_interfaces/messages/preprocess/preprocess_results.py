@@ -125,6 +125,12 @@ class ImportResult(BaseModel):
     optimization_required: bool = True
     """Whether the imported AC overload energies require topology optimization for the configured threshold."""
 
+    n_black_list: Optional[NonNegativeInt] = 0
+    """The number of elements in the blacklist in total"""
+
+    n_black_list_applied: Optional[NonNegativeInt] = 0
+    """The number of elements in the blacklist that were successfully matched and applied"""
+
     grid_type: Literal["ucte", "cgmes"] = "cgmes"
     """Deprecated. Retained for backward compatibility and not set; the import does not depend on the grid format."""
 

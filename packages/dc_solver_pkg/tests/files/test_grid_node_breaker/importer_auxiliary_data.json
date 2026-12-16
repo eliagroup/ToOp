@@ -221,6 +221,8 @@
         "n_load_for_nminus1": 3,
         "n_switch_for_nminus1": 157,
         "n_switch_for_relieve": 0,
+        "n_black_list": 0,
+        "n_black_list_applied": 0,
         "grid_type": "cgmes"
     },
     "border_current": {},

@@ -12,9 +12,15 @@ Author: Nico Westerbeck, Benjamin Petrick
 Created: 2024-Q1
 """
 
+from pathlib import Path
+
 import pandas as pd
 import structlog
+from fsspec import AbstractFileSystem
 from pypowsybl.network.impl.network import Network
+from toop_engine_importer.pypowsybl_import.data_classes import (
+    PreProcessingStatistics,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -73,6 +79,42 @@ def get_branches_df_with_element_name(network: Network) -> pd.DataFrame:
     branches["elementName"] = branches["elementName"].combine_first(branches["elementName_3"])
     branches = branches.drop(columns=["elementName_2", "elementName_3"])
     return branches
+
+
+def apply_ignore_list(
+    statistics: PreProcessingStatistics,
+    ignore_list_file: str | Path | None,
+    filesystem: AbstractFileSystem,
+) -> PreProcessingStatistics:
+    """Read the ignore list into the black list ids of the statistics.
+
+    Deprecated: the import no longer applies white, black or ignore lists.
+
+    Parameters
+    ----------
+    statistics : PreProcessingStatistics
+        The statistics to fill with the black list ids.
+        Note: The statistics are modified in place.
+    ignore_list_file : str | Path | None
+        The path to the ignore list file, if None, no ignore list is applied.
+    filesystem : AbstractFileSystem
+        The filesystem to use to read the files.
+
+    Returns
+    -------
+    statistics: PreProcessingStatistics
+        The statistics with the black list ids.
+    """
+    if ignore_list_file is not None:
+        with filesystem.open(str(ignore_list_file), "r") as file:
+            ignore_df = pd.read_csv(file, sep=";")
+        statistics.import_result.n_black_list = len(ignore_df)
+        ignore_df = ignore_df[ignore_df["grid_model_id"].notnull()]
+        statistics.id_lists["black_list"] = ignore_df["grid_model_id"].to_list()
+        statistics.import_result.n_black_list_applied = len(ignore_df["grid_model_id"])
+    else:
+        statistics.id_lists["black_list"] = []
+    return statistics
 
 
 def remove_branches_with_same_bus(network: Network) -> None:

@@ -134,7 +134,7 @@ The optimizer requires at least one metric to steer improvement. By default this
 
 #### Adjusting the physical branch limits
 
-Real life operations may require an adjustment of the physical branch limits e.g. to reduce a line further due to uncertainties in the forecasts or to reduce a line less preventatively due to easy curative actions. The importer sets the monitored branches and their loading constraints from the input N-1 definition (`input_nminus1_definition_file`).
+Real life operations may require an adjustment of the physical branch limits e.g. to reduce a line further due to uncertainties in the forecasts or to reduce a line less preventatively due to easy curative actions. The importer sets the monitored branches and their loading constraints from the input N-1 definition (`input_nminus1_definition_file`), and the ignore list (`ignore_list_file`) excludes elements from the import.
 
 #### Metrics Overview
 

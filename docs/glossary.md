@@ -170,7 +170,7 @@ only monitored branches appear in loadflow results, limits and metrics. Each mon
 
 The importer writes the same information as boolean and float masks.
 Naming pattern: `*_for_nminus1` (outaged as a contingency), `*_for_relieve` and `*_for_hold` (monitored, with that loading constraint),
-`*_overload_weight`, `*_disconnectable`.
+`*_overload_weight`, `*_disconnectable`, `*_blacklisted` (excluded from monitoring).
 
 - **Code:** `MonitoredElement` (`loading_constraint`, `displayed`, `weight`, `monitoring_scope`);
   `NETWORK_MASK_NAMES` (`folder_structure.py`), `NetworkMasks`; `NetworkData.monitored_branch_mask`; `DynamicInformation.branches_monitored`;

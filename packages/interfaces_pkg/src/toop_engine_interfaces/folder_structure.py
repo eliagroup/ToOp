@@ -35,7 +35,6 @@ PREPROCESSING_PATHS: Final[dict[str, str]] = {
     "input_nminus1_definition_file_path": "input_nminus1_definition.json",
     "dc_nminus1_definition_file_path": "dc_nminus1_definition.json",
     "ignore_file_path": "ignore_elements.csv",
-    "contingency_list_file_path": "contingency_list.csv",
     "static_information_stats_file_path": "static_information_stats.json",
     "loadflow_parameters_file_path": "loadflow_parameters.json",
 }

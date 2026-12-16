@@ -128,6 +128,24 @@ def test_base_importer_parameters():
     assert params.area_settings.border_line_weight == 2.0
 
 
+def test_importer_parameters_reject_contingency_list_file_when_set() -> None:
+    """A command with a contingency list fails instead of silently falling back to the mask-derived definition."""
+    with pytest.raises(ValidationError, match="contingency_list_file is no longer supported"):
+        ImporterParameters.model_validate(
+            _importer_parameters_dict(
+                contingency_list_file="/some/contingency_list.csv", schema_format="ContingencyImportSchemaPowerFactory"
+            )
+        )
+
+
+def test_importer_parameters_ignore_former_contingency_list_fields_when_null() -> None:
+    """Stored importer parameters of former versions carry the contingency list fields as null."""
+    params = ImporterParameters.model_validate(_importer_parameters_dict(contingency_list_file=None, schema_format=None))
+
+    assert "contingency_list_file" not in params.model_dump()
+    assert "schema_format" not in params.model_dump()
+
+
 def test_importer_parameters_reject_former_nminus1_definition_file_name() -> None:
     """A command with the former field name fails instead of silently falling back to the mask-derived definition."""
     with pytest.raises(ValidationError, match="renamed to input_nminus1_definition_file"):

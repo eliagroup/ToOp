@@ -5,16 +5,30 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
-"""Powsybl contingency from file helper functions.
+"""Helper functions to list the elements of a powsybl network.
 
 Author: Benjamin Petrick
 Created: 2025-05-13
 """
 
 import pandas as pd
+import pandera.pandas as pa
 import pandera.typing as pat
 import pypowsybl
-from toop_engine_importer.contingency_from_power_factory.power_factory_data_class import AllGridElementsSchema
+from toop_engine_interfaces.nminus1_definition import GridElementType
+
+
+class AllGridElementsSchema(pa.DataFrameModel):
+    """A AllGridElementsSchema is a DataFrameModel for all grid elements in the grid model."""
+
+    element_type: pat.Series[str] = pa.Field(nullable=True, isin=list(GridElementType.__args__))
+    """The grid model type of the element. e.g. LINE, SWITCH, BUS, etc."""
+
+    grid_model_id: pat.Series[str] = pa.Field(nullable=True)
+    """The grid model id of the element. e.g. a CGMES id (cryptic number)"""
+
+    grid_model_name: pat.Series[str] = pa.Field(nullable=True)
+    """The grid model name of the element. e.g. a CGMES name (human readable name)"""
 
 
 # TODO: consider refactoring from grid_helpers.powsybl.powsybl_asset_topo import get_all_element_names

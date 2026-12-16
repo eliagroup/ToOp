@@ -17,7 +17,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pandera.typing as pat
 import structlog
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
@@ -27,14 +26,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     get_voltage_level_ids_in_area,
     sort_powsybl_element_frame_by_id,
 )
-from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_PATTERN, TRAFO3W_LEG_SUFFIXES
-from toop_engine_importer.contingency_from_power_factory.contingency_from_file import (
-    get_contingencies_from_file,
-    match_contingencies,
-    match_contingencies_with_suffix,
-)
-from toop_engine_importer.pypowsybl_import.contingency_from_file.contingency_file_models import ContingencyImportSchema
-from toop_engine_importer.pypowsybl_import.contingency_from_file.helper_functions import get_all_element_names
+from toop_engine_grid_helpers.powsybl.trafo3w_legs import TRAFO3W_LEG_SUFFIXES
 from toop_engine_importer.pypowsybl_import.relevant_stations import get_switchable_buses
 from toop_engine_interfaces.filesystem_helper import save_numpy_filesystem
 from toop_engine_interfaces.folder_structure import (
@@ -838,7 +830,6 @@ def make_masks(
     network: Network,
     slack_id: str,
     importer_parameters: ImporterParameters,
-    filesystem: AbstractFileSystem = None,
     blacklisted_ids: list[str] | None = None,
 ) -> NetworkMasks:
     """Create all masks for the network, depending on the import parameters.
@@ -852,8 +843,6 @@ def make_masks(
     importer_parameters: ImporterParameters
         The import parameters including control_area, nminus1_area, cutoff_voltage
         Optional: border_line_factors, border_line_weight, dso_trafo_factors, dso_trafo_weight
-    filesystem: AbstractFileSystem
-        The filesystem to use for loading the contingency lists from. If not provided, the local filesystem is used.
     blacklisted_ids: list[str] | None
         The ids of the branche that are blacklisted.
 
@@ -862,8 +851,6 @@ def make_masks(
     network_masks: NetworkMasks
         The masks for the network.
     """
-    if filesystem is None:
-        filesystem = LocalFileSystem()
     if blacklisted_ids is None:
         blacklisted_ids = []
     default_masks = create_default_network_masks(network)
@@ -891,17 +878,6 @@ def make_masks(
     )
     network_masks = remove_slack_from_relevant_subs(network_masks, network, slack_id=slack_id)
 
-    if importer_parameters.contingency_list_file is not None:
-        if importer_parameters.schema_format == "ContingencyImportSchemaPowerFactory":
-            network_masks = update_masks_from_power_factory_contingency_list_file(
-                network_masks, network, importer_parameters, filesystem=filesystem
-            )
-        elif importer_parameters.schema_format == "ContingencyImportSchema":
-            network_masks = update_masks_from_contingency_list_file(
-                network_masks, network, importer_parameters, filesystem=filesystem
-            )
-        else:
-            logger.warning(f"Contingency list processing for {importer_parameters.ingress_id} is not implemented yet.")
     if not validate_network_masks(network_masks, default_masks):
         raise RuntimeError("Network masks are not created correctly.")
 
@@ -982,210 +958,6 @@ def remove_slack_busbar_sections(network_masks: NetworkMasks, network: Network, 
     busbar_sections = network.get_busbar_sections(attributes=["bus_id"])
     busbar_for_nminus1 = network_masks.busbar_for_nminus1 & ~busbar_sections["bus_id"].isin([slack_id]).to_numpy()
     return replace(network_masks, busbar_for_nminus1=busbar_for_nminus1)
-
-
-def update_masks_from_power_factory_contingency_list_file(
-    network_masks: NetworkMasks,
-    network: Network,
-    importer_parameters: ImporterParameters,
-    filesystem: AbstractFileSystem,
-    process_multi_outages: bool = False,
-) -> NetworkMasks:
-    """Update the network masks from the power factory contingency list file.
-
-    Loads the contingency list file and updates the network masks accordingly.
-    This replaces the default masks with the ones from the contingency list file.
-
-    Parameters
-    ----------
-    network_masks: NetworkMasks
-        The network masks to update.
-    network: Network
-        The network to get the masks for.
-    importer_parameters: ImporterParameters
-        The import parameters of the current import, containing nminus1_area, control_area,
-        cutoffvoltage, border_line_weight and the contingency list file
-    filesystem: AbstractFileSystem
-        The filesystem to use for loading the contingency list file.
-    process_multi_outages: bool
-        If True, the contingency list file is processed as a multi-outage file.
-        If False, the contingency list file is processed as a single-outage file.
-        Default is False.
-        The selection of single-outage will add each unique grid_model_id to the masks.
-
-    Returns
-    -------
-    network_masks: NetworkMasks
-        The updated network masks object including the contingency list file masks.
-
-    Raises
-    ------
-    NotImplementedError
-        If process_multi_outages is True, this function is not implemented yet.
-    """
-    contingency_list = get_contingencies_from_file(
-        n1_file=importer_parameters.contingency_list_file, delimiter=";", filesystem=filesystem
-    )
-    all_element_names = get_all_element_names(net=network)
-    processed_n1_definition = match_contingencies(
-        n1_definition=contingency_list, all_element_names=all_element_names, match_by_name=True
-    )
-    processed_n1_definition = match_contingencies_with_suffix(
-        processed_n1_definition=processed_n1_definition,
-        all_element_names=all_element_names,
-        grid_model_suffix=list(TRAFO3W_LEG_SUFFIXES),
-    )
-    grid_model_ids = processed_n1_definition["grid_model_id"].unique()
-
-    generators_df = network.get_generators(attributes=["voltage_level_id"])
-    load_df = network.get_loads(attributes=["voltage_level_id"])
-
-    # Update Generator masks
-    generator_hv_mask = (
-        get_voltage_from_voltage_level_id(network, generators_df.voltage_level_id)
-        >= importer_parameters.area_settings.cutoff_voltage
-    )
-    generator_nminus1_mask = generator_hv_mask & network.get_generators().index.isin(grid_model_ids)
-
-    # Update Load masks
-    load_hv_mask = (
-        get_voltage_from_voltage_level_id(network, load_df.voltage_level_id)
-        >= importer_parameters.area_settings.cutoff_voltage
-    )
-    load_nminus1_mask = load_hv_mask & network.get_loads().index.isin(grid_model_ids)
-
-    busbar_df = network.get_busbar_sections(attributes=["name", "bus_id", "voltage_level_id"])
-    busbar_hv_mask = (
-        get_voltage_from_voltage_level_id(network, busbar_df.voltage_level_id)
-        >= importer_parameters.area_settings.cutoff_voltage
-    )
-    busbar_rows = processed_n1_definition["element_type"].isin(["BUS", "BUSBAR_SECTION"])
-    if "power_factory_element_type" in processed_n1_definition:
-        busbar_rows |= processed_n1_definition["power_factory_element_type"].isin(["BUS", "BUSBAR_SECTION"])
-    busbar_candidate_ids = pd.unique(
-        pd.concat(
-            [
-                processed_n1_definition.loc[busbar_rows, "grid_model_id"],
-                processed_n1_definition.loc[busbar_rows, "power_factory_grid_model_rdf_id"],
-                processed_n1_definition.loc[busbar_rows, "power_factory_grid_model_fid"],
-                processed_n1_definition.loc[busbar_rows, "power_factory_grid_model_name"],
-            ],
-            ignore_index=True,
-        ).dropna()
-    )
-    busbar_for_nminus1 = busbar_hv_mask & (
-        busbar_df.index.isin(busbar_candidate_ids)
-        | busbar_df["bus_id"].isin(busbar_candidate_ids).to_numpy(dtype=bool)
-        | busbar_df["name"].isin(busbar_candidate_ids).to_numpy(dtype=bool)
-    )
-
-    if not process_multi_outages:
-        grid_model_ids = processed_n1_definition["grid_model_id"].unique()
-        switches = network.get_switches(attributes=[])
-        ignored_switch_ids = switches.index[switches.index.isin(grid_model_ids)].to_list()
-        if ignored_switch_ids:
-            logger.warning("contingency_list_switch_outages_ignored", switch_ids=ignored_switch_ids)
-        network_masks = replace(
-            network_masks,
-            line_for_nminus1=network.get_lines().index.isin(grid_model_ids),
-            trafo_for_nminus1=sort_powsybl_element_frame_by_id(network.get_2_windings_transformers()).index.isin(
-                grid_model_ids
-            ),
-            generator_for_nminus1=generator_nminus1_mask,
-            load_for_nminus1=load_nminus1_mask,
-            switch_for_nminus1=np.zeros(len(switches), dtype=bool),
-            boundary_line_for_nminus1=network.get_boundary_lines().index.isin(grid_model_ids),
-            busbar_for_nminus1=busbar_for_nminus1,
-        )
-    else:
-        raise NotImplementedError("Multi-outages are not supported yet.")
-    return network_masks
-
-
-def update_masks_from_contingency_list_file(
-    network_masks: NetworkMasks,
-    network: Network,
-    importer_parameters: ImporterParameters,
-    filesystem: AbstractFileSystem,
-    process_multi_outages: bool = False,
-) -> NetworkMasks:
-    """Update the network masks from the contingency list file.
-
-    Loads the contingency list file and updates the network masks accordingly.
-    Currently the file only contains branches (monitored and contingency). Non-existing N-1 masks will be zeroed out.
-    Busbar outages are kept in, since they are handled separately.
-    This replaces the default masks with the ones from the contingency list file.
-
-    Parameters
-    ----------
-    network_masks: NetworkMasks
-        The network masks to update.
-    network: Network
-        The network to get the masks for.
-    importer_parameters: ImporterParameters
-        The import parameters of the current import, containing nminus1_area, control_area,
-        cutoffvoltage, border_line_weight and the contingency list file
-    filesystem: AbstractFileSystem
-        The filesystem to use for loading the contingency list file.
-    process_multi_outages: bool
-        If True, the contingency list file is processed as a multi-outage file.
-        If False, the contingency list file is processed as a single-outage file.
-        Default is False.
-
-    Returns
-    -------
-    network_masks: NetworkMasks
-        The updated network masks object including the contingency list file masks.
-    """
-    trafo3ws = network.get_3_windings_transformers()
-    assert trafo3ws.empty, "3-winding transformers should have been converted to 2w-trafos."
-
-    with filesystem.open(str(importer_parameters.contingency_list_file), mode="r") as f:
-        contingency_analysis_df: pat.DataFrame[ContingencyImportSchema] = pd.read_csv(f, index_col=0, header=0)
-
-    monitored_ids = contingency_analysis_df.query("observe_std").index.to_list()
-    contingency_ids = contingency_analysis_df.query("contingency_case").index.to_list()
-
-    lines = network.get_lines(attributes=[])
-    line_for_nminus1 = lines.index.isin(contingency_ids)
-    # Border branches stay hold branches, so observed branches only become relieve branches if they are not border
-    # branches
-    line_for_relieve = lines.index.isin(monitored_ids) & ~network_masks.line_for_hold
-
-    trafos = sort_powsybl_element_frame_by_id(network.get_2_windings_transformers(attributes=[]))
-    # Replace the appendage of the 3w->2w conversion to get the original trafo ids
-    trafo_orig_ids = trafos.index.str.replace(TRAFO3W_LEG_PATTERN, "", regex=True)
-    trafo_for_nminus1 = trafo_orig_ids.isin(contingency_ids)
-    trafo_for_relieve = trafo_orig_ids.isin(monitored_ids) & ~network_masks.trafo_for_hold
-
-    dangling_lines = network.get_boundary_lines(attributes=["tie_line_id"])
-    dangling_for_nminus1 = dangling_lines.index.isin(contingency_ids)
-    dangling_for_relieve = dangling_lines.index.isin(monitored_ids)
-
-    tie_lines = network.get_tie_lines(attributes=[])
-    tie_lines_for_nminus1 = tie_lines.index.isin(dangling_lines[dangling_for_nminus1].tie_line_id.values)
-    tie_lines_for_relieve = (
-        tie_lines.index.isin(dangling_lines[dangling_for_relieve].tie_line_id.values) & ~network_masks.tie_line_for_hold
-    )
-
-    if not process_multi_outages:
-        network_masks = replace(
-            network_masks,
-            line_for_nminus1=line_for_nminus1,
-            line_for_relieve=line_for_relieve,
-            trafo_for_nminus1=trafo_for_nminus1,
-            trafo_for_relieve=trafo_for_relieve,
-            boundary_line_for_nminus1=dangling_for_nminus1,
-            tie_line_for_nminus1=tie_lines_for_nminus1,
-            tie_line_for_relieve=tie_lines_for_relieve,
-            switch_for_nminus1=np.zeros_like(network_masks.switch_for_nminus1),
-            generator_for_nminus1=np.zeros_like(network_masks.generator_for_nminus1),
-            load_for_nminus1=np.zeros_like(network_masks.load_for_nminus1),
-            switch_for_relieve=np.zeros_like(network_masks.switch_for_relieve),
-        )
-    else:
-        raise NotImplementedError("Multi-outages are not supported yet.")
-    return network_masks
 
 
 def _is_disconnectable(network: Network, grid_model_id: list[str]) -> np.ndarray:

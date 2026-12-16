@@ -649,7 +649,6 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
     network_masks = compute_network_masks(
         importer_parameters,
         processed_gridfile_fs,
-        unprocessed_gridfile_fs,
         network,
         statistics,
     )
@@ -774,7 +773,6 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 def compute_network_masks(
     importer_parameters: ImporterParameters,
     processed_gridfile_fs: AbstractFileSystem,
-    unprocessed_gridfile_fs: AbstractFileSystem,
     network: Network,
     statistics: PreProcessingStatistics,
 ) -> NetworkMasks:
@@ -786,8 +784,6 @@ def compute_network_masks(
         Import configuration providing the data folder and mask generation settings.
     processed_gridfile_fs : AbstractFileSystem
         Filesystem used to persist the generated masks.
-    unprocessed_gridfile_fs : AbstractFileSystem
-        Filesystem used to resolve auxiliary inputs required during mask creation.
     network : Network
         Powsybl network for which masks are computed.
     statistics : PreProcessingStatistics
@@ -804,7 +800,6 @@ def compute_network_masks(
         slack_id,
         importer_parameters,
         statistics,
-        filesystem=unprocessed_gridfile_fs,
     )
     save_masks_to_filesystem(
         data_folder=importer_parameters.data_folder, network_masks=network_masks, filesystem=processed_gridfile_fs
@@ -914,7 +909,6 @@ def get_network_masks(
     slack_id: str,
     importer_parameters: ImporterParameters,
     statistics: PreProcessingStatistics,
-    filesystem: AbstractFileSystem,
 ) -> NetworkMasks:
     """Create network masks and save them.
 
@@ -928,8 +922,6 @@ def get_network_masks(
         import parameters that include the datafolder
     statistics: PreProcessingStatistics
         preprocessing statistics to fill with information
-    filesystem: AbstractFileSystem
-        The filesystem to load the mask files from.
 
     Returns
     -------
@@ -941,7 +933,6 @@ def get_network_masks(
         slack_id=slack_id,
         importer_parameters=importer_parameters,
         blacklisted_ids=statistics.id_lists["black_list"],
-        filesystem=filesystem,
     )
     fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=network_masks)
     return network_masks

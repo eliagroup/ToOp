@@ -117,7 +117,6 @@ nav:
     - importer/pypowsybl/artificial_limits.md
     - importer/pypowsybl/merge_ucte_with_cgmes.md
     - importer/network_graph/index.md
-    - importer/contingency_from_power_factory/index.md
     - importer/worker/worker.md
     - importer/exporter/index.md
     - Code Reference:

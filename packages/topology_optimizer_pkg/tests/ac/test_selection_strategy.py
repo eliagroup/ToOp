@@ -770,7 +770,7 @@ def test_select_strategy_prefers_higher_fitness(session: Session) -> None:
             repertoire=[better_topology, worse_topology],
             candidates=[better_topology, worse_topology],
             interest_scorer=default_scorer,
-            lower_scores_are_better=True,
+            lower_scores_are_better=False,
         )[0].id
         for _ in range(100)
     ]

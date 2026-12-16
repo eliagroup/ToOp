@@ -1,0 +1,47 @@
+// Copyright 2026 50Hertz Transmission GmbH and Elia Transmission Belgium SA/NV
+//
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file,
+// you can obtain one at https://mozilla.org/MPL/2.0/.
+// Mozilla Public License, version 2.0
+
+// For anyone choosing a contingency analysis runner.
+
+views {
+
+  view contingencyAnalysis {
+    title 'Contingency analysis -- runners and result tables'
+    description '
+      For anyone wondering which runner computes an N-1 and what it fills in.
+      The AC loadflow service entry point picks between the monitored element
+      runner and the limit violation table runner; both run the PyPowSyBl
+      security analysis and return the same LoadflowResults.
+    '
+
+    include
+      toop.contingency,
+      toop.contingency.dispatcher,
+      toop.contingency.pwCa,
+      toop.contingency.pwCa.pwLimitCache,
+      toop.contingency.pwViolationTable,
+      toop.interfaces.lfResults,
+      toop.interfaces.lfResults.branchRes,
+      toop.interfaces.lfResults.nodeRes,
+      toop.interfaces.lfResults.regRes,
+      toop.interfaces.lfResults.vaDiffRes,
+      toop.interfaces.lfResults.convergedRes,
+      toop.interfaces.lfResults.connectivityRes,
+      toop.importer.importStage.securityAnalysis,
+      toop.acValidator.worstK,
+      toop.acValidator.remainingCa,
+      loadflowStore
+
+    // Read top to bottom: the three callers, the dispatch, the runners, then
+    // the result tables they fill.
+    autoLayout TopBottom
+  }
+
+  // =====================================================================
+  // 7. Engineer -- the asset topology
+  // =====================================================================
+}

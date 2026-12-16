@@ -298,7 +298,8 @@ CI checks two coverage gates:
 | Coverage of the lines the PR adds or changes | 99% | `[tool.diff_cover]` in `pyproject.toml` |
 
 Coverage is measured on `packages/*/src` only. Notebooks and tests are not measured. The CI summary of each run shows
-the coverage of every file and the coverage of the changed lines, with the lines that are not covered.
+the coverage of every file and the coverage of the changed lines, with the lines that are not covered. Those lines are
+also marked as errors in the "Files changed" view of the PR.
 
 To get the same numbers locally, fetch the current `main` and run the coverage script:
 

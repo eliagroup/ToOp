@@ -224,6 +224,7 @@ jobs:
           uv run --no-sync coverage xml -o coverage.xml --fail-under=0
 
       # Gate 1: the lines a pull request adds or changes, threshold in [tool.diff_cover] of pyproject.toml.
+      # github-annotations marks each uncovered line in the pull request's "Files changed" view.
       - name: Check coverage of new code
         if: github.event_name == 'pull_request'
         env:
@@ -231,7 +232,7 @@ jobs:
         run: |
           uv run --no-sync diff-cover coverage.xml --config-file pyproject.toml \
             --compare-branch "origin/${BASE_REF}" \
-            --format "markdown:diff-coverage.md"
+            --format "github-annotations:error,markdown:diff-coverage.md"
 
       - name: Publish CI summary
         if: ${{ !cancelled() }}

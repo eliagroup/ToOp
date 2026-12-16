@@ -42,7 +42,7 @@ AllCountriesRegionType: TypeAlias = Literal[""]
 # For artificial grids
 CustomRegionType: TypeAlias = Literal["S3"]
 
-RegionType: TypeAlias = Union[UCTERegionType, CGMESRegionType, AllCountriesRegionType, CustomRegionType]
+RegionType: TypeAlias = Literal[UCTERegionType, CGMESRegionType, AllCountriesRegionType, CustomRegionType]
 GridModelType: TypeAlias = Literal["ucte", "cgmes"]
 
 

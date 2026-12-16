@@ -12,7 +12,8 @@ example args:
 --fixed_files /workspaces/AICoE_HPC_RL_Optimizer/data/static_information.hdf5 \
 --stats_dir /workspaces/AICoE_HPC_RL_Optimizer/stats/ \
 --tensorboard_dir /workspaces/AICoE_HPC_RL_Optimizer/stats/tensorboard/ \
---ga_config.target_metrics overload_energy_artificial_limit_n_1 1.0 # The metrics to optimize with their weight \
+--ga_config.target_metrics.0.metric overload_energy_artificial_limit_n_1 \
+--ga_config.target_metrics.0.weight 1.0 # The metrics to optimize with their weight \
 --ga_config.me_descriptors.0.metric split_subs \
 --ga_config.me_descriptors.0.num_cells 5 \
 --ga_config.me_descriptors.1.metric switching_distance \

@@ -33,12 +33,6 @@ METRIC_LIMITS: dict[MetricLimitScope, dict[LimitCase, OperationalLimit]] = {
     "artificial_limit": {"n_0": OperationalLimit.ARTIFICIAL_N_0, "n_1": OperationalLimit.ARTIFICIAL_N_1},
 }
 
-# The artificial DC limits, mapped to the artificial limits they stand in for when a DC loadflow is measured
-ARTIFICIAL_DC_LIMIT_NAMES = {
-    OperationalLimit.ARTIFICIAL_DC_N_0.value: OperationalLimit.ARTIFICIAL_N_0.value,
-    OperationalLimit.ARTIFICIAL_DC_N_1.value: OperationalLimit.ARTIFICIAL_N_1.value,
-}
-
 
 def compute_overload_column(
     branch_results: patpl.LazyFrame[BranchResultSchemaPolars], field: Literal["p", "i"] = "i"
@@ -451,10 +445,11 @@ def _with_artificial_dc_limits(branch_limits: pl.LazyFrame) -> pl.LazyFrame:
     artificial limit if it has no DC one.
     """
     keys = ["timestep", "element", "side", "limit_name"]
-    dc_limits = branch_limits.filter(pl.col("limit_name").is_in(list(ARTIFICIAL_DC_LIMIT_NAMES))).with_columns(
-        pl.col("limit_name").replace(ARTIFICIAL_DC_LIMIT_NAMES)
+    dc_limit_names = {limit.dc_limit.value: limit.value for limit in OperationalLimit if limit.dc_limit is not limit}
+    dc_limits = branch_limits.filter(pl.col("limit_name").is_in(list(dc_limit_names))).with_columns(
+        pl.col("limit_name").replace(dc_limit_names)
     )
-    other_limits = branch_limits.filter(~pl.col("limit_name").is_in(list(ARTIFICIAL_DC_LIMIT_NAMES)))
+    other_limits = branch_limits.filter(~pl.col("limit_name").is_in(list(dc_limit_names)))
     return pl.concat([other_limits.join(dc_limits.select(keys), on=keys, how="anti"), dc_limits], how="vertical")
 
 

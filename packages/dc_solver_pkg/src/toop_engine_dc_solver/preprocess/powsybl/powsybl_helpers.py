@@ -212,11 +212,11 @@ def get_p_max(net: Network, fillna: float = 99999.0) -> pd.DataFrame:
     # For each limit type and branch, get the max limit
     grouped_limits = merged_branches.groupby(["name", "element_id"]).p_limit.min().reset_index(0)
     # The DC limits match the DC flows of the solver, the AC limits are the fallback
-    for column, dc_limit_name, ac_limit_name in (
-        ("p_max_mw", OperationalLimit.ARTIFICIAL_DC_N_0, OperationalLimit.ARTIFICIAL_N_0),
-        ("p_max_mw_n_1", OperationalLimit.ARTIFICIAL_DC_N_1, OperationalLimit.ARTIFICIAL_N_1),
+    for column, ac_limit_name in (
+        ("p_max_mw", OperationalLimit.ARTIFICIAL_N_0),
+        ("p_max_mw_n_1", OperationalLimit.ARTIFICIAL_N_1),
     ):
-        dc_limit = grouped_limits[grouped_limits["name"] == dc_limit_name.value]["p_limit"]
+        dc_limit = grouped_limits[grouped_limits["name"] == ac_limit_name.dc_limit.value]["p_limit"]
         ac_limit = grouped_limits[grouped_limits["name"] == ac_limit_name.value]["p_limit"]
         branches[column] = dc_limit.combine_first(ac_limit)
     branches[["p_max_mw", "p_max_mw_n_1"]] = branches[["p_max_mw", "p_max_mw_n_1"]].fillna(fillna)

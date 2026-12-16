@@ -16,6 +16,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     create_busbar_b_in_ieee,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _get_branch_station_assets_from_df,
@@ -39,7 +40,7 @@ from toop_engine_importer.pypowsybl_import import powsybl_masks
 from toop_engine_interfaces.asset_topology.assets import BranchAsset, Busbar, BusbarCoupler, CouplerBay, InjectionAsset
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 
 
 def test_get_name_for_branches():
@@ -479,7 +480,7 @@ def test_materialize_stations_from_network_state_preserves_bus_branch_bus_ids_no
     network_masks = powsybl_masks.create_default_network_masks(network)
     relevant_subs = network.get_buses(attributes=[]).index.isin(["VL2_0", "VL3_0"])
     network_masks = powsybl_masks.NetworkMasks(**{**network_masks.__dict__, "relevant_subs": relevant_subs})
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("node_breaker_network.xiidm"),
         data_folder=Path("."),
         area_settings=AreaSettings(
@@ -850,3 +851,54 @@ def test_get_bus_breaker_structural_bus_groups_ignores_retained_flag() -> None:
     )
 
     assert structural_groups == [{"bus_a", "bus_b", "bus_c"}]
+
+
+def test_get_bus_breaker_master_asset_topology_connects_assets_to_every_busbar_when_ucte() -> None:
+    """Every asset of a bus-breaker station is connectable to every bus-breaker bus of the station."""
+    network = create_lu_ucte_grid()
+    relevant_subs = network.get_buses().index == "1MITTE1_0"
+
+    master_data = get_bus_breaker_master_asset_topology(network, relevant_subs, topology_id="lu")
+
+    (bus_group,) = master_data.bus_groups
+    busbar_ids = [busbar.grid_model_id for busbar in bus_group.busbars]
+    connectable_busbars = {
+        connection.asset_id: [busbar_ids[row] for row in np.flatnonzero(bus_group.branch_connectivity[:, column])]
+        for column, connection in enumerate(bus_group.branch_connections)
+    }
+    assert connectable_busbars == {
+        "1NORD_11 1MITTE11 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE11 1OST__11 1": ["1MITTE11", "1MITTE12"],
+        "1SUED_11 1MITTE12 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE12 1STADT11 1": ["1MITTE11", "1MITTE12"],
+        "1MITTE12 1STADT11 2": ["1MITTE11", "1MITTE12"],
+    }
+    assert [coupler.grid_model_id for coupler in bus_group.couplers] == ["1MITTE11 1MITTE12 1"]
+
+
+@pytest.mark.parametrize("merged_with_node_breaker_grid", [False, True], ids=["ucte", "merged"])
+def test_materialize_runtime_bus_groups_sets_bus_ids_of_bus_breaker_busbars_when_coupler_opens(
+    merged_with_node_breaker_grid: bool,
+    request: pytest.FixtureRequest,
+) -> None:
+    """The busbars of a bus-breaker voltage level are bus-breaker buses; their bus ids follow the coupler state.
+
+    This holds when the grid also has node-breaker voltage levels with busbar sections.
+    """
+    network = (
+        request.getfixturevalue("complex_grid_merged_with_lu_ucte")
+        if merged_with_node_breaker_grid
+        else create_lu_ucte_grid()
+    )
+    master_data = get_bus_breaker_master_asset_topology(network, network.get_buses().index == "1MITTE1_0", topology_id="lu")
+
+    (coupled,) = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
+    network.update_switches(id="1MITTE11 1MITTE12 1", open=True)
+    (split,) = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
+
+    assert {busbar.grid_model_id: busbar.bus_branch_bus_id for busbar in coupled.busbars} == {
+        "1MITTE11": "1MITTE1_0",
+        "1MITTE12": "1MITTE1_0",
+    }
+    assert coupled.bus_branch_bus_ids == ["1MITTE1_0"]
+    assert len({busbar.bus_branch_bus_id for busbar in split.busbars}) == 2

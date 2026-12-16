@@ -448,6 +448,40 @@ def test_compute_metrics_passes_configurable_va_diff_threshold(
     assert metrics["critical_va_diff_count_n_1"] == 1
 
 
+def test_compute_branch_limit_metrics_uses_artificial_dc_limit_when_overload_energy() -> None:
+    """A DC loadflow is measured against the artificial DC limit of a branch side, else its artificial limit."""
+    # L1 has an artificial DC limit of 80, L2 only an artificial limit of 95; both carry 100
+    branch_results = pl.LazyFrame(
+        {
+            "timestep": [0, 0],
+            "contingency": ["C1", "C2"],
+            "element": ["L1", "L2"],
+            "side": [1, 1],
+            "i": [100.0, 100.0],
+            "p": [100.0, 100.0],
+            "q": [0.0, 0.0],
+            "loading": [1.0, 1.0],
+            "element_name": ["", ""],
+            "contingency_name": ["", ""],
+        }
+    )
+    branch_limits = pl.LazyFrame(
+        {
+            "timestep": [0, 0, 0],
+            "element": ["L1", "L1", "L2"],
+            "side": [1, 1, 1],
+            "limit_name": ["artificial_limit_n_1", "artificial_dc_limit_n_1", "artificial_limit_n_1"],
+            "limit": [90.0, 80.0, 95.0],
+        }
+    )
+
+    dc_metrics = _compute_branch_limit_metrics(branch_results, branch_limits, "n_1", include_overload_energy=True)
+    ac_metrics = _compute_branch_limit_metrics(branch_results, branch_limits, "n_1")
+
+    assert dc_metrics["overload_energy_artificial_limit_n_1"] == pytest.approx(25.0)
+    assert ac_metrics["overload_current_artificial_limit_n_1"] == pytest.approx(15.0)
+
+
 def test_worst_k_overload_matches_full_run_for_artificial_limit() -> None:
     """The top-k overload of all overloaded cases must equal the full-run overload of the same limit scope."""
     permanent_limit, artificial_limit = 100.0, 50.0

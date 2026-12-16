@@ -9,6 +9,7 @@
 import os
 import time
 import uuid
+from copy import deepcopy
 from pathlib import Path
 
 import docker
@@ -32,6 +33,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl_v2,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
     create_complex_grid_nminus1_definition,
+    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     get_bus_breaker_master_asset_topology,
@@ -46,7 +48,7 @@ from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopo
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     LimitAdjustmentParameters,
 )
 from toop_engine_interfaces.nminus1_definition import save_nminus1_definition
@@ -266,7 +268,7 @@ def test_pypowsybl_cgmes_with_3w_trafo() -> Path:
 @pytest.fixture(scope="function")
 def cgmes_importer_parameters(tmp_path_factory: pytest.TempPathFactory, test_pypowsybl_cgmes_with_3w_trafo):
     tmp_path = tmp_path_factory.mktemp("empty_folder")
-    return CgmesImporterParameters(
+    return ImporterParameters(
         grid_model_file=test_pypowsybl_cgmes_with_3w_trafo,
         data_folder=tmp_path,
         area_settings=AreaSettings(
@@ -755,3 +757,17 @@ def basic_node_breaker_network_powsybl_not_disconnectable():
     lines = lines.set_index("id")
     network.create_lines(lines)
     return network
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_merged_with_lu_ucte() -> Network:
+    """The complex node-breaker grid merged with the bus-breaker LU UCTE grid, built once per session."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    return net
+
+
+@pytest.fixture
+def complex_grid_merged_with_lu_ucte(_complex_grid_merged_with_lu_ucte: Network) -> Network:
+    """A copy of the complex grid merged with the LU UCTE grid, whose X-nodes pair with its LU boundary lines."""
+    return deepcopy(_complex_grid_merged_with_lu_ucte)

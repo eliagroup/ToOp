@@ -27,12 +27,15 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     get_branches_with_i,
     get_branches_with_i_max,
     get_injections_with_i,
+    get_tie_line_names,
+    get_voltage_level_ids_in_area,
     get_voltage_level_with_region,
     load_lf_params_from_fs,
     load_powsybl_from_fs,
     save_lf_params_to_fs,
     save_powsybl_to_fs,
 )
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import UCTE_COUNTRY_CODES
 
 
 def test_extract_single_loadflow_result() -> None:
@@ -376,3 +379,103 @@ def test_save_lf_params_to_fs_does_not_overwrite_unless_asked(tmp_path: Path) ->
 
     save_lf_params_to_fs(get_single_slack_parameters(), filesystem, file_path, overwrite=True)
     assert load_lf_params_from_fs(filesystem, file_path).to_json() == get_single_slack_parameters().to_json()
+
+
+AREA_TEST_UCTE = """\
+##C 2007.05.01
+##N
+##ZD
+D8AAAA11 A            0 3 380.00   20.00    5.00 -100.00    0.00    0.00 -900.00  400.00 -400.00
+D2BBBB11 B            0 0         100.00   10.00    0.00    0.00    0.00    0.00    0.00    0.00
+##ZB
+BCCCCC11 C            0 0           0.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+##Z1
+1DDDDD11 D            0 0           0.00    0.00    0.00    0.00    0.00    0.00    0.00    0.00
+##L
+D8AAAA11 D2BBBB11 1 0  1.000 12.000 140.0000    500 L1
+D8AAAA11 BCCCCC11 1 0  1.000 12.000 140.0000    500 L2
+D8AAAA11 1DDDDD11 1 0  1.000 12.000 140.0000    500 L3
+##E
+"""
+
+
+@pytest.mark.parametrize(
+    ("area_codes", "expected"),
+    [
+        (["D8"], {"D8AAAA1"}),
+        (["DE"], {"D8AAAA1", "D2BBBB1"}),
+        (["D"], {"D8AAAA1", "D2BBBB1"}),
+        (["D8", "DE"], {"D8AAAA1", "D2BBBB1"}),
+        (["D8", "B", "LU"], {"D8AAAA1", "BCCCCC1", "1DDDDD1"}),
+        (["1"], {"1DDDDD1"}),
+        ([""], {"D8AAAA1", "D2BBBB1", "BCCCCC1", "1DDDDD1"}),
+        ([], set()),
+    ],
+)
+def test_get_voltage_level_ids_in_area_matches_exactly_when_codes_mixed(area_codes: list[str], expected: set[str]) -> None:
+    net = pypowsybl.network.load_from_string("area_test.uct", AREA_TEST_UCTE)
+
+    assert set(get_voltage_level_ids_in_area(net, area_codes)) == expected
+
+
+def test_get_voltage_level_ids_in_area_matches_regions_when_node_breaker_grid() -> None:
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    substation_countries = net.get_substations(attributes=["country"])["country"]
+    voltage_levels = net.get_voltage_levels(attributes=["substation_id"])
+    expected = set(voltage_levels.index[voltage_levels["substation_id"].map(substation_countries) == "NL"])
+
+    assert expected
+    assert set(get_voltage_level_ids_in_area(net, ["NL"])) == expected
+
+
+@pytest.mark.parametrize(("ucte_code", "iso_code"), list(UCTE_COUNTRY_CODES.items()))
+def test_ucte_country_codes_match_the_country_the_powsybl_ucte_import_assigns(ucte_code: str, iso_code: str) -> None:
+    ucte = (
+        "##C 2007.05.01\n##N\n##ZXX\n"
+        f"{ucte_code}AAAAA11 N            0 0         100.00   10.00    0.00    0.00    0.00    0.00    0.00    0.00\n"
+        f"{ucte_code}BBBBB11 G            0 3 380.00    0.00    0.00 -100.00    0.00    0.00 -900.00  400.00 -400.00\n"
+        f"##L\n{ucte_code}AAAAA11 {ucte_code}BBBBB11 1 0  1.000 12.000 140.0000    500 L\n##E\n"
+    )
+    net = pypowsybl.network.load_from_string("country_test.uct", ucte)
+
+    assert set(net.get_substations(attributes=["country"])["country"]) == {iso_code}
+
+
+def test_get_tie_line_names_joins_the_ucte_names_of_the_halves_when_grid_is_ucte(ucte_file: Path) -> None:
+    net = pypowsybl.network.load(ucte_file)
+
+    names = get_tie_line_names(net)
+
+    assert names["XB__F_21 B_SU1_21 1 + XB__F_21 D8SU1_21 1"] == "Test TL 2/2 ## Test TL 2/1"
+    assert names["XB__F_11 B_SU1_11 1 + XB__F_11 D8SU1_11 1"] == "Test TL 1/2 ## Test TL 1/1"
+
+
+def test_get_tie_line_names_takes_the_boundary_line_names_when_ucte_halves_have_no_element_name(ucte_file: Path) -> None:
+    net = pypowsybl.network.load(ucte_file)
+    tie_line = net.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"]).iloc[0]
+    net.remove_elements_properties(ids=[tie_line.boundary_line1_id, tie_line.boundary_line2_id], properties="elementName")
+    boundary_names = net.get_boundary_lines(attributes=["name"])["name"]
+
+    names = get_tie_line_names(net)
+
+    assert names[tie_line.name] == (
+        boundary_names[tie_line.boundary_line1_id] + " ## " + boundary_names[tie_line.boundary_line2_id]
+    )
+
+
+def test_get_tie_line_names_names_each_half_by_its_own_format_when_grids_merged(
+    complex_grid_merged_with_lu_ucte: pypowsybl.network.Network,
+) -> None:
+    names = get_tie_line_names(complex_grid_merged_with_lu_ucte)
+
+    assert names["1WEST_11 XBE_LU11 1 + Dangling_LU_BE"] == "BE-LU ## BE-LU border BE side"
+    assert names["Tie_NL_BE_1"] == "NL-BE border 1 NL side ## NL-BE border 1 BE side"
+
+
+def test_get_tie_line_names_names_tie_line_by_id_when_no_half_has_a_name() -> None:
+    net = pypowsybl.network.create_eurostag_tutorial_example1_with_tie_lines_and_areas()
+    assert (net.get_boundary_lines(attributes=["name"])["name"] == "").all()
+
+    names = get_tie_line_names(net)
+
+    assert names.to_dict() == {tie_line_id: tie_line_id for tie_line_id in net.get_tie_lines().index}

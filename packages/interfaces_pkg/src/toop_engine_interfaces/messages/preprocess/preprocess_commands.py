@@ -13,25 +13,42 @@ from enum import Enum
 from pathlib import Path
 
 from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeFloat,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
 from toop_engine_interfaces.types import LimitCase
 
 # deactivate formatting for the region type definitions
 # fmt: off
-# As defined in
-# https://eepublicdownloads.entsoe.eu/clean-documents/Publications/SOC/Continental_Europe/
-# 150420_quality_of_datasets_and_calculations_3rd_edition.pdf
-UCTERegionType: TypeAlias = Literal[
-        "A","B","C","D","D1","D2","D4","D6","D7","D8","E","F","G","H","I","J","K","L",
-        "M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","0","2","_",
-    ]
+# The country code of a UCTE node, its first character, as the powsybl UCTE importer translates it to ISO 3166.
+# The X-node marker "X" has no country.
+UCTE_COUNTRY_CODES: Final[dict[str, str]] = {
+    "A": "AL", "B": "BE", "C": "CZ", "D": "DE", "E": "ES", "F": "FR", "G": "GR", "H": "HR", "I": "IT",
+    "J": "RS", "K": "DK", "L": "SI", "M": "HU", "N": "NL", "O": "AT", "P": "PT", "Q": "SK", "R": "RO",
+    "S": "CH", "T": "TR", "U": "UA", "V": "BG", "W": "BA", "Y": "MK", "Z": "PL", "0": "ME", "1": "LU",
+    "2": "MA", "3": "BY", "4": "RU", "5": "GB", "6": "LT", "7": "MD", "8": "SE", "9": "NO", "_": "XK",
+}
 
-# As defined by CGMES: ISO 3166
+UCTERegionType: TypeAlias = Literal[
+    "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","Y","Z",
+    "0","1","2","3","4","5","6","7","8","9","_",
+]
+
+# The TSO areas of Germany, stored by the powsybl UCTE importer in the substation extension entsoeArea
+EntsoeAreaType: TypeAlias = Literal["D1","D2","D4","D7","D8"]
+
+# ISO 3166
 CGMESRegionType: TypeAlias = Literal[
     "AL","AD","AM","AT","AZ","BY","BE","BA","BG","HR","CY","CZ","DK","EE","FI","FR",
     "GE","DE","GR","HU","IS","IE","IT","LV","LI","LT","LU","MT","MD","MC","ME","NL",
     "MK","NO","PL","PT","RO","RU","SM","RS","SK","SI","ES","SE","CH","TR","UA","GB","VA",
-    "HK"
+    "HK","MA","XK",
     ]
 
 # fmt: on
@@ -39,11 +56,8 @@ CGMESRegionType: TypeAlias = Literal[
 # Use the Empty string to select all regions
 AllCountriesRegionType: TypeAlias = Literal[""]
 
-# For artificial grids
-CustomRegionType: TypeAlias = Literal["S3"]
-
-RegionType: TypeAlias = Union[UCTERegionType, CGMESRegionType, AllCountriesRegionType, CustomRegionType]
-GridModelType: TypeAlias = Literal["cgmes"]
+# An area code: an ISO 3166 country code, a UCTE country code, an ENTSO-E area code or "" for all areas.
+RegionType: TypeAlias = Union[UCTERegionType, EntsoeAreaType, CGMESRegionType, AllCountriesRegionType]
 
 
 class LimitAdjustmentParameters(BaseModel):
@@ -131,7 +145,15 @@ class DoubleLimits(BaseModel):
 
 
 class AreaSettings(BaseModel):
-    """Setting related to the areas that are imported"""
+    """Setting related to the areas that are imported
+
+    Each area is a list of codes; an element belongs to the area if its substation matches any of them, whatever the
+    source format of the grid:
+
+    - an ISO 3166 country code (``"BE"``) or a UCTE country code (``"B"``) matches the country of the substation,
+    - an ENTSO-E area code (``"D8"``) matches the substation extension ``entsoeArea``,
+    - ``""`` matches every substation.
+    """
 
     control_area: list[RegionType]
     """The area in which switching can take place. Substations from this area will automatically
@@ -203,8 +225,12 @@ class Trafo3wLegMonitoring(str, Enum):
     monitored elements."""
 
 
-class BaseImporterParameters(BaseModel):
-    """Parameters that are required to import any data format."""
+class ImporterParameters(BaseModel):
+    """Parameters to import a grid of any format.
+
+    The import decides per voltage level how to read its stations: node-breaker voltage levels from their switch graph,
+    bus-breaker voltage levels from their bus-breaker buses and switches. It never adds switches to the grid.
+    """
 
     area_settings: AreaSettings
     """Which areas of the grid are to be imported and how to handle boundaries"""
@@ -234,14 +260,9 @@ class BaseImporterParameters(BaseModel):
     grid_model_file: Path
     """The path to the input grid model file.
 
-    This file should contain the grid model in the format defined by the data_type,
-    for instance a .zip for CGMES data.
+    Any format powsybl loads, e.g. a .uct UCTE file, a CGMES .zip or an .xiidm file. One file may mix formats and
+    node-breaker and bus-breaker voltage levels.
     """
-
-    data_type: Final[GridModelType]
-    """The type of data that is being imported.
-
-    This will determine the importer that is used to load the data."""
 
     ignore_list_file: Optional[Path] = None
     """The path to the ignore lists if present
@@ -329,7 +350,7 @@ class BaseImporterParameters(BaseModel):
 
     loadflow_parameters_file: Optional[Path] = None
     """The path to the loadflow parameters file if present.
-    This file should contain the loadflow parameters in the format defined by the data_type.
+    This file should contain pypowsybl loadflow parameters, as the importer saves them.
     """
 
     network_reduction_voltage_level_range: int = -1
@@ -353,39 +374,6 @@ class BaseImporterParameters(BaseModel):
     If False, the contingencies are run as defined, with the busbar contingencies propagated like the DC solver models
     busbar outages, see ``propagate_busbar_contingencies``. The artificial limits are derived from these analyses, so
     the setting should match the ``contingency_propagation`` of the AC optimizer that runs on the imported grid."""
-
-
-class CgmesImporterParameters(BaseImporterParameters):
-    """Parameters to start an import data from a CGMES file.
-
-    This will utilize powsybl and the powsybl backend to the loadflow solver.
-    """
-
-    area_settings: AreaSettings = AreaSettings(
-        control_area=["BE"],
-        view_area=["BE", "LU", "D4", "D2", "NL", "FR"],
-        nminus1_area=["BE"],
-        cutoff_voltage=220,
-    )
-    """The area settings for the CGMES importer"""
-
-    grid_model_file: Path
-    """The path to the CGMES .zip file to load.
-
-    Note that only a single timestep, i.e. only a single
-    CGMES .zip file will be loaded in one import/preprocessing run. For multiple timesteps, the
-    preprocessing is triggered multiple times.
-    Note: the .zip file must contain all xml files in the same root folder, i.e. the following files:
-    - EQ.xml
-    - SSH.xml
-    - SV.xml
-    - TP.xml
-    - EQBD.xml
-    - TPBD.xml
-    """
-
-    data_type: Literal["cgmes"] = "cgmes"
-    """A constant field to indicate that this is a CGMES importer"""
 
 
 class ReassignmentLimits(BaseModel):
@@ -463,7 +451,7 @@ class PreprocessParameters(BaseModel):
     This does not decide whether the optimizer will eventually include busbar outage effects."""
 
     # ---- Parameters for the initial loadflow -----
-    # The initial AC loadflow is the security analysis of the import, see BaseImporterParameters.n_contingency_worker
+    # The initial AC loadflow is the security analysis of the import, see ImporterParameters.n_contingency_worker
 
     minimum_initial_ac_overload_current: Optional[NonNegativeFloat] = None
     """Skip DC preprocessing when both initial AC N-0 and N-1 overload currents, in A against the artificial limits,
@@ -481,8 +469,8 @@ class PreprocessParameters(BaseModel):
 class StartPreprocessingCommand(BaseModel):
     """A command to launch a preprocessing run of a timestep upon reception."""
 
-    importer_parameters: CgmesImporterParameters
-    """The parameters to the importer"""
+    importer_parameters: ImporterParameters
+    """The parameters to the importer."""
 
     preprocess_parameters: PreprocessParameters = PreprocessParameters()
     """Parameters required for preprocessing independent of the data source"""

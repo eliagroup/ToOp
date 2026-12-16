@@ -113,6 +113,16 @@ class OperationalLimit(str, Enum):
         duration = 200 if self.case == "n_1" else 100
         return duration + 10 if self in _DC_LIMITS else duration
 
+    @property
+    def dc_limit(self) -> "OperationalLimit":
+        """The artificial DC limit that stands in for an artificial limit when a DC loadflow is measured.
+
+        Any other limit is its own DC limit.
+        """
+        if self not in (OperationalLimit.ARTIFICIAL_N_0, OperationalLimit.ARTIFICIAL_N_1):
+            return self
+        return OperationalLimit.ARTIFICIAL_DC_N_1 if self.case == "n_1" else OperationalLimit.ARTIFICIAL_DC_N_0
+
 
 _N_1_LIMITS = (
     OperationalLimit.DACF_PERMANENT_N_1,

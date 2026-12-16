@@ -25,7 +25,7 @@ from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_result_helpers_polars import save_loadflow_results_polars
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 from toop_engine_topology_optimizer.ac.optimizer import initialize_optimization
 from toop_engine_topology_optimizer.ac.storage import create_session
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACGAParameters, ACOptimizerParameters
@@ -51,7 +51,7 @@ def imported_complex_node_breaker_grid(tmp_path_factory: pytest.TempPathFactory)
     net.save(grid_file_path)
 
     imported = preprocessing.import_grid_with_security_analysis(
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             grid_model_file=grid_file_path,
             data_folder=folder,
             area_settings=AreaSettings(

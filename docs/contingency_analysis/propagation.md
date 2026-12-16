@@ -63,7 +63,7 @@ Whoever passes `contingencyPropagation` as `false` is responsible for an N-1 def
 ### Switching the propagation of powsybl off
 
 The propagation of powsybl is the default of the importer and the AC optimizer. It can be switched off with the
-parameter `contingency_propagation=False` of the importer (`BaseImporterParameters`) and of the AC optimizer
+parameter `contingency_propagation=False` of the importer (`ImporterParameters`) and of the AC optimizer
 (`ACGAParameters`). The contingencies are then run as defined, with the busbar contingencies propagated like the DC
 solver models them (`propagate_busbar_contingencies`, repeated after the topology changes of every loadflow). An N-1
 definition without busbar contingencies is run unchanged.

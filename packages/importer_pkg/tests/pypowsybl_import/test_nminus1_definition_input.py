@@ -276,7 +276,7 @@ def test_element_name_is_kept_if_the_grid_has_none(complex_grid_network_unconver
 
 
 def test_ucte_names_match_the_dc_solver(ucte_file: Path) -> None:
-    """UCTE transformers are named ``<id>: <elementName>``, tie lines by their id; multi-outages keep their name."""
+    """UCTE transformers are named ``<id>: <elementName>``, tie lines by their halves; multi-outages keep their name."""
     trafo_id, tie_line_id = "B_SU1_11 B_SU1_21 1", "XB__F_21 B_SU1_21 1 + XB__F_21 D8SU1_21 1"
     trafo = GridElement(id=trafo_id, type="TWO_WINDINGS_TRANSFORMER", kind="branch")
     tie_line = GridElement(id=tie_line_id, type="TIE_LINE", kind="branch")
@@ -293,7 +293,7 @@ def test_ucte_names_match_the_dc_solver(ucte_file: Path) -> None:
         (contingency.name, [element.name for element in contingency.elements]) for contingency in filtered.contingencies[1:]
     ] == [
         ("B_SU1_11 B_SU1_21 1: Test 2WT 2", ["B_SU1_11 B_SU1_21 1: Test 2WT 2"]),
-        ("trafo and tie line", ["B_SU1_11 B_SU1_21 1: Test 2WT 2", tie_line_id]),
+        ("trafo and tie line", ["B_SU1_11 B_SU1_21 1: Test 2WT 2", "Test TL 2/2 ## Test TL 2/1"]),
     ]
 
 

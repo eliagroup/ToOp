@@ -196,10 +196,20 @@ def _get_bus_breaker_station_bus_info_from_group(
     return group_station_bus_info
 
 
+def _get_names_with_fallback(elements: pd.DataFrame, name_col: str) -> pd.Series:
+    """Return the ``name_col`` column of the elements where it is set, else their name."""
+    if name_col not in elements.columns:
+        return elements["name"]
+    names = elements[name_col].replace("", np.nan)
+    return names.fillna(elements["name"])
+
+
 def get_all_element_names(network: Network, line_trafo_name_col: str = "elementName") -> pd.Series:
     """Get the names of all injections and branches in the network.
 
-    For trafo and line -> elementName
+    For trafo and line -> the ``line_trafo_name_col`` property where an element has it, else name.
+    UCTE stores the names of lines and transformers in the property elementName; in a grid that mixes formats only some
+    of them have it.
     For the rest -> name
 
     Parameters
@@ -207,15 +217,15 @@ def get_all_element_names(network: Network, line_trafo_name_col: str = "elementN
     network: Network
         pypowsybl network object
     line_trafo_name_col: str
-        Column name for the element names of lines and trafos
+        Column name for the element names of lines and trafos, used where an element has it
 
     Returns
     -------
     all_names: pd.Series
         Series with the names of all injections and branches in the network and their ids as index
     """
-    line_names = network.get_lines(attributes=[line_trafo_name_col])[line_trafo_name_col]
-    trafo_names = network.get_2_windings_transformers(attributes=[line_trafo_name_col])[line_trafo_name_col]
+    line_names = _get_names_with_fallback(network.get_lines(all_attributes=True), line_trafo_name_col)
+    trafo_names = _get_names_with_fallback(network.get_2_windings_transformers(all_attributes=True), line_trafo_name_col)
     trafo_3w_names = network.get_3_windings_transformers(attributes=["name"]).name
     shunt_compensator_names = network.get_shunt_compensators(attributes=["name"]).name
     generator_names = network.get_generators(attributes=["name"]).name
@@ -286,7 +296,7 @@ def _get_station_asset_inputs_from_topology(
     switching_matrix : np.ndarray
         Station-local switching matrix aligned with `station_elements`.
     asset_connectivity : np.ndarray
-        Default connectivity matrix aligned with `station_elements`.
+        Connectivity matrix aligned with `station_elements`. Every asset is connectable to every busbar of the station.
     """
     station_elements, switching_matrix = get_asset_info_from_topology(
         station_topology_elements,
@@ -404,32 +414,6 @@ def _get_injection_station_assets_from_df(
     injection_connectivity = asset_connectivity[:, injection_mask]
 
     return injection_assets, injection_branch_ends, injection_switching_table, injection_connectivity
-
-
-def _get_single_topology_kind(buses_with_substation_and_voltage: pd.DataFrame) -> str:
-    """Return the shared topology kind for all relevant stations or raise on mixed input.
-
-    Parameters
-    ----------
-    buses_with_substation_and_voltage : pd.DataFrame
-        Relevant station rows including the `topology_kind` column.
-
-    Returns
-    -------
-    str
-        The single topology kind shared by all relevant stations.
-
-    Raises
-    ------
-    ValueError
-        If the relevant stations contain a mix of topology kinds.
-    """
-    topology_kinds = buses_with_substation_and_voltage["topology_kind"].unique()
-    if len(topology_kinds) != 1:
-        raise ValueError(
-            "Relevant stations must be either of kind NODE_BREAKER or BUS_BREAKER, a mix of both is not permitted"
-        )
-    return str(topology_kinds[0])
 
 
 def get_bus_info_from_topology(station_buses: pd.DataFrame, bus_id: str) -> pd.DataFrame:
@@ -707,25 +691,9 @@ def get_relevant_network_data(
         Series with the names of all injections and branches in the network and their ids as index
     """
     relevant_buses = network.get_buses(attributes=["voltage_level_id"]).loc[relevant_stations]
-    voltage_level_df = get_voltage_level_with_region(network, attributes=["substation_id", "nominal_v", "topology_kind"])
+    voltage_level_df = get_voltage_level_with_region(network, attributes=["substation_id", "nominal_v"])
     buses_with_substation_and_voltage = relevant_buses.merge(voltage_level_df, left_on="voltage_level_id", right_index=True)
-    topology_kind = _get_single_topology_kind(buses_with_substation_and_voltage)
-    if topology_kind == "BUS_BREAKER":
-        if "elementName" in network.get_lines(all_attributes=True).columns:
-            # For UCTE models, the name is stored in elementName
-            element_name_col = "elementName"
-        else:
-            # All other grid files use normally "name"
-            element_name_col = "name"
-    elif topology_kind == "NODE_BREAKER":
-        element_name_col = "name"
-    else:
-        raise ValueError(
-            "Relevant stations must be either of kind NODE_BREAKER or BUS_BREAKER, a mix of both is not permitted"
-        )
-    buses_with_substation_and_voltage.drop(columns=["topology_kind"], inplace=True)
-
-    element_names = get_all_element_names(network, line_trafo_name_col=element_name_col)
+    element_names = get_all_element_names(network)
     switches = network.get_switches(attributes=["name"])
     dangling_lines = network.get_boundary_lines(attributes=["tie_line_id"])
     return buses_with_substation_and_voltage, switches, dangling_lines, element_names
@@ -862,7 +830,11 @@ def get_bus_breaker_master_asset_topology(
 
 
 def _get_busbar_sections_with_in_service(network: Network, attributes: Optional[list[str]] = None) -> pd.DataFrame:
-    """Return busbar sections with an inferred in_service flag from live network state."""
+    """Return the physical busbars with an inferred in_service flag from live network state.
+
+    The physical busbars are the busbar sections of node-breaker voltage levels and the bus-breaker buses of bus-breaker
+    voltage levels. A grid may mix both.
+    """
     if attributes is None:
         attributes = ["in_service"]
 
@@ -873,15 +845,6 @@ def _get_busbar_sections_with_in_service(network: Network, attributes: Optional[
         attributes_merge.append("connected")
 
     busbar_sections = network.get_busbar_sections(attributes=attributes_merge)
-    if busbar_sections.empty:
-        bus_breaker_view_buses = network.get_bus_breaker_view_buses(all_attributes=True)
-        if bus_breaker_view_buses.empty:
-            return busbar_sections.reindex(columns=attributes)
-
-        bus_breaker_view_buses = bus_breaker_view_buses.copy()
-        bus_breaker_view_buses["in_service"] = bus_breaker_view_buses["connected_component"] == 0
-        return bus_breaker_view_buses.reindex(columns=attributes)
-
     busbar_sections["in_service"] = True
     buses = network.get_buses(attributes=["connected_component"])
     busbar_sections = busbar_sections.merge(
@@ -893,7 +856,12 @@ def _get_busbar_sections_with_in_service(network: Network, attributes: Optional[
     ).set_index(busbar_sections.index)
     busbar_sections.loc[(busbar_sections["connected_component"] != 0) | ~busbar_sections["connected"], "in_service"] = False
 
-    return busbar_sections[attributes]
+    topology_kinds = network.get_voltage_levels(attributes=["topology_kind"])["topology_kind"]
+    bus_breaker_buses = network.get_bus_breaker_view_buses(all_attributes=True)
+    bus_breaker_buses = bus_breaker_buses[bus_breaker_buses["voltage_level_id"].map(topology_kinds) == "BUS_BREAKER"].copy()
+    bus_breaker_buses["in_service"] = bus_breaker_buses["connected_component"] == 0
+
+    return pd.concat([busbar_sections.reindex(columns=attributes), bus_breaker_buses.reindex(columns=attributes)])
 
 
 def _connected_bus_id(bus_id: object, is_connected: object) -> str | None:
@@ -1285,8 +1253,8 @@ def get_stations_and_assets_bus_breaker(
                 ],
                 branch_switching_table=branch_switching_table,
                 injection_switching_table=injection_switching_table,
-                branch_connectivity=np.ones_like(branch_switching_table, dtype=bool),
-                injection_connectivity=np.ones_like(injection_switching_table, dtype=bool),
+                branch_connectivity=branch_switching_table.copy(),
+                injection_connectivity=injection_switching_table.copy(),
             )
             stations.append(station)
     return stations, _dedupe_assets_by_id(all_branch_assets), _dedupe_assets_by_id(all_injection_assets)

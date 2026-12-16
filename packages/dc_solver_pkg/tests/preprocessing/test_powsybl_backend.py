@@ -34,7 +34,7 @@ from toop_engine_interfaces.folder_structure import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
 )
 from toop_engine_interfaces.nminus1_definition import (
     Contingency,
@@ -436,7 +436,7 @@ def test_zero_reactances_threshold_keeps_ptdf_defined(tmp_path: Path) -> None:
     grid_file_path.parent.mkdir(parents=True, exist_ok=True)
     net.save(grid_file_path)
     preprocessing.import_grid_with_security_analysis(
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             grid_model_file=grid_file_path,
             data_folder=tmp_path,
             fail_on_non_convergence=False,

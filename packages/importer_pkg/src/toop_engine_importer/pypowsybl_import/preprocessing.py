@@ -75,8 +75,7 @@ from toop_engine_interfaces.filesystem_helper import copy_file_fs, save_pydantic
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    BaseImporterParameters,
-    CgmesImporterParameters,
+    ImporterParameters,
     Trafo3wLegMonitoring,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
@@ -449,7 +448,7 @@ def get_input_nminus1_definition_voltage_level_ids(
 
 
 def load_and_prepare_network(
-    importer_parameters: BaseImporterParameters,
+    importer_parameters: ImporterParameters,
     processed_gridfile_fs: AbstractFileSystem,
     unprocessed_gridfile_fs: AbstractFileSystem,
     status_update_fn: StatusUpdateFn,
@@ -460,7 +459,7 @@ def load_and_prepare_network(
 
     Parameters
     ----------
-    importer_parameters : BaseImporterParameters
+    importer_parameters : ImporterParameters
         Parameters describing the input grid file and output folder.
     processed_gridfile_fs : AbstractFileSystem
         Filesystem where the original input grid is archived.
@@ -533,7 +532,7 @@ class ImportedGridModel:
 
 
 def import_grid_with_security_analysis(  # noqa: PLR0915
-    importer_parameters: BaseImporterParameters,
+    importer_parameters: ImporterParameters,
     status_update_fn: StatusUpdateFn = empty_status_update_fn,
     processed_gridfile_fs: Optional[AbstractFileSystem] = None,
     unprocessed_gridfile_fs: Optional[AbstractFileSystem] = None,
@@ -547,8 +546,8 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 
     Parameters
     ----------
-    importer_parameters: BaseImporterParameters
-        Parameters that are required to import the data from a CGMES file. This will utilize
+    importer_parameters: ImporterParameters
+        Parameters that are required to import the grid file. This will utilize
         powsybl and the powsybl backend to the loadflow solver
     status_update_fn: StatusUpdateFn
         A function to call to signal progress in the preprocessing pipeline. Takes a stage, an
@@ -586,7 +585,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
     # default loadflow parameters and voltage initialization method.
 
     statistics = PreProcessingStatistics(
-        import_result=ImportResult(data_folder=importer_parameters.data_folder, grid_type=importer_parameters.data_type),
+        import_result=ImportResult(data_folder=importer_parameters.data_folder),
         import_parameter=importer_parameters,
     )
 
@@ -614,6 +613,10 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         ignore_list_file=importer_parameters.ignore_list_file,
         filesystem=unprocessed_gridfile_fs,
     )
+    status_update_fn("modify_branches_over_switches", "Removing branches across switches")
+    branches_across_switch = network_analysis.remove_branches_across_switch(network)
+    statistics.import_result.n_branch_across_switch = len(branches_across_switch)
+    statistics.network_changes["branches_across_switch"] = branches_across_switch.index.to_list()
 
     # Save and reload Network due to powsybl changing order during save
     grid_file_path = importer_parameters.data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
@@ -660,7 +663,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         # save new border limits
 
     status_update_fn("get_topology_model", "Creating canonical asset-topology master data")
-    topology_master_data = powsybl_station_to_graph.get_node_breaker_master_asset_topology(
+    topology_master_data = powsybl_station_to_graph.get_master_asset_topology(
         network=network,
         network_masks=network_masks,
         importer_parameters=importer_parameters,
@@ -769,7 +772,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 
 
 def compute_network_masks(
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     processed_gridfile_fs: AbstractFileSystem,
     unprocessed_gridfile_fs: AbstractFileSystem,
     network: Network,
@@ -779,7 +782,7 @@ def compute_network_masks(
 
     Parameters
     ----------
-    importer_parameters : CgmesImporterParameters
+    importer_parameters : ImporterParameters
         Import configuration providing the data folder and mask generation settings.
     processed_gridfile_fs : AbstractFileSystem
         Filesystem used to persist the generated masks.
@@ -832,13 +835,13 @@ def get_slack_ids(network: Network) -> list[str] | None:
 
 
 def _run_initial_loadflow(
-    importer_parameters: BaseImporterParameters, network: Network, filesystem: AbstractFileSystem
+    importer_parameters: ImporterParameters, network: Network, filesystem: AbstractFileSystem
 ) -> tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]:
     """Run the initial AC loadflow, using only the user supplied loadflow parameters if there are any.
 
     Parameters
     ----------
-    importer_parameters : BaseImporterParameters
+    importer_parameters : ImporterParameters
         The importer parameters, possibly pointing to a loadflow parameters file.
     network : Network
         The network to run the loadflow on.
@@ -858,7 +861,7 @@ def _run_initial_loadflow(
 
 
 def find_converging_loadflow_params(
-    importer_parameters: BaseImporterParameters, network: Network
+    importer_parameters: ImporterParameters, network: Network
 ) -> tuple[pypowsybl.loadflow.Parameters, pypowsybl.loadflow.ComponentResult]:
     """Iterate over Loadflow parameters and voltage initialization methods to find a converging loadflow.
 
@@ -867,7 +870,7 @@ def find_converging_loadflow_params(
 
     Parameters
     ----------
-    importer_parameters: BaseImporterParameters
+    importer_parameters: ImporterParameters
         The importer parameters to use for the loadflow parameters.
     network: Network
         The network to run the loadflow on.
@@ -909,7 +912,7 @@ def find_converging_loadflow_params(
 def get_network_masks(
     network: Network,
     slack_id: str,
-    importer_parameters: CgmesImporterParameters,
+    importer_parameters: ImporterParameters,
     statistics: PreProcessingStatistics,
     filesystem: AbstractFileSystem,
 ) -> NetworkMasks:
@@ -921,7 +924,7 @@ def get_network_masks(
         The network to create the asset topology for
     slack_id: str
         The id of the slack bus
-    importer_parameters: CgmesImporterParameters
+    importer_parameters: ImporterParameters
         import parameters that include the datafolder
     statistics: PreProcessingStatistics
         preprocessing statistics to fill with information

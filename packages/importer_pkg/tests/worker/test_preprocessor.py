@@ -16,7 +16,7 @@ from toop_engine_importer.worker import preprocessor
 from toop_engine_importer.worker.preprocessor import _determine_optimization_required
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
     StartPreprocessingCommand,
 )
@@ -31,7 +31,7 @@ ASSET_TOPOLOGY_RUNTIME_PATH = Path("initial_topology/asset_topology_runtime.json
 
 
 def test_run_preprocessing_marks_optimization_not_required(
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
 ) -> None:
     """Persist the importer overload decision and skip the DC preprocessing."""
     start_command = StartPreprocessingCommand(
@@ -69,7 +69,7 @@ def test_run_preprocessing_marks_optimization_not_required(
 
 
 def test_run_preprocessing_raises_if_base_case_does_not_converge(
-    cgmes_importer_parameters: CgmesImporterParameters,
+    cgmes_importer_parameters: ImporterParameters,
 ) -> None:
     """A diverging base case stops the preprocessing before the initial loadflow is stored."""
     start_command = StartPreprocessingCommand(

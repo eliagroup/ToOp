@@ -7,6 +7,7 @@
 
 import os
 import shutil
+from copy import deepcopy
 from pathlib import Path
 
 import pandera
@@ -16,6 +17,7 @@ from fsspec.implementations.local import LocalFileSystem
 from toop_engine_grid_helpers.powsybl.example_grids import (
     case14_matching_asset_topo_powsybl,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_lu_ucte_grid,
 )
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import materialize_runtime_bus_groups_from_network_state
 from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
@@ -84,6 +86,22 @@ def case14_data_with_asset_topo(
     network = pypowsybl.network.load(case14_data_with_asset_topo_path / PREPROCESSING_PATHS["grid_file_path_powsybl"])
     stations = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
     return case14_data_with_asset_topo_path, master_data, stations
+
+
+@pytest.fixture(scope="session")
+def _complex_grid_merged_with_lu_ucte() -> pypowsybl.network.Network:
+    """The complex node-breaker grid merged with the bus-breaker LU UCTE grid, built once per session."""
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    net.merge(create_lu_ucte_grid())
+    return net
+
+
+@pytest.fixture
+def complex_grid_merged_with_lu_ucte(
+    _complex_grid_merged_with_lu_ucte: pypowsybl.network.Network,
+) -> pypowsybl.network.Network:
+    """A copy of the complex grid merged with the LU UCTE grid, whose X-nodes pair with its LU boundary lines."""
+    return deepcopy(_complex_grid_merged_with_lu_ucte)
 
 
 @pytest.fixture

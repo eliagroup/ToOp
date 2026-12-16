@@ -48,7 +48,7 @@ from toop_engine_interfaces.loadflow_result_helpers import (
     extract_solver_matrices,
 )
 from toop_engine_interfaces.loadflow_result_helpers_polars import concatenate_loadflow_results_polars
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 from toop_engine_interfaces.nminus1_definition import Contingency, GridElement, MonitoredElement, Nminus1Definition
 
 
@@ -392,7 +392,7 @@ def test_busbar_outage_equals_connected_element_outage(
         network=powsybl_node_breaker_net,
         network_masks=network_masks,
     )
-    importer_parameters = CgmesImporterParameters(
+    importer_parameters = ImporterParameters(
         grid_model_file=Path("test_grid.xiidm"),
         data_folder="data_folder",
         area_settings=AreaSettings(cutoff_voltage=1, control_area=[""], view_area=[""], nminus1_area=[""]),

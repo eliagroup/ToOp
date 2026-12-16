@@ -32,7 +32,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import save_lf_params_to_f
 from toop_engine_importer.pypowsybl_import import preprocessing
 from toop_engine_importer.pypowsybl_import.preprocessing import ImportedGridModel
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, CgmesImporterParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import AreaSettings, ImporterParameters
 from toop_engine_interfaces.nminus1_definition import LoadingConstraint, load_nminus1_definition, save_nminus1_definition
 
 
@@ -73,7 +73,7 @@ def hold_complex_grid(tmp_path_factory: pytest.TempPathFactory) -> HoldComplexGr
     save_lf_params_to_fs(get_cgmes_distributed_slack_parameters(), LocalFileSystem(), lf_params_file)
 
     imported = preprocessing.import_grid_with_security_analysis(
-        importer_parameters=CgmesImporterParameters(
+        importer_parameters=ImporterParameters(
             grid_model_file=grid_file_path,
             data_folder=folder,
             input_nminus1_definition_file=input_nminus1_definition_file,

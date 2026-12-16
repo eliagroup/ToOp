@@ -19,8 +19,9 @@ from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import Lo
 from toop_engine_importer.worker.worker import Args, idle_loop, main
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
-    CgmesImporterParameters,
+    AreaSettings,
     Command,
+    ImporterParameters,
     PreprocessParameters,
     ShutdownCommand,
     StartPreprocessingCommand,
@@ -106,8 +107,10 @@ def test_pydantic_validation() -> None:
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=CgmesImporterParameters(
-                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
+            importer_parameters=ImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file",
+                data_folder="not/a/folder",
+                area_settings=AreaSettings(control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
             ),
         )
     )
@@ -121,8 +124,10 @@ def test_serialization(kafka_command_topic: str, kafka_connection_str: str, test
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=CgmesImporterParameters(
-                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
+            importer_parameters=ImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file",
+                data_folder="not/a/folder",
+                area_settings=AreaSettings(control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
             ),
         )
     )
@@ -155,8 +160,10 @@ def test_idle_loop(
     command = Command(
         command=StartPreprocessingCommand(
             preprocess_id="test",
-            importer_parameters=CgmesImporterParameters(
-                grid_model_file="not/actually/a/cgmes/file", data_folder="not/a/folder"
+            importer_parameters=ImporterParameters(
+                grid_model_file="not/actually/a/cgmes/file",
+                data_folder="not/a/folder",
+                area_settings=AreaSettings(control_area=["BE"], view_area=["BE"], nminus1_area=["BE"]),
             ),
         )
     )

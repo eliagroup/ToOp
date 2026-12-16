@@ -132,7 +132,7 @@ class ImportResult(BaseModel):
     """The number of elements in the blacklist that were successfully matched and applied"""
 
     grid_type: Literal["ucte", "cgmes"] = "cgmes"
-    """The type of grid that was imported, e.g. ucte or cgmes"""
+    """Deprecated. Retained for backward compatibility and not set; the import does not depend on the grid format."""
 
 
 class DynamicInformationStats(BaseModel):

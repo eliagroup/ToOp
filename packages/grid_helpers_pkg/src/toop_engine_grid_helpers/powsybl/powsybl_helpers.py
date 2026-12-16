@@ -20,11 +20,12 @@ import numpy as np
 import pandas as pd
 import pypowsybl
 import structlog
-from beartype.typing import Dict, List, Literal, Optional
+from beartype.typing import Dict, List, Literal, Optional, Sequence, get_args
 from fsspec import AbstractFileSystem
 from pypowsybl.loadflow import ComponentStatus
 from pypowsybl.network import Network
 from pypowsybl.report import ReportNode
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import UCTE_COUNTRY_CODES, EntsoeAreaType
 
 logger = structlog.get_logger(__name__)
 
@@ -259,6 +260,70 @@ def get_voltage_level_with_region(
     if ["region"] == attributes:
         voltage_level = voltage_level[["region"]]
     return voltage_level
+
+
+def get_tie_line_names(network: Network) -> pd.Series:
+    """Name the tie lines by their halves, the boundary lines, whatever the source format of each half.
+
+    A half is named by its UCTE element name, the property elementName, or else by its name. A tie line is named
+    ``"<name of half 1> ## <name of half 2>"`` from the halves that have a name, or by its id if neither has one.
+
+    Parameters
+    ----------
+    network: Network
+        The network with the tie lines.
+
+    Returns
+    -------
+    pd.Series
+        The name of every tie line, indexed by the tie line id.
+    """
+    tie_lines = network.get_tie_lines(attributes=["boundary_line1_id", "boundary_line2_id"])
+    boundary_lines = network.get_boundary_lines(all_attributes=True)
+    half_names = boundary_lines["name"].fillna("")
+    if "elementName" in boundary_lines.columns:
+        element_names = boundary_lines["elementName"].fillna("")
+        half_names = element_names.where(element_names != "", half_names)
+
+    names_1 = pd.Series(half_names.reindex(tie_lines["boundary_line1_id"]).fillna("").to_numpy(), index=tie_lines.index)
+    names_2 = pd.Series(half_names.reindex(tie_lines["boundary_line2_id"]).fillna("").to_numpy(), index=tie_lines.index)
+    separator = pd.Series(" ## ", index=tie_lines.index).where((names_1 != "") & (names_2 != ""), "")
+    names = names_1 + separator + names_2
+    return names.where(names != "", tie_lines.index.to_series())
+
+
+def get_voltage_level_ids_in_area(network: Network, area_codes: Sequence[str]) -> pd.Index:
+    """Get the voltage levels whose substation matches any of the area codes.
+
+    Every code is matched exactly, independent of the source format of the grid:
+
+    - an ISO 3166 country code (``"BE"``) or a UCTE country code (``"B"``) matches the substation country,
+    - an ENTSO-E area code (``"D8"``) matches the substation extension ``entsoeArea``,
+    - ``""`` matches every substation.
+
+    Parameters
+    ----------
+    network: Network
+        The network to search.
+    area_codes: Sequence[str]
+        The area codes, see ``AreaSettings``.
+
+    Returns
+    -------
+    pd.Index
+        The ids of the voltage levels in the area, in the order of ``network.get_voltage_levels()``.
+    """
+    voltage_levels = network.get_voltage_levels(attributes=["substation_id"])
+    if "" in area_codes:
+        return voltage_levels.index
+    entsoe_area_codes = set(get_args(EntsoeAreaType))
+    countries = {UCTE_COUNTRY_CODES.get(code, code) for code in area_codes if code not in entsoe_area_codes}
+    substation_countries = network.get_substations(attributes=["country"])["country"]
+    substations_in_area = set(substation_countries.index[substation_countries.isin(countries)])
+    entsoe_areas = network.get_extensions("entsoeArea")
+    if not entsoe_areas.empty:
+        substations_in_area |= set(entsoe_areas.index[entsoe_areas["code"].isin(set(area_codes) & entsoe_area_codes)])
+    return voltage_levels.index[voltage_levels["substation_id"].isin(substations_in_area)]
 
 
 def change_dangling_to_tie(dangling_lines: pd.DataFrame, station_elements: pd.DataFrame) -> pd.DataFrame:

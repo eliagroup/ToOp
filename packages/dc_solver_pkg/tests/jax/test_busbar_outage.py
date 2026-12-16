@@ -100,7 +100,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import get_bb_outage_baseli
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
-    CgmesImporterParameters,
+    ImporterParameters,
     PreprocessParameters,
 )
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
@@ -241,7 +241,7 @@ def test_node_breaker_import_excludes_unsplit_articulation_busbar_outages() -> N
 
         grid_file = temp_dir / "node_breaker_network.xiidm"
         net.save(grid_file)
-        importer_parameters = CgmesImporterParameters(
+        importer_parameters = ImporterParameters(
             grid_model_file=grid_file,
             data_folder=temp_dir,
             area_settings=AreaSettings(cutoff_voltage=1, control_area=[""], view_area=[""], nminus1_area=[""]),

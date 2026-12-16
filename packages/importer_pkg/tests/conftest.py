@@ -34,17 +34,11 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
     create_complex_grid_battery_hvdc_svc_3w_trafo,
     create_complex_grid_nminus1_definition,
 )
-from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
-    get_bus_breaker_master_asset_topology,
-    materialize_runtime_bus_groups_from_network_state,
-)
 from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import (
     get_node_breaker_topology_graph,
     node_breaker_topology_to_graph_data,
 )
 from toop_engine_importer.pypowsybl_import import powsybl_masks, preprocessing
-from toop_engine_interfaces.asset_topology.asset_topology import MasterAssetTopology
-from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeBusGroup
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
@@ -237,24 +231,6 @@ def ucte_file() -> Path:
 
 
 @pytest.fixture(scope="session")
-def ucte_file_exporter_test() -> Path:
-    ucte_file = Path(f"{os.path.dirname(__file__)}/files/test_uct_exporter_uct_file.uct")
-    return ucte_file
-
-
-@pytest.fixture(scope="session")
-def ucte_json_exporter_test() -> Path:
-    ucte_json = Path(f"{os.path.dirname(__file__)}/files/test_uct_exporter_json_file.json")
-    return ucte_json
-
-
-@pytest.fixture(scope="session")
-def output_uct_exporter_ref() -> Path:
-    output_uct = Path(f"{os.path.dirname(__file__)}/files/test_uct_exporter_uct_file_output_ref.uct")
-    return output_uct
-
-
-@pytest.fixture(scope="session")
 def ucte_file_with_border() -> Path:
     ucte_file = Path(f"{os.path.dirname(__file__)}/files/test_ucte_powsybl_example_with_border.uct")
     return ucte_file
@@ -333,36 +309,6 @@ def _imported_ucte_file_data_folder(tmp_path_factory: pytest.TempPathFactory, uc
 def imported_ucte_file_data_folder(_imported_ucte_file_data_folder: Path, tmp_path: Path) -> Path:
     shutil.copytree(_imported_ucte_file_data_folder, tmp_path, dirs_exist_ok=True)
     return tmp_path
-
-
-@pytest.fixture(scope="session")
-def ucte_asset_topology(ucte_file: Path) -> tuple[MasterAssetTopology, list[RuntimeBusGroup]]:
-    """Build canonical master data plus runtime stations for the shared UCTE fixture."""
-    network = pypowsybl.network.load(ucte_file)
-    lf_result, *_ = pypowsybl.loadflow.run_dc(network)
-
-    importer_parameters = UcteImporterParameters(
-        grid_model_file=ucte_file,
-        data_folder="files_path",
-        area_settings=AreaSettings(
-            cutoff_voltage=220,
-            control_area=["D8"],
-            view_area=["D2", "D4", "D7", "D8"],
-            nminus1_area=["D2", "D4", "D7", "D8"],
-        ),
-    )
-
-    network_masks = powsybl_masks.make_masks(
-        network=network, slack_id=lf_result.reference_bus_id, importer_parameters=importer_parameters
-    )
-    master_data = get_bus_breaker_master_asset_topology(
-        network=network,
-        relevant_stations=network_masks.relevant_subs,
-        topology_id="test",
-        grid_model_file=str(importer_parameters.grid_model_file),
-    )
-    stations = materialize_runtime_bus_groups_from_network_state(network=network, master_data=master_data)
-    return master_data, stations
 
 
 @pytest.fixture(scope="session")

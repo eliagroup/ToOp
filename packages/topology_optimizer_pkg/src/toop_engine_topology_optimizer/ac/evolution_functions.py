@@ -129,7 +129,7 @@ def default_scorer(metrics: pd.DataFrame) -> pd.Series:
     pd.Series
         The topology fitness values.
     """
-    return metrics["fitness"]
+    return metrics["fitness"] * -1
 
 
 def get_contingency_indices_from_ids(case_ids: Collection[str], n_minus1_definition: Nminus1Definition) -> list[int]:

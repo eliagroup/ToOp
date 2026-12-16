@@ -39,12 +39,14 @@ def test_select_strategy(dc_repertoire: list[BaseDBTopology]) -> None:
     assert select_strategy(np.random.default_rng(0), [], [], default_scorer) == []
 
 
-def test_default_scorer_returns_raw_fitness() -> None:
+def test_default_scorer_returns_negated_fitness() -> None:
+    # dc fitness is negative, the default scorer should return its negation
+    # the filter strategy is setup to prefer lower values
     metrics = pd.DataFrame({"fitness": [-20.0, -5.0, -1.0]})
 
     scores = default_scorer(metrics)
 
-    assert list(scores) == [-20.0, -5.0, -1.0]
+    assert list(scores) == [20.0, 5.0, 1.0]
 
 
 def test_select_stategy_ac_dc_mix(dc_repertoire: list[BaseDBTopology], session: Session) -> None:
@@ -730,7 +732,7 @@ def test_select_strategy_returns_candidate_batch_only(session: Session) -> None:
     assert all(topology.id in {candidate.id for candidate in candidates} for topology in selected)
 
 
-def test_select_strategy_prefers_lower_fitness(session: Session) -> None:
+def test_select_strategy_prefers_higher_fitness(session: Session) -> None:
     better_topology = ACOptimTopology(
         actions=[1],
         disconnections=[],
@@ -740,7 +742,7 @@ def test_select_strategy_prefers_lower_fitness(session: Session) -> None:
         strategy_hash=hash_topo_data([([1], [], None)]),
         optimization_id="score-bias",
         optimizer_type=OptimizerType.DC,
-        fitness=1.0,
+        fitness=-1.0,
         metrics={"overload_energy_artificial_limit_n_1": 1.0},
     )
     worse_topology = ACOptimTopology(
@@ -752,7 +754,7 @@ def test_select_strategy_prefers_lower_fitness(session: Session) -> None:
         strategy_hash=hash_topo_data([([2], [], None)]),
         optimization_id="score-bias",
         optimizer_type=OptimizerType.DC,
-        fitness=10.0,
+        fitness=-10.0,
         metrics={"overload_energy_artificial_limit_n_1": 10.0},
     )
     session.add(better_topology)

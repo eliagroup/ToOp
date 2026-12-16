@@ -21,6 +21,7 @@ from toop_engine_grid_helpers.powsybl.example_grids import (
 from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _get_branch_station_assets_from_df,
     _get_bus_breaker_structural_bus_groups,
+    _get_busbar_sections_with_in_service,
     _get_injection_station_assets_from_df,
     assert_station_in_network,
     get_all_element_names,
@@ -531,6 +532,45 @@ def test_materialize_stations_from_network_state_marks_disconnected_transformer_
 
     assert materialized_assets, "Expected the disconnected transformer to appear in the materialized station view"
     assert all(not asset.in_service for asset in materialized_assets)
+
+
+def test_get_busbar_sections_with_in_service_marks_busbar_out_of_service_when_breaker_opened() -> None:
+    network = basic_node_breaker_network_powsybl()
+    network.update_switches(id="VL2_BREAKER#0", open=True)
+
+    busbars = _get_busbar_sections_with_in_service(network, attributes=["name", "in_service"])
+
+    assert list(busbars.columns) == ["name", "in_service"]
+    assert list(busbars.index) == [
+        "BBS1_1", "BBS1_2", "BBS1_3", "BBS2_1", "BBS2_2", "BBS2_3", "BBS3_1", "BBS3_2", "BBS4_1", "BBS4_2", "BBS5_1"
+    ]  # fmt: skip
+    assert busbars.loc["BBS2_3", "name"] == "bus3"
+    assert not busbars.loc["BBS2_3", "in_service"]
+    assert busbars.drop(index="BBS2_3")["in_service"].all()
+
+
+def test_get_busbar_sections_with_in_service_adds_bus_breaker_buses_when_grid_is_mixed() -> None:
+    """Node-breaker voltage levels give their busbar sections, bus-breaker voltage levels their bus-breaker buses."""
+    network = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    network.merge(create_lu_ucte_grid())
+    # 1SUED_11 is only connected through these two lines, so it becomes an island
+    network.disconnect("1SUED_11 1OST__11 1")
+    network.disconnect("1SUED_11 1MITTE12 1")
+
+    busbars = _get_busbar_sections_with_in_service(network, attributes=["in_service", "voltage_level_id"])
+
+    bus_breaker_buses = busbars.drop(index=network.get_busbar_sections(attributes=[]).index)
+    assert bus_breaker_buses["in_service"].to_dict() == {
+        "1OST__11": True,
+        "1STADT11": True,
+        "1SUED_11": False,
+        "1WEST_11": True,
+        "1MITTE11": True,
+        "1MITTE12": True,
+        "1NORD_11": True,
+    }
+    assert bus_breaker_buses.loc["1MITTE12", "voltage_level_id"] == "1MITTE1"
+    assert len(busbars) == len(network.get_busbar_sections(attributes=[])) + 7
 
 
 def test_get_relevant_network_data_node_breaker():

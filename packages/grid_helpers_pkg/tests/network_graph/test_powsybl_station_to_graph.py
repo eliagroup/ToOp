@@ -55,7 +55,6 @@ from toop_engine_grid_helpers.powsybl.powsybl_station_to_graph import (
     node_breaker_topology_to_graph_data,
 )
 from toop_engine_importer.pypowsybl_import import powsybl_masks
-from toop_engine_importer.pypowsybl_import.cgmes.cgmes_toolset import get_busbar_sections_with_in_service
 from toop_engine_interfaces.asset_topology.assets_runtime import RuntimeBranchAsset, RuntimeInjectionAsset
 from toop_engine_interfaces.asset_topology.runtime_topology import RuntimeAssetConnection, RuntimeBusGroup
 from toop_engine_interfaces.asset_topology.topology_conversion import (
@@ -202,7 +201,7 @@ def test_get_nodes(basic_node_breaker_network_powsybl_grid):
     switches_df = get_switches(switches_df=nbt.switches)
     substation_dict = {"name": "Station1", "region": "BE", "nominal_v": 380, "voltage_level_id": "VL1"}
     substation_information = SubstationInformation(**substation_dict)
-    busbar_sections_names_df = get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
+    busbar_sections_names_df = _get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
     nodes_df = get_nodes(
         busbar_sections_names_df=busbar_sections_names_df,
         nodes_df=nbt.nodes,
@@ -221,7 +220,7 @@ def test_get_nodes_preserves_fractional_nominal_voltage(basic_node_breaker_netwo
     bus_breaker_view_buses_df = net.get_bus_breaker_view_buses(attributes=["bus_id"])
     switches_df = get_switches(switches_df=nbt.switches)
     substation_info = SubstationInformation(name="Station1", region="BE", nominal_v=63.5, voltage_level_id="VL1")
-    busbar_sections_names_df = get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
+    busbar_sections_names_df = _get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
 
     nodes_df = get_nodes(
         busbar_sections_names_df=busbar_sections_names_df,
@@ -244,7 +243,7 @@ def test_node_schema_validate_rejects_wrong_dtype(basic_node_breaker_network_pow
     switches_df = get_switches(switches_df=nbt.switches)
     substation_dict = {"name": "Station1", "region": "BE", "nominal_v": 380, "voltage_level_id": "VL1"}
     substation_information = SubstationInformation(**substation_dict)
-    busbar_sections_names_df = get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
+    busbar_sections_names_df = _get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
 
     nodes_df = get_nodes(
         busbar_sections_names_df=busbar_sections_names_df,
@@ -334,7 +333,7 @@ def test_get_node_assets(basic_node_breaker_network_powsybl_grid):
     bus_breaker_view_buses_df = net.get_bus_breaker_view_buses(attributes=["bus_id"])
     substation_dict = {"name": "Station1", "region": "BE", "nominal_v": 380, "voltage_level_id": "VL1"}
     substation_information = SubstationInformation(**substation_dict)
-    busbar_sections_names_df = get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
+    busbar_sections_names_df = _get_busbar_sections_with_in_service(network=net, attributes=["name", "in_service"])
     nodes_df = get_nodes(
         busbar_sections_names_df=busbar_sections_names_df,
         nodes_df=nbt.nodes,

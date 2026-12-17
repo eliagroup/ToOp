@@ -38,8 +38,9 @@ wird der pypowsybl-Teil durch LODF ersetzt. Beide Verfahren sollen auf der Grafi
 - Die Rechenzeit entsteht fast vollständig in Split MODF (dichte Matrixmultiplikation in float64).
 - Ein Rechenfehler in LODF oder Split MODF wurde nicht gefunden.
 - Das Notebook läuft jetzt auch mit dem CGMES-Netz `20260302T0030Z_CGMES_001.zip`.
-- **Split MODF gegen pypowsybl ist im CGMES-Netz nicht exakt** (siehe Abschnitt 9). Die Ursache ist teilweise geklärt,
-  ein Teil ist offen.
+- **Split MODF stimmt im CGMES-Netz auch mit einem echten pypowsybl-DC-Lauf nach dem Ausfall überein** (40 Fälle,
+  größte Abweichung 7,3e-10 MW, siehe Abschnitt 9). Frühere Abweichungen kamen von einem Fehler in meinem Referenztest
+  (Zweig war in pypowsybl nicht wirklich geöffnet).
 
 ---
 
@@ -50,7 +51,7 @@ Das Notebook hat 7 Zellen:
 | Zelle | Inhalt |
 |---|---|
 | 1 | Imports, Anzeige der JAX-Geräte (Warnung, wenn nicht GPU) |
-| 2 | Konfiguration (`NETZ`, `MAX_AUSFAELLE`, `NUR_INSELBILDENDE`, `MAX_KOMBINATIONEN`, `BLOCK_SIZE`, `TOL`, `STICHPROBE_NETWORKX`, `AUSFALL_ANSEHEN`) |
+| 2 | Konfiguration (`NETZ`, `MAX_AUSFAELLE`, `INSELN_UEBERSPRINGEN`, `MAX_KOMBINATIONEN`, `BLOCK_SIZE`, `TOL`, `STICHPROBE_NETWORKX`, `AUSFALL_ANSEHEN`) |
 | 3 | Hilfsfunktionen für das Netzmodell (PTDF, Basisflüsse, Suszeptanzen) aus dem intakten Netz mit pypowsybl |
 | 4 | Die beiden GPU-Verfahren, Kennzahlen je Block, Vergleichsfunktion |
 | 5 | Vergleich ausführen, Zusammenfassung, Rechenzeit, networkx-Stichprobe |
@@ -166,7 +167,7 @@ Zeitunterschiede nicht allein.
 4. **SVD der kleinen Matrizen:** etwa 4 %.
 
 **Was die Zeit senken würde (nicht umgesetzt):** float32 (Abweichungen steigen von etwa 1e-12 auf etwa 1e-4 MW), eine GPU mit
-besserer float64-Leistung, weniger Fälle (`NUR_INSELBILDENDE = True`, kleineres `MAX_AUSFAELLE`).
+besserer float64-Leistung, weniger Fälle (`INSELN_UEBERSPRINGEN = True`, kleineres `MAX_AUSFAELLE`).
 
 ---
 
@@ -199,7 +200,7 @@ besserer float64-Leistung, weniger Fälle (`NUR_INSELBILDENDE = True`, kleineres
 - Pro Block nur Kennzahlen behalten (`_block_metrics` auf der GPU).
 - Stichprobe mit networkx als Kontrolle (`STICHPROBE_NETWORKX`, Standard 200): in allen Läufen **0 Abweichungen** bei der
   Netzteilung.
-- `NUR_INSELBILDENDE = True` rechnet vorab nur die Erreichbarkeit und danach nur die teilenden Ausfallmengen.
+- `INSELN_UEBERSPRINGEN = True` rechnet vorab nur die Erreichbarkeit und danach nur die nicht teilenden Ausfallmengen (die teilenden werden übersprungen).
 - Fortschrittsanzeige `Block x/y`, Zweig-IDs nur für die angezeigten Zeilen (`with_labels`).
 
 Das Notebook im Kernel (dein Lauf) zeigte für N-2 `Block 101/101`, LODF 6,9 s, Split MODF 252 s.
@@ -301,46 +302,62 @@ Suszeptanzen und Topologie sind also richtig. Der Fehler ist ein **fester Versat
 
 ### 9.3 Vergleich nach dem Ausfall mit echtem pypowsybl-Lauf
 
+Beide Seiten rechnen mit **einem einzelnen Slack** (`distributed_slack = False`).
+
 **Vorgehen:** 40 zufällige Einzelausfälle (Leitungen und Zweiwicklungstrafos, die das Netz nicht teilen, Zufallsstart 1).
-Zweig in pypowsybl mit `connected1 = connected2 = False` öffnen, DC (ALL_CONNECTED, ein Slack) rechnen, Flüsse
-aller 1377 Modellzweige mit Split MODF vergleichen (ausgefallener Zweig = 0).
+Zweig in pypowsybl wirklich öffnen, DC (ALL_CONNECTED, ein Slack) rechnen, Flüsse aller 1377 Modellzweige mit Split MODF
+vergleichen (ausgefallener Zweig = 0).
 
-**Erste Referenzrechnung (ohne festen Slack):** 21 von 40 Fällen über 1e-6 MW, Median 0,016 MW, drei große Abweichungen
-(289, 76 und 75 MW).
+**Ergebnis mit korrektem Öffnen und festem Slack-Bus:**
 
-**Mit festem Slack-Bus** (`slackBusSelectionMode = NAME`, Slack-Spannungsebene des Referenzbusses, wie in `modef_test_2`):
+| Ausfalltyp | Fälle | größte Abweichung zu pypowsybl |
+|---|---|---|
+| Leitung | 36 | 7,3e-10 MW |
+| Zweiwicklungstrafo, kein Phasenschieber | 2 | 2,1e-12 MW |
+| Phasenschieber | 2 | 8,0e-11 MW |
 
-| Ausfalltyp | Fälle | Median der größten Abweichung | Maximum |
-|---|---|---|---|
-| Zweiwicklungstrafo, kein Phasenschieber | 2 | 7,4e-14 MW | 7,4e-14 MW |
-| Leitung | 36 | 0,0059 MW | 1,25 MW |
-| Phasenschieber | 2 | 144 MW | 289 MW |
+- **0 von 40 Fällen über 1e-6 MW.** Median 8,0e-11 MW.
+- Darunter 22 Fälle mit einem Basisfluss über 1 MW auf dem ausgefallenen Zweig (bis 132 MW). Dort ist die Abweichung höchstens 7,3e-10 MW.
+- Split MODF und pypowsybl rechnen im CGMES-Netz bei Ausfällen, die das Netz nicht teilen, dasselbe.
 
-19 von 40 Fällen liegen über 1e-6 MW. Bei 10 davon liegt der schlechteste Zweig an einem Dreiwicklungstrafo (zusammengefasster
-Zweig oder Wicklung).
+**Warum meine ersten Messungen falsch waren (Fehler im Referenztest, nicht in Split MODF):**
 
-**Befunde:**
+1. **Zweig war nicht wirklich geöffnet.** Im CGMES-Netz mit Schaltern setzt `update_lines(..., connected1=False, connected2=False)`
+   die Anschlüsse in pypowsybl oft still nicht um. Nach dem Befehl stand `connected1/2 = True`, und der Zweig führte seinen vollen
+   Fluss weiter (zum Beispiel 331,9 MW). Ich hatte den Fluss des Zweigs nur von Hand auf 0 gesetzt. Dadurch war die
+   Einspeisungsbilanz an den zwei Endbussen um etwa den Vorfluss verletzt. Das war das Muster in jedem Fall mit Abweichung.
+   `modef_test_2` prüft das und geht dann stufenweise vor. Das habe ich nachgeholt:
+   1. `update_*(connected1=False, connected2=False)`
+   2. wenn noch verbunden: `disconnect(id, operate_disconnectors=True, operate_fictitious=True)`
+   3. wenn noch verbunden: `remove_elements([id])`
 
-- **Slack-Bus (gefunden):** Ohne festen Slack wählt pypowsybl nach dem Öffnen eines Zweigs teils einen anderen Bus
-  (Standard: meistvermaschter Bus). Das war die Ursache der beiden Leitungsfälle mit etwa 75 MW. Mit festem Slack sind
-  sie weg. Im neuen Notebook gibt es keinen pypowsybl-Vergleich, dort ist das kein Fehler.
-- **Phasenschieber-Ausfälle (offen):** Der Ausfall von `699584c4` ergibt 289 MW Abweichung, der schlechteste Zweig ist ein
-  anderer Phasenschieber (`75936a9a`). Beide führen im Basisfall denselben Fluss (331,9 MW). Die Ursache ist nicht geklärt.
-- **Kleine Leitungsabweichungen bis 1,25 MW (offen):** Ursache nicht gefunden. Der Anteil an Dreiwicklungstrafos als
-  schlechtester Zweig ist auffällig, ein Beleg ist das nicht.
+   Von den 40 Fällen reichte bei 9 der erste Schritt, bei 3 der zweite, bei **28 musste der Zweig entfernt werden**.
+2. **Slack-Bus.** Ohne festen Slack wählt pypowsybl nach dem Öffnen teils einen anderen Bus (Standard: meistvermaschter Bus).
+   Das war die Ursache der zwei Leitungsfälle mit etwa 75 MW in der ersten Messreihe. Mit festem Slack
+   (`slackBusSelectionMode = NAME`, Spannungsebene des Referenzbusses) sind sie weg.
+
+**Frühere (ungültige) Zwischenergebnisse, nur zur Nachvollziehbarkeit:** 21 von 40 Fällen über 1e-6 MW (drei große bis 289 MW)
+ohne festen Slack; 19 von 40 mit festem Slack, aber unvollständig geöffneten Zweigen (Phasenschieber bis 289 MW,
+Leitungen bis 1,25 MW). Diese Werte sind nicht als Befund zu lesen.
+
+**Einschränkungen:**
+
+- Nur 40 Fälle, davon 2 Phasenschieber und 2 Zweiwicklungstrafos.
+- Nur Ausfälle, die das Netz nicht teilen. Brücken (Netzteilung) und Mehrfachausfälle habe ich nicht gegen pypowsybl geprüft.
+- Zweige, die zu Dreiwicklungstrafos gehören, wurden nicht als Ausfall getestet (es wurden nur Leitungen und Zweiwicklungstrafos
+  geöffnet). Ihre Flüsse sind aber Teil der verglichenen 1377 Zweige.
 - Beim Testnetz case1888rte stimmte der Vergleich mit pypowsybl laut den früheren Notizen (`erkenntnisse_split_modf.txt`)
-  auf unter 1e-9 MW. Ob dieses Netz Phasenschieber oder Dangling Lines enthält, habe ich nicht geprüft.
-
-**Einschränkungen:** nur 40 Fälle, davon 2 Phasenschieber; Dreiwicklungstrafos und Zweige in zusammengefassten Wicklungen
-wurden nicht gezielt ausgewählt; Brücken wurden nicht gegen pypowsybl geprüft.
+  auf unter 1e-9 MW.
 
 ---
 
 ## 10. Offene Punkte
 
-1. **Phasenschieber-Ausfälle** (bis 289 MW Abweichung zu pypowsybl) sind ungeklärt.
-2. **Kleine Leitungsabweichungen** (Median 0,006 MW, bis 1,25 MW) sind ungeklärt. Mögliche Prüfung: Abweichung nach Zweigtyp
-   aufschlüsseln, mehr Fälle, gezielt Ausfälle in der Nähe der beiden Dreiwicklungs-Phasenschieber.
+1. **Mehr Absicherung gegen pypowsybl:** Der Vergleich Split MODF gegen pypowsybl lief nur an 40 Fällen. Sinnvoll wären
+   alle nicht teilenden Einzelausfälle, Ausfälle von Dreiwicklungstrafo-Wicklungen und Mehrfachausfälle. Dafür muss das Öffnen
+   wie in Abschnitt 9.3 (drei Stufen) umgesetzt werden, sonst ist die Referenz ungültig.
+2. **Referenz prüfen, bevor man vergleicht:** Nach dem Öffnen eines Zweigs in pypowsybl immer kontrollieren, dass er
+   wirklich offen ist. Das gilt für alle Netze mit Schaltern (CGMES).
 3. Das Modell enthält nicht alles aus dem Originalnetz: 3 weitere Inseln (19 Busse), 276 Selbstschleifen, 6 komplett
    abgeschaltete Dreiwicklungstrafos und eventuell der nicht geprüfte neunte Trafo fehlen.
 4. **Verteilter Slack:** Split MODF rechnet mit einem Slack. Der Produktiv-Runner nutzt verteilten Slack; Abweichungen zu pypowsybl
@@ -361,7 +378,7 @@ Einstellungen in Zelle 2:
 |---|---|
 | `NETZ` | Pfad zu xiidm, uct oder CGMES-ZIP, oder eine pypowsybl-Testnetzfunktion (`pn.create_ieee14`) |
 | `MAX_AUSFAELLE` | 1 = N-1, 2 = N-2. Bei 2 531 Zweigen sind das 2 531 beziehungsweise 3,2 Mio. Fälle |
-| `NUR_INSELBILDENDE` | `True`: nur Ausfälle, die das Netz teilen. `False`: alle |
+| `INSELN_UEBERSPRINGEN` | `True`: Ausfälle, die das Netz teilen, werden übersprungen. `False`: alle werden gerechnet |
 | `MAX_KOMBINATIONEN` | Schutz gegen zu große Läufe |
 | `BLOCK_SIZE` | Fälle pro GPU-Block, empfohlen 8 192 bis 32 768 |
 | `TOL` | Toleranz in MW für `flow_ok` |
@@ -370,6 +387,11 @@ Einstellungen in Zelle 2:
 
 Aktuell stehen in deiner Zelle 2: `NETZ` = CGMES-ZIP, `MAX_AUSFAELLE = 1`, `BLOCK_SIZE = 9000`
 (Stand der letzten gelesenen Fassung).
+
+**Netzformate:** `NETZ` akzeptiert alles, was `pn.load` liest (xiidm, CGMES-ZIP, `.mat`, UCTE und weitere). **MATPOWER-Dateien (`.m`)**
+wandelt das Notebook selbst nach `.mat` um (Funktion `_matpower_m_to_mat` in Zelle 3, nutzt `matpowercaseframes` und `scipy`).
+Getestet im Notebook-Code: `case118.m` (186 Zweige, größte Abweichung 7,1e-14 MW) und `case6468rte.m` (9 000 Zweige,
+6 509 ohne und 2 491 mit Netzteilung, größte Abweichung 1,3e-11 MW, GPU-Zeit LODF 0,07 s und Split MODF 4,9 s).
 
 **Netze mit Einschränkungen:** Netze mit Knoten-Topologie scheitern mit "Ein Zweig hängt an einem Bus, der in
 `get_buses()` fehlt". Netze mit mehr als einer Insel werden auf die Slack-Insel beschränkt.

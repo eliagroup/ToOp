@@ -66,7 +66,9 @@ git switch feat/split_modf_test
 git checkout 5c2c0158        # exakter Stand der Referenz-VM (Commit "lodf_vs_modf")
 ```
 
-Der Branch `feat/split_modf_test` ist auf `origin` gepusht (`5c2c0158`). Er enthält:
+Der Branch `feat/split_modf_test` ist auf `origin` gepusht (`5c2c0158`). **Hinweis:** Die Unterstützung für MATPOWER-`.m`-Dateien
+(`NETZ = ".../case.m"`) kam danach dazu und ist erst in einem späteren Commit enthalten. Wer sie braucht, lässt `git checkout 5c2c0158`
+weg und nutzt den aktuellen Branch-Stand. Er enthält:
 
 - `packages/dc_solver_pkg/src/toop_engine_dc_solver/eigene_nodebooks/lodf_vs_modf.ipynb` (das Notebook)
 - `modef_test_2.ipynb` (Vorbild) und die übrigen Notebooks

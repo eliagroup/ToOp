@@ -238,3 +238,7 @@ poetry.lock
 .cursor/
 .opencode/
 .agents/
+
+# MATLAB/MATPOWER case files
+*.m
+*.csv

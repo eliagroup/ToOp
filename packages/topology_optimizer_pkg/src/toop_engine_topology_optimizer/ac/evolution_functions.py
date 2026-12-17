@@ -318,7 +318,7 @@ def evolution_try(
         ),
         interest_scorer=default_scorer,
         batch_size=batch_size,
-        lower_scores_are_better=True,
+        lower_scores_are_better=False,
         filter_strategy=filter_strategy,
     )
     new_strategy = pull(selected_strategy=selected_topologies, session=session)

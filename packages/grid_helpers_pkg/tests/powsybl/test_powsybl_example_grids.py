@@ -7,13 +7,14 @@
 
 import numpy as np
 import pytest
-from pypowsybl.loadflow import run_ac, run_dc
+from pypowsybl.loadflow import ComponentStatus, run_ac, run_dc
 from toop_engine_grid_helpers.powsybl.example_grids import (
     basic_node_breaker_network_powsybl,
     basic_node_breaker_network_powsybl_v2,
     create_busbar_outage_always_articulation_grid,
     create_complex_grid_battery_hvdc_svc_3w_trafo,
     create_complex_grid_nminus1_definition,
+    create_complex_grid_with_tee_point,
     create_complex_substation_layout_grid,
     grouped_pst_grid_example,
     parallel_pst_example,
@@ -217,3 +218,12 @@ def test_grouped_pst_grid_example(linear_pst):
     result_ac = run_ac(net)
     assert result_ac[0].status_text == "Converged"
     assert len(net.get_operational_limits())
+
+
+def test_create_complex_grid_with_tee_point_joins_three_legs_in_one_bus() -> None:
+    tee_grid = create_complex_grid_with_tee_point()
+    assert run_ac(tee_grid)[0].status == ComponentStatus.CONVERGED
+    lines = tee_grid.get_lines(attributes=["bus1_id"])
+    trafos = tee_grid.get_2_windings_transformers(attributes=["bus2_id"])
+    assert lines.loc["L8", "bus1_id"] == lines.loc["L9", "bus1_id"] == trafos.loc["2W_MV_HV_1", "bus2_id"]
+    assert "2W_MV_HV_2" not in trafos.index

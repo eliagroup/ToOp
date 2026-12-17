@@ -17,10 +17,107 @@ The violation table of powsybl is returned as it is, split in three fields of `L
 
 - `branch_violations`: the `CURRENT`, `ACTIVE_POWER` and `APPARENT_POWER` violations of branch sides,
 - `va_diff_violations`: the `LOW_VOLTAGE_ANGLE` and `HIGH_VOLTAGE_ANGLE` violations, keyed by the voltage angle
-  limits defined on the network (`Network.create_voltage_angle_limits`, this library does not create them),
+  limits defined on the network (see [voltage angle limits](#voltage-angle-limits)),
 - `node_violations`: every other violation, e.g. `LOW_VOLTAGE` and `HIGH_VOLTAGE` keyed by voltage level.
 
 The base case violations are in these tables as well, next to the monitored base case results.
+
+### Voltage angle limits
+
+The runner does not change the network, so the voltage angle limits have to be on it before the run. The
+preprocessing step `add_voltage_angle_limits(net, limit_by_nominal_v)` of
+`toop_engine_grid_helpers.powsybl.voltage_angle_limits` adds one limit per busbar pair whose
+[reclosing angle](../glossary.md#reclosing-angle-voltage-angle-limit) matters in the current switching state:
+
+- an open breaker with a busbar on both sides, e.g. a coupler, gives the pair of its two busbars;
+- the breakers around an [outage group](../glossary.md#outage-group) with at least one open breaker give one pair for
+  every two of their busbars. A line open at both ends gives the pair of its two stations, a line with a tee point
+  three pairs.
+
+The id of a limit names what closing the breakers reconnects. The branch of a breaker is the single branch on its side
+towards the outage group:
+
+| Pair | Id | Example |
+| ---- | -- | ------- |
+| breaker with a busbar on both sides | `va_<breaker>` | `va_VL1_BREAKER` |
+| the two breakers of one branch | `va_<branch>` | `va_L1` |
+| breakers of different branches of one outage group | `va_<branch>__<branch>`, sorted | `va_L8__L9` |
+| breaker without a single branch behind it, e.g. in the middle of a coupler with two breakers | `va_<from_breaker>__<to_breaker>` | `va_NL_1_COUPLER_BREAKER_1__NL_1_COUPLER_BREAKER_2` |
+
+Pairs whose ids would collide, e.g. the breakers of a breaker-and-a-half scheme on one line, all get the breaker form
+`va_<from_breaker>__<to_breaker>`.
+
+
+An open coupler gives one pair across the breaker:
+
+```text
+     busbar 1 ◄··········· va_CPL ···········► busbar 2
+   ══════╤══════                            ══════╤══════
+         │                                        │
+         │                CPL                     │
+         │               ┌───┐                    │
+         └───────────────┤   ├────────────────────┘
+                         └───┘
+```
+
+A line open at both ends gives one pair across its outage group:
+
+```text
+     busbar, station 1 ◄······················ va_LINE ······················► busbar, station 2
+   ═════════╤═════════                                                      ═════════╤═════════
+            │                                                                        │
+          ┌─┴─┐                                                                    ┌─┴─┐
+          │   │ BRK1                                                               │   │ BRK2
+          └─┬─┘                                                                    └─┬─┘
+            │                                   LINE                                 │
+            └────────────────────────────────────────────────────────────────────────┘
+```
+
+A line open at one end only is the same outage group: its live far end does not change the pair, because the pair is
+taken between the busbars on the busbar side of each breaker, not at the line end, which powsybl does not compute.
+
+The tee point in `VL_2W_MV_HV_MV_INT` of the test grid `create_complex_grid_with_tee_point` joins three legs without
+breakers of their own. With `L82_BREAKER` open, the outage group behind it reaches the breakers of all three legs:
+
+```text
+    VL_2W_MV_HV_MV, 110 kV                                          VL_2W_MV_HV_HV, 380 kV
+     busbar 1_1                busbar 2_1                            busbar 1_2
+   ═════╤═════               ═════╤═════                           ═════╤═════
+        │                         │                                     │
+      ┌─┴─┐                     ┌─┴─┐                                 ┌─┴─┐
+   A  │   │ L82_BREAKER      B  │███│ L92_BREAKER                  C  │███│ 2W_MV_HV_11_BREAKER
+      └─┬─┘                     └─┬─┘                                 └─┬─┘
+        │                         │                                    (O)
+        │ L8                      │ L9                                 (O) 2W_MV_HV_1
+        │                         │                                     │
+        └─────────────────────────●─────────────────────────────────────┘
+                     tee point VL_2W_MV_HV_MV_INT, no breakers
+```
+
+Every two of the busbars facing A, B and C form a pair. With `limit_by_nominal_v={0.0: 60.0, 300.0: 30.0}` a pair
+with the 380 kV busbar gets the stricter 30 degrees:
+
+| Id | From busbar | To busbar | Limit |
+| -- | ----------- | --------- | ----- |
+| `va_L8__L9` | A: busbar 1_1, 110 kV | B: busbar 2_1, 110 kV | ±60° |
+| `va_2W_MV_HV_1__L8` | C: busbar 1_2, 380 kV | A: busbar 1_1, 110 kV | ±30° |
+| `va_2W_MV_HV_1__L9` | C: busbar 1_2, 380 kV | B: busbar 2_1, 110 kV | ±30° |
+
+The busbars 1_1 and 2_1 are coupled in this grid, so the pair A-B shows no angle and no violation until the coupler
+opens. The pair B-C is the angle across the live tee point.
+
+
+Breakers that are not retained in node-breaker voltage levels would otherwise be merged away in the bus-breaker view.
+An outage group extends over lines, tie lines and two-winding transformers without a phase tap changer; phase shifters
+and three-winding transformers end it. The busbar of a breaker side is the busbar section it reaches through closed
+disconnectors, retained or not; an open disconnector cuts the side off and its breaker gets no pair. On bus-breaker
+voltage levels every bus is a busbar, represented by an element on it. A pair whose busbars are currently coupled shows no angle and no violation.
+
+`limit_by_nominal_v` maps the lower bound of each voltage band in kV to its limit in degrees, e.g.
+`{0.0: 60.0, 300.0: 30.0}`. A pair gets the stricter limit of its two busbars as a window from `-limit` to `+limit`,
+and no limit if one busbar lies below the lowest band. `get_voltage_angle_limit_pairs(net)` returns the pairs without
+adding them. Powsybl cannot remove voltage angle limits, so add them to a copy of the network if its switching state
+changes afterwards.
 
 ## Monitored elements
 

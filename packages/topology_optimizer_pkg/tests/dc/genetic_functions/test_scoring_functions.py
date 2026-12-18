@@ -318,7 +318,7 @@ def test_summarize(static_information_file: str) -> None:
 
     assert stats["total_branch_combis"] == batch_size
     assert stats["total_inj_combis"] == batch_size
-    assert isinstance(stats["total_num_splits"], int)
+    assert stats["total_num_splits"] == emitter_state.total_num_splits.item()
     assert stats["max_fitness"] is not None
     assert stats["initial_fitness"] is not None
     assert stats["initial_metrics"] == {

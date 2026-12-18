@@ -7,6 +7,7 @@
 
 import jax
 import jax.numpy as jnp
+import jaxtyping
 import pytest
 from jaxtyping import PRNGKeyArray
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
@@ -87,5 +88,5 @@ def test_state_update_adds_the_batch_counters_when_called_repeatedly() -> None:
 
 
 def test_emitter_info_rejects_counters_with_a_batch_axis() -> None:
-    with pytest.raises(Exception, match="n_branch_combis"):
+    with pytest.raises(jaxtyping.TypeCheckError, match="n_branch_combis"):
         EmitterInfo(n_branch_combis=jnp.array([5, 5]), n_inj_combis=jnp.array(4), n_split_grids=jnp.array(1))

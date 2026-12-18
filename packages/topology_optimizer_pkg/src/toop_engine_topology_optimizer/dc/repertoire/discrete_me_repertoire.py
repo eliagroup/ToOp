@@ -10,7 +10,7 @@
 This file contains util functions and a class to define
 a repertoire, used to store individuals in the MAP-Elites
 algorithm as well as several variants. Adapted from QDax
-(https://github.com/adaptive-intelligent-robotics/QDax)
+(https://github.com/adaptive-intelligent-robotics/QDax), see LICENSE.qdax.
 """
 
 from functools import partial
@@ -19,10 +19,13 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
-from beartype.typing import Optional, Tuple, Union
+from beartype.typing import Optional, Tuple, TypeAlias, Union
 from jaxtyping import Array, Float, Int, PRNGKeyArray
-from qdax.custom_types import Descriptor, ExtraScores, Fitness
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
+
+# The metrics of a batch of genotypes or of a repertoire by name. The first axis of every array is the genotype (after a
+# leading device axis in a distributed run), some metrics such as case_indices have further axes.
+ExtraScores: TypeAlias = dict[str, Array]
 
 
 @partial(jax.jit, static_argnames=("n_cells_per_dim",))
@@ -88,7 +91,7 @@ class DiscreteMapElitesRepertoire(eqx.Module):
     """The descriptors of solutions in each cell of the repertoire."""
 
     extra_scores: ExtraScores
-    """The extra scores of solutions in each cell of the repertoire. Usually the metrics"""
+    """The extra scores of solutions in each cell of the repertoire, i.e. their metrics"""
 
     n_cells_per_dim: tuple[int, ...] = eqx.field(static=True)
     """The number of cells per dimension."""
@@ -126,26 +129,6 @@ class DiscreteMapElitesRepertoire(eqx.Module):
         )
 
         return samples, random_key
-
-    @partial(jax.jit, static_argnames=("num_samples", "selector"))
-    def select(
-        self: "DiscreteMapElitesRepertoire",
-        random_key: PRNGKeyArray,
-        num_samples: int,
-        selector: object | None = None,
-    ) -> "DiscreteMapElitesRepertoire":
-        """Select a subset of the repertoire.
-
-        Provides the selection interface expected by newer QDAX emitters.
-        """
-        if selector is not None:
-            return selector.select(self, random_key, num_samples)
-
-        repertoire_empty = self.fitnesses == -jnp.inf
-        p = (1.0 - repertoire_empty) / jnp.sum(1.0 - repertoire_empty)
-        indices = jnp.arange(self.fitnesses.shape[0])
-        selected_indices = jax.random.choice(random_key, indices, shape=(num_samples,), p=p)
-        return self[selected_indices]
 
     def __getitem__(self, index: Union[int, slice, jnp.ndarray]) -> "DiscreteMapElitesRepertoire":
         """Get a slice of the repertoire.
@@ -468,8 +451,8 @@ def add_to_repertoire_with_cell_depth(
 
 def init_repertoire(
     genotypes: Genotype,
-    fitnesses: Fitness,
-    descriptors: Descriptor,
+    fitnesses: Float[Array, " batch_size"],
+    descriptors: Int[Array, " batch_size n_dims"],
     extra_scores: Optional[ExtraScores],
     n_cells_per_dim: tuple[int, ...],
     cell_depth: int,
@@ -512,7 +495,7 @@ def init_repertoire(
     # add initial population to the repertoire
     new_repertoire = add_to_repertoire(repertoire, genotypes, descriptors, fitnesses, extra_scores)
 
-    return new_repertoire  # type: ignore
+    return new_repertoire
 
 
 def _init_default(

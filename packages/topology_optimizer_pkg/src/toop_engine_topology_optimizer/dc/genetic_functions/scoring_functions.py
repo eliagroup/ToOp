@@ -13,7 +13,6 @@ import numpy as np
 from beartype.typing import Optional
 from jax_dataclasses import replace
 from jaxtyping import Array, Bool, Float, Int, PRNGKeyArray
-from qdax.core.emitters.standard_emitters import EmitterState, ExtraScores
 from toop_engine_dc_solver.jax.aggregate_results import (
     aggregate_to_metric_batched,
     choose_max_mw_flow,
@@ -37,9 +36,11 @@ from toop_engine_topology_optimizer.dc.genetic_functions.genotype import (
     deduplicate_genotypes,
     fix_dtypes,
 )
-from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import (
+from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
+    ExtraScores,
 )
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterInfo, EmitterState
 from toop_engine_topology_optimizer.interfaces.messages.results import Metrics, Topology
 
 # The list of metrics available and the function used to combine the results of two timesteps.
@@ -75,7 +76,7 @@ def get_aggregate_metrics(
     dynamic_information: DynamicInformation,
     observed_metrics: tuple[MetricType, ...],
     n_worst_contingencies: int,
-) -> dict[str, Array]:
+) -> ExtraScores:
     """Aggregate one scored batch of loadflow results into optimizer metrics.
 
     Parameters
@@ -93,7 +94,7 @@ def get_aggregate_metrics(
 
     Returns
     -------
-    dict[str, Array]
+    ExtraScores
         Aggregated metrics for the full batch, including ``case_indices`` and
         ``top_k_overloads_artificial_limit_n_1``.
     """
@@ -136,7 +137,7 @@ def compute_overloads(
     solver_config: SolverConfig,
     observed_metrics: tuple[MetricType, ...],
     n_worst_contingencies: int = 10,
-) -> tuple[dict[str, Float[Array, " batch_size"]], Optional[NodalInjOptimResults], Bool[Array, " batch_size"]]:
+) -> tuple[ExtraScores, Optional[NodalInjOptimResults], Bool[Array, " batch_size"]]:
     """Compute the overloads for a single timestep by invoking the solver and aggregating the results.
 
     Parameters
@@ -156,8 +157,8 @@ def compute_overloads(
 
     Returns
     -------
-    dict[str, Float[Array, " batch_size"]]
-        A dictionary with the overload energy, transport, max flow and other metrics, from aggregate_to_metric_batched
+    ExtraScores
+        A dictionary with the overload energy, transport, max flow and other metrics, from get_aggregate_metrics
     NodalInjOptimResults
         The results of the nodal injection optimization
     Bool[Array, " batch_size"]
@@ -197,8 +198,8 @@ def scoring_function(
 ) -> tuple[
     Float[Array, " batch_size"],
     Int[Array, " batch_size n_dims"],
-    dict,
     ExtraScores,
+    EmitterInfo,
     PRNGKeyArray,
     Genotype,
 ]:
@@ -230,10 +231,10 @@ def scoring_function(
         The fitness of the topologies, calculated as the weighted sum of the target metrics
     Int[Array, " batch_size n_dims"]
         The descriptors of the topologies
-    dict
-        The metrics of the topologies, including the target metrics and any other observed metrics
     ExtraScores
-        Emitter Information
+        The metrics of the topologies, including the target metrics and any other observed metrics
+    EmitterInfo
+        The number of scored and failed topologies, for the emitter state
     PRNGKeyArray
         The random key that was passed in, unused
     Genotype
@@ -264,13 +265,13 @@ def scoring_function(
             combine_fn = METRICS[key]
             metrics[key] = combine_fn(metrics[key], metrics_local[key])
 
-    fitness = sum(-metrics[metric_name] * weight for metric_name, weight in target_metrics)
+    fitness = jnp.asarray(sum(-metrics[metric_name] * weight for metric_name, weight in target_metrics))
 
-    emitter_info = {
-        "n_branch_combis": jnp.array(n_topologies, dtype=int),
-        "n_inj_combis": jnp.array(n_topologies, dtype=int),
-        "n_split_grids": jnp.sum(~success),
-    }
+    emitter_info = EmitterInfo(
+        n_branch_combis=jnp.array(n_topologies, dtype=int),
+        n_inj_combis=jnp.array(n_topologies, dtype=int),
+        n_split_grids=jnp.sum(~success),
+    )
 
     descriptors = jnp.stack([metrics[key].astype(int) for key in descriptor_metrics], axis=1)
 

@@ -18,6 +18,7 @@ from beartype.typing import Iterable
 MODULES: list[str] = [
     "toop_engine_topology_optimizer.dc.genetic_functions.initialization",
     "toop_engine_topology_optimizer.dc.ga_helpers",
+    "toop_engine_topology_optimizer.dc.repertoire.emitter",
     "toop_engine_topology_optimizer.dc.worker.optimizer",
     "toop_engine_topology_optimizer.benchmark.benchmark_utils",
     "toop_engine_topology_optimizer.ac.optimizer",

@@ -41,6 +41,7 @@
 ## Repertoire
 ::: toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites
 ::: toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire
+::: toop_engine_topology_optimizer.dc.repertoire.emitter
 ::: toop_engine_topology_optimizer.dc.repertoire.plotting
 
 ## Worker

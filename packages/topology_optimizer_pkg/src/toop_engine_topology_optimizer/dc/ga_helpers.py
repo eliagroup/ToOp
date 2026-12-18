@@ -10,129 +10,13 @@
 import time
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import partial
 from typing import TypeVar
 
 import jax
 from average import EWMA
-from beartype.typing import Optional
-from jax import numpy as jnp
-from jaxtyping import PRNGKeyArray
-from qdax.core.containers.repertoire import Repertoire
-from qdax.core.emitters.standard_emitters import EmitterState, ExtraScores, MixingEmitter
-from qdax.custom_types import Descriptor, Fitness
-from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
-from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterState, init_emitter_state
 
 T = TypeVar("T")
-
-
-class MixingEmitterState(EmitterState):
-    """The state of a MixingEmitter.
-
-    It extends the EmitterState with additional fields to track the number of
-    branch and injection combinations and splits.
-    """
-
-    total_branch_combis: jnp.ndarray
-    total_inj_combis: jnp.ndarray
-    total_num_splits: jnp.ndarray
-
-
-class TrackingMixingEmitter(MixingEmitter):
-    """A MixingEmitter that tracks the number of branch and injection combinations and splits."""
-
-    @partial(
-        jax.jit,
-        static_argnames=("self",),
-    )
-    def emit(
-        self,
-        repertoire: Repertoire | DiscreteMapElitesRepertoire,
-        emitter_state: Optional[EmitterState],  # noqa: ARG002
-        random_key: PRNGKeyArray,
-    ) -> tuple[Genotype, ExtraScores, PRNGKeyArray]:
-        """Emit a batch of genotypes and track the number of branch and injection combinations and splits.
-
-        Taken from qdax 0.4.1
-
-        Emitter that performs both mutation and variation. Two batches of
-        variation_percentage * batch_size genotypes are sampled in the repertoire,
-        copied and cross-over to obtain new offsprings. One batch of
-        (1.0 - variation_percentage) * batch_size genotypes are sampled in the
-        repertoire, copied and mutated.
-
-        Note: this emitter has no state. A fake none state must be added
-        through a function redefinition to make this emitter usable with MAP-Elites.
-
-        Params:
-            repertoire: the MAP-Elites repertoire to sample from
-            emitter_state: void
-            random_key: a jax PRNG random key
-
-        Returns
-        -------
-            a batch of offsprings
-            a new jax PRNG key
-        """
-        n_variation = int(self._batch_size * self._variation_percentage)
-        n_mutation = self._batch_size - n_variation
-
-        if n_variation > 0:
-            x1, random_key = repertoire.sample(random_key, n_variation)
-            x2, random_key = repertoire.sample(random_key, n_variation)
-
-            x_variation, random_key = self._variation_fn(x1, x2, random_key)
-
-        if n_mutation > 0:
-            x1, random_key = repertoire.sample(random_key, n_mutation)
-            x_mutation, random_key = self._mutation_fn(x1, random_key)
-
-        if n_variation == 0:
-            genotypes = x_mutation
-        elif n_mutation == 0:
-            genotypes = x_variation
-        else:
-            genotypes = jax.tree_util.tree_map(
-                lambda x_1, x_2: jnp.concatenate([x_1, x_2], axis=0),
-                x_variation,
-                x_mutation,
-            )
-
-        return genotypes, {}, random_key
-
-    def init(
-        self,
-        random_key: PRNGKeyArray,
-        init_genotypes: Optional[Genotype],  # noqa: ARG002
-    ) -> tuple[EmitterState, PRNGKeyArray]:
-        """Overwrite the Emitter.init function to seed an EmitterState."""
-        return MixingEmitterState(
-            total_branch_combis=jnp.array(0, dtype=int),
-            total_inj_combis=jnp.array(0, dtype=int),
-            total_num_splits=jnp.array(0, dtype=int),
-        ), random_key
-
-    def state_update(
-        self,
-        emitter_state: Optional[EmitterState],
-        repertoire: Optional[Repertoire | DiscreteMapElitesRepertoire],  # noqa: ARG002
-        genotypes: Optional[Genotype],  # noqa: ARG002
-        fitnesses: Optional[Fitness],  # noqa: ARG002
-        descriptors: Optional[Descriptor],  # noqa: ARG002
-        extra_scores: ExtraScores,
-    ) -> EmitterState:
-        """Overwrite the state update to store information for the running means."""
-        assert emitter_state is not None
-        assert extra_scores is not None
-        return MixingEmitterState(
-            total_branch_combis=emitter_state.total_branch_combis
-            + extra_scores.get("n_branch_combis", jnp.array(0, dtype=int)).astype(int),
-            total_inj_combis=emitter_state.total_inj_combis
-            + extra_scores.get("n_inj_combis", jnp.array(0, dtype=int)).astype(int),
-            total_num_splits=emitter_state.total_num_splits
-            + extra_scores.get("n_split_grids", jnp.array(0, dtype=int)).astype(int),
-        )
 
 
 @dataclass
@@ -147,7 +31,7 @@ class RunningMeans:
     br_per_sec: EWMA
     inj_per_sec: EWMA
     split_per_iter: EWMA
-    last_emitter_state: Optional[EmitterState]
+    last_emitter_state: EmitterState
     n_outages: int
     n_devices: int
 
@@ -177,7 +61,7 @@ def init_running_means(n_outages: int, n_devices: int) -> RunningMeans:
         br_per_sec=EWMA(),
         inj_per_sec=EWMA(),
         split_per_iter=EWMA(),
-        last_emitter_state=None,
+        last_emitter_state=init_emitter_state(),
         n_outages=n_outages,
         n_devices=n_devices,
     )
@@ -201,15 +85,7 @@ def update_running_means(running_means: RunningMeans, emitter_state: EmitterStat
     now = time.time()
     running_means = deepcopy(running_means)
     emitter_state = jax.tree_util.tree_map(lambda x: x * running_means.n_devices, emitter_state)
-    last_emitter_state = (
-        running_means.last_emitter_state
-        if running_means.last_emitter_state is not None
-        else MixingEmitterState(
-            total_branch_combis=jnp.array(0, dtype=int),
-            total_inj_combis=jnp.array(0, dtype=int),
-            total_num_splits=jnp.array(0, dtype=int),
-        )
-    )
+    last_emitter_state = running_means.last_emitter_state
 
     branch_diff = emitter_state.total_branch_combis.item() - last_emitter_state.total_branch_combis.item()
     inj_diff = emitter_state.total_inj_combis.item() - last_emitter_state.total_inj_combis.item()

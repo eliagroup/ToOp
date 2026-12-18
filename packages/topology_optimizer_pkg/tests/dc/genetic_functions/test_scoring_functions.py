@@ -13,7 +13,6 @@ import pytest
 from beartype.typing import Optional
 from jax import numpy as jnp
 from jax_dataclasses import replace
-from qdax.utils.metrics import default_ga_metrics
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
 from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
@@ -277,7 +276,6 @@ def test_summarize(static_information_file: str) -> None:
             descriptor_metrics=("switching_distance",),
         ),
         emitter,
-        default_ga_metrics,
         n_cells_per_dim=(n_cells,),
     )
 

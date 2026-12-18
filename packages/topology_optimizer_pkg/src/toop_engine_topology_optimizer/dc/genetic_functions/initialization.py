@@ -19,8 +19,6 @@ from beartype.typing import Optional, Sequence
 from fsspec import AbstractFileSystem
 from jax_dataclasses import replace
 from jaxtyping import ArrayLike, Int, PRNGKeyArray, Shaped
-from qdax.core.emitters.standard_emitters import EmitterState
-from qdax.utils.metrics import default_ga_metrics
 from toop_engine_dc_solver.jax.inputs import load_static_information_fs
 from toop_engine_dc_solver.jax.static_information_utils import (
     update_static_information,
@@ -37,7 +35,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import (
     DynamicInformationStats,
     extract_dynamic_information_stats,
 )
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter, first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import EmitterState, TrackingMixingEmitter, first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -201,7 +199,6 @@ def initialize_genetic_algorithm(
     algo = DiscreteMapElites(
         scoring_function=scoring_function_partial,
         emitter=emitter,
-        metrics_function=default_ga_metrics,  # TODO: Why do we set this to default and not observed?
         distributed=distributed,
         n_cells_per_dim=tuple([desc.num_cells for desc in me_descriptors]),
         cell_depth=cell_depth,

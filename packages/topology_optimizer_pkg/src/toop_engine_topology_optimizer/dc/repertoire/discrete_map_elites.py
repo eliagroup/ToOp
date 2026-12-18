@@ -7,31 +7,45 @@
 
 """Core components of the MAP-Elites algorithm.
 
-Adapted from QDax (https://github.com/adaptive-intelligent-robotics/QDax)
+Adapted from QDax (https://github.com/adaptive-intelligent-robotics/QDax), see LICENSE.qdax.
 """
 
 from functools import partial
 
 import jax
 import jax.numpy as jnp
-from beartype.typing import Callable, Optional, Tuple
-from jaxtyping import PRNGKeyArray, PyTree
+from beartype.typing import Callable, Tuple, TypeAlias
+from jaxtyping import Array, Float, Int, PRNGKeyArray
 from pydantic import PositiveInt
-from qdax.core.emitters.emitter import Emitter, EmitterState
-from qdax.custom_types import (
-    Descriptor,
-    ExtraScores,
-    Fitness,
-    Metrics,
+from toop_engine_dc_solver.jax.types import DynamicInformation
+from toop_engine_topology_optimizer.dc.ga_helpers import (
+    EmitterInfo,
+    EmitterState,
+    TrackingMixingEmitter,
+    init_emitter_state,
 )
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
+    ExtraScores,
     add_to_repertoire,
     init_repertoire,
 )
 
-EmitterScores = PyTree
+# Scores a batch of genotypes on the dynamic information of every timestep. Returns the fitness, the descriptors, the
+# metrics, the counters for the emitter, a new random key and the genotypes, which the scoring can update, e.g. with the
+# result of the nodal injection optimization.
+ScoringFunction: TypeAlias = Callable[
+    [Genotype, PRNGKeyArray, tuple[DynamicInformation, ...]],
+    tuple[
+        Float[Array, " batch_size"],
+        Int[Array, " batch_size n_dims"],
+        ExtraScores,
+        EmitterInfo,
+        PRNGKeyArray,
+        Genotype,
+    ],
+]
 
 
 class DiscreteMapElites:
@@ -39,19 +53,14 @@ class DiscreteMapElites:
 
     def __init__(
         self,
-        scoring_function: Callable[
-            [Genotype, PRNGKeyArray, PyTree],
-            Tuple[Fitness, Descriptor, ExtraScores, EmitterScores, PRNGKeyArray, Genotype],
-        ],
-        emitter: Emitter,
-        metrics_function: Callable[[DiscreteMapElitesRepertoire], Metrics],
+        scoring_function: ScoringFunction,
+        emitter: TrackingMixingEmitter,
         n_cells_per_dim: tuple[int, ...],
         cell_depth: PositiveInt = 1,
         distributed: bool = False,
     ) -> None:
         self._scoring_function = scoring_function
         self._emitter = emitter
-        self._metrics_function = metrics_function
         self._distributed = distributed
         self._n_cells_per_dim = n_cells_per_dim
         self._cell_depth = cell_depth
@@ -60,8 +69,8 @@ class DiscreteMapElites:
         self,
         genotypes: Genotype,
         random_key: PRNGKeyArray,
-        scoring_data: PyTree,
-    ) -> Tuple[DiscreteMapElitesRepertoire, Optional[EmitterState], PRNGKeyArray]:
+        scoring_data: tuple[DynamicInformation, ...],
+    ) -> Tuple[DiscreteMapElitesRepertoire, EmitterState, PRNGKeyArray]:
         """Initialize a Map-Elites repertoire with an initial population of genotypes.
 
         Requires the definition of centroids that can be computed with any method
@@ -74,7 +83,7 @@ class DiscreteMapElites:
             genotypes: initial genotypes, pytree in which leaves
                 have shape (batch_size, num_features)
             random_key: a random key used for stochastic operations.
-            n_cells_per_dim: number of cells per dimension in the repertoire
+            scoring_data: the dynamic information of every timestep, passed to the scoring function
 
         Returns
         -------
@@ -86,7 +95,7 @@ class DiscreteMapElites:
             fitnesses,
             descriptors,
             extra_scores,
-            emitter_scores,
+            emitter_info,
             random_key,
             genotypes,
         ) = self._scoring_function(genotypes, random_key, scoring_data)
@@ -113,21 +122,8 @@ class DiscreteMapElites:
             cell_depth=self._cell_depth,
         )
 
-        # get initial state of the emitter
-        emitter_state, random_key = self._emitter.init(
-            random_key=random_key,
-            init_genotypes=genotypes,
-        )
-
-        # update emitter state
-        emitter_state = self._emitter.state_update(
-            emitter_state=emitter_state,
-            repertoire=repertoire,
-            genotypes=genotypes,
-            fitnesses=fitnesses,
-            descriptors=descriptors,
-            extra_scores=emitter_scores,
-        )
+        # count the initial population in the emitter state
+        emitter_state = self._emitter.state_update(init_emitter_state(), emitter_info)
 
         return repertoire, emitter_state, random_key
 
@@ -135,10 +131,10 @@ class DiscreteMapElites:
     def update(
         self,
         repertoire: DiscreteMapElitesRepertoire,
-        emitter_state: Optional[EmitterState],
+        emitter_state: EmitterState,
         random_key: PRNGKeyArray,
-        scoring_data: PyTree,
-    ) -> Tuple[DiscreteMapElitesRepertoire, Optional[EmitterState], Metrics, PRNGKeyArray]:
+        scoring_data: tuple[DynamicInformation, ...],
+    ) -> Tuple[DiscreteMapElitesRepertoire, EmitterState, PRNGKeyArray]:
         """Perform one iteration of the MAP-Elites algorithm.
 
         1. A batch of genotypes is sampled in the repertoire and the genotypes
@@ -153,16 +149,16 @@ class DiscreteMapElites:
             repertoire: the MAP-Elites repertoire
             emitter_state: state of the emitter
             random_key: a jax PRNG random key
+            scoring_data: the dynamic information of every timestep, passed to the scoring function
 
         Returns
         -------
             the updated MAP-Elites repertoire
-            the updated (if needed) emitter state
-            metrics about the updated repertoire
+            the updated emitter state
             a new jax PRNG key
         """
         # generate offsprings with the emitter
-        genotypes, _extra_info, random_key = self._emitter.emit(repertoire, emitter_state, random_key)
+        genotypes, random_key = self._emitter.emit(repertoire, random_key)
         # scores the offsprings
         (
             fitnesses,
@@ -195,16 +191,6 @@ class DiscreteMapElites:
         )
 
         # update emitter state after scoring is made
-        emitter_state = self._emitter.state_update(
-            emitter_state=emitter_state,
-            repertoire=repertoire,
-            genotypes=genotypes,
-            fitnesses=fitnesses,
-            descriptors=descriptors,
-            extra_scores=emitter_info,
-        )
+        emitter_state = self._emitter.state_update(emitter_state, emitter_info)
 
-        # update the metrics
-        metrics = self._metrics_function(repertoire)
-
-        return repertoire, emitter_state, metrics, random_key
+        return repertoire, emitter_state, random_key

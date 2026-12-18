@@ -293,7 +293,7 @@ def main() -> None:
     action_set = dynamic_information.action_set
 
     # Prepare staged data for nested function benchmarks.
-    genotypes, _extra, random_key_next = algo._emitter.emit(jax_data.repertoire, jax_data.emitter_state, jax_data.random_key)
+    genotypes, random_key_next = algo._emitter.emit(jax_data.repertoire, jax_data.random_key)
     fitnesses, descriptors, extra_scores, emitter_info, _rk2, genotypes_scored = algo._scoring_function(
         genotypes, random_key_next, jax_data.dynamic_informations
     )
@@ -406,10 +406,9 @@ def main() -> None:
     )
     run_single_iteration_jit = jax.jit(lambda data: run_single_iteration(0, data, algo.update))
     algo_update_jit = jax.jit(lambda rep, es, rk, di: algo.update(rep, es, rk, di))
-    emitter_emit_jit = jax.jit(lambda rep, es, rk: algo._emitter.emit(rep, es, rk))
+    emitter_emit_jit = jax.jit(lambda rep, rk: algo._emitter.emit(rep, rk))
     scoring_fn_jit = jax.jit(lambda g, rk, di: algo._scoring_function(g, rk, di))
-    emitter_state_update_jit = jax.jit(lambda es, rep, g, f, d, ei: algo._emitter.state_update(es, rep, g, f, d, ei))
-    metrics_fn_jit = jax.jit(lambda rep: algo._metrics_function(rep))
+    emitter_state_update_jit = jax.jit(lambda es, ei: algo._emitter.state_update(es, ei))
 
     def make_compute_overloads_jit(observed_metrics):
         return jax.jit(
@@ -768,7 +767,6 @@ def main() -> None:
             "TrackingMixingEmitter.emit",
             emitter_emit_jit,
             jax_data.repertoire,
-            jax_data.emitter_state,
             jax_data.random_key,
             runs=args.runs,
         ),
@@ -1124,14 +1122,9 @@ def main() -> None:
             "TrackingMixingEmitter.state_update",
             emitter_state_update_jit,
             jax_data.emitter_state,
-            jax_data.repertoire,
-            genotypes_scored,
-            fitnesses,
-            descriptors,
             emitter_info,
             runs=args.runs,
         ),
-        _bench_jitted("metrics_function", metrics_fn_jit, jax_data.repertoire, runs=args.runs),
     ]
 
     aggregate_metric_timings = [

@@ -83,9 +83,7 @@ def deduplicate_genotypes(
 
 
 def fix_dtypes(genotypes: Genotype) -> Genotype:
-    """Fix the dtypes of the genotypes to their native type.
-
-    For some reason, qdax aggressively converts everything to float
+    """Cast the action and disconnection indices of the genotypes to the default integer type of jax.
 
     Parameters
     ----------

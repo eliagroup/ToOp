@@ -5,10 +5,13 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
+from types import SimpleNamespace
+
 import jax
 import jax.numpy as jnp
 import pytest
 from jaxtyping import PRNGKeyArray
+from toop_engine_topology_optimizer.dc import ga_helpers
 from toop_engine_topology_optimizer.dc.ga_helpers import (
     EmitterInfo,
     EmitterState,
@@ -94,22 +97,37 @@ def test_state_update_adds_the_batch_counters_when_called_repeatedly() -> None:
     assert emitter_state.total_num_splits.item() == 2
 
 
-def test_update_running_means_adds_the_difference_to_the_last_state_when_called_repeatedly() -> None:
+def test_emitter_info_rejects_counters_with_a_batch_axis() -> None:
+    with pytest.raises(Exception, match="n_branch_combis"):
+        EmitterInfo(n_branch_combis=jnp.array([5, 5]), n_inj_combis=jnp.array(4), n_split_grids=jnp.array(1))
+
+
+def test_update_running_means_adds_the_difference_to_the_last_state_when_called_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter([100.0, 102.0, 106.0])
+    monkeypatch.setattr(ga_helpers, "time", SimpleNamespace(time=lambda: next(clock)))
     running_means = init_running_means(n_outages=3, n_devices=2)
 
-    for n_batches in (1, 2):
-        running_means = update_running_means(
-            running_means,
-            EmitterState(
-                total_branch_combis=jnp.array(5 * n_batches),
-                total_inj_combis=jnp.array(4 * n_batches),
-                total_num_splits=jnp.array(n_batches),
-            ),
+    states = [
+        EmitterState(
+            total_branch_combis=jnp.array(5 * n_batches),
+            total_inj_combis=jnp.array(4 * n_batches),
+            total_num_splits=jnp.array(n_batches),
         )
-        # The counters of one device stand for all n_devices devices
-        assert running_means.total_branch_combis == 2 * 5 * n_batches
-        assert running_means.total_inj_combis == 2 * 4 * n_batches
-        assert running_means.split_per_iter.get() == pytest.approx(2)
+        for n_batches in (1, 2)
+    ]
+    running_means = update_running_means(running_means, states[0])
+    running_means = update_running_means(running_means, states[1])
+
+    # The counters of one device stand for all n_devices devices, the second call adds the difference to the first
+    assert running_means.total_branch_combis == 20
+    assert running_means.total_inj_combis == 16
+    assert running_means.time_step == 4.0
+    assert running_means.split_per_iter.get() == pytest.approx(2)
+    # Bias-corrected moving averages of 10 / 2 s then 10 / 4 s, and of 8 / 2 s then 8 / 4 s
+    assert running_means.br_per_sec.get() == pytest.approx((0.09 * 5 + 0.1 * 2.5) / 0.19)
+    assert running_means.inj_per_sec.get() == pytest.approx((0.09 * 4 + 0.1 * 2) / 0.19)
 
 
 def test_first_device_copy_takes_the_first_copy_of_every_leaf_when_distributed() -> None:

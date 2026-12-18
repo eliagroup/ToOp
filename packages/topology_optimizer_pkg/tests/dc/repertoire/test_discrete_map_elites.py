@@ -112,6 +112,8 @@ def test_discrete_mapelites(static_information_file: str, cell_depth: int) -> No
     )
 
     assert repertoire.fitnesses.shape == (20 * cell_depth,)
+    assert emitter_state.total_branch_combis.item() == batch_size
+    assert emitter_state.total_inj_combis.item() == batch_size
 
     repertoire, emitter_state, rng_key = me.update(
         repertoire=repertoire,
@@ -121,6 +123,8 @@ def test_discrete_mapelites(static_information_file: str, cell_depth: int) -> No
     )
 
     assert repertoire.fitnesses.shape == (20 * cell_depth,)
+    assert emitter_state.total_branch_combis.item() == 2 * batch_size
+    assert emitter_state.total_inj_combis.item() == 2 * batch_size
 
 
 # TODO: Fix tap to reduce overload

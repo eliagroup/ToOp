@@ -7,8 +7,6 @@
 
 """Create scoring functions for the genetic algorithm."""
 
-from functools import reduce
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -266,7 +264,7 @@ def scoring_function(
             combine_fn = METRICS[key]
             metrics[key] = combine_fn(metrics[key], metrics_local[key])
 
-    fitness = reduce(jnp.add, [-metrics[metric_name] * weight for metric_name, weight in target_metrics])
+    fitness = jnp.asarray(sum(-metrics[metric_name] * weight for metric_name, weight in target_metrics))
 
     emitter_info = EmitterInfo(
         n_branch_combis=jnp.array(n_topologies, dtype=int),

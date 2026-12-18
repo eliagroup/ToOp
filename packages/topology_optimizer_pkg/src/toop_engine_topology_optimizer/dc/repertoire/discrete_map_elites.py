@@ -33,7 +33,7 @@ from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import 
 )
 
 # Scores a batch of genotypes on the dynamic information of every timestep. Returns the fitness, the descriptors, the
-# metrics, the counters for the emitter, a new random key and the genotypes, which the scoring can update, e.g. with the
+# metrics, the counters for the emitter, the random key and the genotypes, which the scoring can update, e.g. with the
 # result of the nodal injection optimization.
 ScoringFunction: TypeAlias = Callable[
     [Genotype, PRNGKeyArray, tuple[DynamicInformation, ...]],

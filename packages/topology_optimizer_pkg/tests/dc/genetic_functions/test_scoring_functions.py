@@ -206,6 +206,31 @@ def test_scoring_function(static_information_file: str) -> None:
 
     assert fitness.shape == (batch_size,)
     assert descriptors.shape == (batch_size, 1)
+    assert emitter_info.n_branch_combis.item() == batch_size
+    assert emitter_info.n_inj_combis.item() == batch_size
+    assert emitter_info.n_split_grids.item() == batch_size - jnp.isfinite(metrics["switching_distance"]).sum().item()
+
+
+def test_scoring_function_returns_positive_zero_fitness_when_the_target_weight_is_zero(
+    static_information_file: str,
+) -> None:
+    static_information = load_static_information(static_information_file)
+    batch_size = 4
+    solver_config = replace(static_information.solver_config, batch_size_bsdf=batch_size)
+    topologies = empty_repertoire(batch_size, 1, 0, static_information.dynamic_information.n_timesteps)
+
+    fitness, *_ = scoring_function(
+        topologies,
+        jax.random.PRNGKey(0),
+        (static_information.dynamic_information,),
+        (solver_config,),
+        target_metrics=(("overload_energy_artificial_limit_n_1", 0.0),),
+        observed_metrics=("overload_energy_artificial_limit_n_1", "switching_distance"),
+        descriptor_metrics=("switching_distance",),
+    )
+
+    assert fitness.tolist() == [0.0] * batch_size
+    assert not jnp.signbit(fitness).any()
 
 
 @pytest.mark.timeout(120)
@@ -291,6 +316,9 @@ def test_summarize(static_information_file: str) -> None:
         contingency_ids=contingency_ids,
     )
 
+    assert stats["total_branch_combis"] == batch_size
+    assert stats["total_inj_combis"] == batch_size
+    assert isinstance(stats["total_num_splits"], int)
     assert stats["max_fitness"] is not None
     assert stats["initial_fitness"] is not None
     assert stats["initial_metrics"] == {

@@ -23,8 +23,8 @@ from beartype.typing import Optional, Tuple, TypeAlias, Union
 from jaxtyping import Array, Float, Int, PRNGKeyArray
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
 
-# The metrics of a batch of genotypes or of a repertoire by name. The first axis of every array is the genotype, some
-# metrics such as case_indices have further axes.
+# The metrics of a batch of genotypes or of a repertoire by name. The first axis of every array is the genotype (after a
+# leading device axis in a distributed run), some metrics such as case_indices have further axes.
 ExtraScores: TypeAlias = dict[str, Array]
 
 

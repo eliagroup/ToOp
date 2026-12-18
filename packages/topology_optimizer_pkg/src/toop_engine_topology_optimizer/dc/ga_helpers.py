@@ -20,7 +20,7 @@ from typing import TypeVar
 import equinox as eqx
 import jax
 from average import EWMA
-from beartype.typing import Callable, TypedDict
+from beartype.typing import Callable
 from jax import numpy as jnp
 from jaxtyping import Array, Int, PRNGKeyArray
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
@@ -29,7 +29,7 @@ from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import 
 T = TypeVar("T")
 
 
-class EmitterInfo(TypedDict):
+class EmitterInfo(eqx.Module):
     """What the scoring function reports to the emitter about one scored batch of genotypes."""
 
     n_branch_combis: Int[Array, " "]
@@ -164,9 +164,9 @@ class TrackingMixingEmitter:
             The emitter state including the batch
         """
         return EmitterState(
-            total_branch_combis=emitter_state.total_branch_combis + emitter_info["n_branch_combis"],
-            total_inj_combis=emitter_state.total_inj_combis + emitter_info["n_inj_combis"],
-            total_num_splits=emitter_state.total_num_splits + emitter_info["n_split_grids"],
+            total_branch_combis=emitter_state.total_branch_combis + emitter_info.n_branch_combis,
+            total_inj_combis=emitter_state.total_inj_combis + emitter_info.n_inj_combis,
+            total_num_splits=emitter_state.total_num_splits + emitter_info.n_split_grids,
         )
 
 

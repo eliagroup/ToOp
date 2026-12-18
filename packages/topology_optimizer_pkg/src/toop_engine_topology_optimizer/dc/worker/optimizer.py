@@ -21,7 +21,7 @@ from jaxtyping import Array, Int, PRNGKeyArray
 from toop_engine_dc_solver.jax.types import DynamicInformation, SolverConfig
 from toop_engine_dc_solver.preprocess.convert_to_jax import DynamicInformationStats
 from toop_engine_interfaces.types import MetricType
-from toop_engine_topology_optimizer.dc.ga_helpers import EmitterState, first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.initialization import (
     JaxOptimizerData,
     algo_setup,
@@ -33,6 +33,7 @@ from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import Dis
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
 )
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterState
 from toop_engine_topology_optimizer.interfaces.messages.dc_params import DCOptimizerParameters
 from toop_engine_topology_optimizer.interfaces.messages.results import (
     Metrics,

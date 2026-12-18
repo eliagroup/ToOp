@@ -44,7 +44,6 @@ from pydantic import BaseModel, Field
 from tensorboardX import SummaryWriter
 from toop_engine_interfaces.types import MetricType
 from toop_engine_topology_optimizer.dc.ga_helpers import (
-    EmitterState,
     first_device_copy,
     init_running_means,
     update_running_means,
@@ -56,6 +55,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions impor
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
 )
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterState
 from toop_engine_topology_optimizer.dc.repertoire.plotting import plot_repertoire
 from toop_engine_topology_optimizer.dc.worker.optimizer import OptimizerData, initialize_optimization, run_epoch
 from toop_engine_topology_optimizer.interfaces.messages.dc_params import (

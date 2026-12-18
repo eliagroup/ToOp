@@ -35,7 +35,7 @@ from toop_engine_dc_solver.preprocess.convert_to_jax import (
     DynamicInformationStats,
     extract_dynamic_information_stats,
 )
-from toop_engine_topology_optimizer.dc.ga_helpers import EmitterState, TrackingMixingEmitter, first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -54,6 +54,7 @@ from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import Dis
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
 )
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterState, TrackingMixingEmitter
 from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
     BatchedMEParameters,
     DescriptorDef,

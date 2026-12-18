@@ -18,18 +18,18 @@ from beartype.typing import Callable, Tuple, TypeAlias
 from jaxtyping import Array, Float, Int, PRNGKeyArray
 from pydantic import PositiveInt
 from toop_engine_dc_solver.jax.types import DynamicInformation
-from toop_engine_topology_optimizer.dc.ga_helpers import (
-    EmitterInfo,
-    EmitterState,
-    TrackingMixingEmitter,
-    init_emitter_state,
-)
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype
 from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import (
     DiscreteMapElitesRepertoire,
     ExtraScores,
     add_to_repertoire,
     init_repertoire,
+)
+from toop_engine_topology_optimizer.dc.repertoire.emitter import (
+    EmitterInfo,
+    EmitterState,
+    TrackingMixingEmitter,
+    init_emitter_state,
 )
 
 # Scores a batch of genotypes on the dynamic information of every timestep. Returns the fitness, the descriptors, the

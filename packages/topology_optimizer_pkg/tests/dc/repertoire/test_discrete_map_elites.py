@@ -20,7 +20,6 @@ from toop_engine_dc_solver.jax.topology_computations import default_topology
 from toop_engine_dc_solver.jax.types import NodalInjOptimResults, NodalInjStartOptions, StaticInformation
 from toop_engine_dc_solver.preprocess.network_data import NetworkData
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -37,6 +36,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions impor
     scoring_function,
 )
 from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites
+from toop_engine_topology_optimizer.dc.repertoire.emitter import TrackingMixingEmitter
 
 
 @pytest.mark.parametrize("cell_depth", [1, 2])

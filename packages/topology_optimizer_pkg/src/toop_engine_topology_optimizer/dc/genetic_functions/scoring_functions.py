@@ -30,7 +30,7 @@ from toop_engine_dc_solver.jax.types import (
     int_max,
 )
 from toop_engine_interfaces.types import MetricType
-from toop_engine_topology_optimizer.dc.ga_helpers import EmitterInfo, EmitterState, first_device_copy
+from toop_engine_topology_optimizer.dc.ga_helpers import first_device_copy
 from toop_engine_topology_optimizer.dc.genetic_functions.genotype import (
     Genotype,
     deduplicate_genotypes,
@@ -40,6 +40,7 @@ from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import 
     DiscreteMapElitesRepertoire,
     ExtraScores,
 )
+from toop_engine_topology_optimizer.dc.repertoire.emitter import EmitterInfo, EmitterState
 from toop_engine_topology_optimizer.interfaces.messages.results import Metrics, Topology
 
 # The list of metrics available and the function used to combine the results of two timesteps.

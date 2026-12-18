@@ -15,7 +15,6 @@ from jax import numpy as jnp
 from jax_dataclasses import replace
 from toop_engine_dc_solver.jax.inputs import load_static_information
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -33,6 +32,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions impor
     translate_topology,
 )
 from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites
+from toop_engine_topology_optimizer.dc.repertoire.emitter import TrackingMixingEmitter
 from toop_engine_topology_optimizer.interfaces.messages.results import Topology
 
 from packages.topology_optimizer_pkg.tests.dc.test_main import assert_topology

@@ -49,7 +49,7 @@ updates:
           - "*"
     cooldown:
       default-days: 10
-  - package-ecosystem: "pre-commit" # Cooldown not supported
+  - package-ecosystem: "pre-commit" # zizmor: ignore[dependabot-cooldown] cooldown not supported
     directory: "/"
     schedule:
       interval: "weekly"

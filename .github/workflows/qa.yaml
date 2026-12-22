@@ -15,7 +15,7 @@ run-name: >-
 
 # Triggered by a successful completion of the CI workflow run.
 on:
-  workflow_run:
+  workflow_run: # zizmor: ignore[dangerous-triggers] never checks out or runs code of the pull request
     workflows: ["Continuous Integration"]
     types:
       - completed
@@ -85,8 +85,10 @@ jobs:
 
             BASE_REF="main"
 
-            PR_PAYLOAD="$(gh api \
-              "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${SOURCE_OWNER}:${SOURCE_BRANCH}&base=${BASE_REF}")"
+            PR_PAYLOAD="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
+              -f state=open \
+              -f head="${SOURCE_OWNER}:${SOURCE_BRANCH}" \
+              -f base="$BASE_REF")"
             PR_COUNT="$(jq 'length' <<<"$PR_PAYLOAD")"
 
             if [ "$PR_COUNT" -ne 1 ]; then
@@ -95,6 +97,14 @@ jobs:
             fi
 
             PR_NUMBER="$(jq -r '.[0].number' <<<"$PR_PAYLOAD")"
+            PR_HEAD_SHA="$(jq -r '.[0].head.sha' <<<"$PR_PAYLOAD")"
+
+            # The pull request may have moved on since CI ran. The new head gets
+            # its own QA run, so do not report on the outdated commit.
+            if [ "$PR_HEAD_SHA" != "$SOURCE_SHA" ]; then
+              echo "::error::CI ran on ${SOURCE_SHA}, but the head of pull request #${PR_NUMBER} is ${PR_HEAD_SHA}."
+              exit 1
+            fi
 
             if [ "$SOURCE_REPOSITORY" != "$GITHUB_REPOSITORY" ]; then
               ANALYSIS_BRANCH="${SOURCE_OWNER}:${SOURCE_BRANCH}"

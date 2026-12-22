@@ -41,4 +41,8 @@ runs:
 
     - name: Install dependencies
       shell: bash
-      run: uv sync ${{ inputs.sync-args }}
+      env:
+        SYNC_ARGS: ${{ inputs.sync-args }}
+      run: |
+        read -r -a sync_args <<< "$SYNC_ARGS"
+        uv sync "${sync_args[@]}"

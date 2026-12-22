@@ -172,6 +172,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: gh-pages
+          # The bundle may leave out any content that is already in the history of
+          # gh-pages, so importing it needs the full history.
+          fetch-depth: 0
           persist-credentials: true # keeps the deploy key set up for pushing
           ssh-key: ${{ secrets.RELEASE_KEY }}
 

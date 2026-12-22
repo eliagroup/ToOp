@@ -21,11 +21,17 @@ inputs:
     description: 'Additional arguments to pass to uv sync'
     required: false
     default: '--all-groups --all-extras --frozen'
+  enable-cache:
+    description: 'Whether to use the GitHub Actions cache for uv. Set to "false" in workflows that publish'
+    required: false
+    default: 'auto'
 
 runs:
   using: 'composite'
   steps:
     - uses: ./.github/actions/install-uv
+      with:
+        enable-cache: ${{ inputs.enable-cache }}
 
     - name: Set up requested Python
       if: inputs.python-version != ''

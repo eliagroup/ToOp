@@ -13,6 +13,10 @@ inputs:
     description: "Version of uv to install"
     required: false
     default: "0.11.14"
+  enable-cache:
+    description: "Whether to use the GitHub Actions cache for uv. Set to 'false' in workflows that publish"
+    required: false
+    default: "auto"
 
 runs:
   using: "composite"
@@ -21,3 +25,4 @@ runs:
       uses: astral-sh/setup-uv@0098a7571ce5c86752e28c0868b41650866a8f4c
       with:
         version: ${{ inputs.uv-version }}
+        enable-cache: ${{ inputs.enable-cache }}

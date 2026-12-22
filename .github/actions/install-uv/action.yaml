@@ -18,6 +18,8 @@ runs:
   using: "composite"
   steps:
     - name: Install uv
-      uses: astral-sh/setup-uv@0098a7571ce5c86752e28c0868b41650866a8f4c
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
+        # Keeps downloaded wheels out of the cache; they would fill the quota.
+        prune-cache: true
         version: ${{ inputs.uv-version }}

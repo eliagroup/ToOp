@@ -29,7 +29,7 @@ jobs:
 
       - name: Install commitizen
         run: |
-          pipx install commitizen
+          pipx install commitizen==4.20.1
 
       - name: Validate PR title
         env:

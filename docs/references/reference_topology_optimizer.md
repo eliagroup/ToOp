@@ -15,8 +15,8 @@
 ::: toop_engine_topology_optimizer.ac.summary
 ::: toop_engine_topology_optimizer.ac.worker
 
-# Benchmarks
-::: toop_engine_topology_optimizer.benchmark.benchmark
+# Pipeline
+::: toop_engine_topology_optimizer.pipeline
 
 # DC Optimizer
 ::: toop_engine_topology_optimizer.dc.ga_helpers

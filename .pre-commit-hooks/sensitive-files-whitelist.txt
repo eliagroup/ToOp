@@ -90,5 +90,9 @@ packages/topology_optimizer_pkg/tests/data/oberrhein/static_information_stats.js
 packages/topology_optimizer_pkg/tests/data/oberrhein/nminus1_definition.json
 packages/topology_optimizer_pkg/tests/data/oberrhein/initial_topology/asset_topology.json
 
+# Benchmark configs of the synthetic example grid
+toop-engine-benchmark/configs/complex_grid_importer.json
+toop-engine-benchmark/configs/complex_grid_optimizer.json
+
 # Renovate
 .github/renovate.json

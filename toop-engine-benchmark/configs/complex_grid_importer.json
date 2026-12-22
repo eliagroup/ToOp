@@ -1,0 +1,19 @@
+{
+  "importer_parameters": {
+    "data_type": "cgmes",
+    "area_settings": {
+      "control_area": ["BE"],
+      "view_area": ["BE"],
+      "nminus1_area": ["BE"],
+      "cutoff_voltage": 1,
+      "dso_trafo_weight": 1.0,
+      "border_line_weight": 1.0
+    },
+    "double_limits": {"lower": 0.9, "upper": 0.9},
+    "trafo3w_leg_monitoring": "trafo3w_remove_non_lead_legs",
+    "contingency_propagation": false
+  },
+  "preprocess_parameters": {
+    "preprocess_bb_outages": true
+  }
+}

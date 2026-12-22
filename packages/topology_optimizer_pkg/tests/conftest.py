@@ -24,7 +24,6 @@ from docker import DockerClient
 from docker.models.containers import Container
 from fsspec.implementations.dirfs import DirFileSystem
 from jaxtyping import Int
-from omegaconf import DictConfig
 from pypowsybl.network import Network
 from sqlmodel import Session, select
 from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import LongRunningKafkaConsumer
@@ -392,92 +391,6 @@ def complex_grid_dc_topologies(
         optimizer_data = run_epoch(optimizer_data)
         published.extend(extract_topologies(optimizer_data))
     return optimizer_data.initial_fitness, published
-
-
-def build_dc_config(base_path: str, static_info_file: Path) -> DictConfig:
-    """
-    Builds a configuration dictionary for testing purposes.
-
-    Args:
-        base_path (str): The base directory path where results and output files will be stored.
-        static_info_file (Path): Path to the static information file to include in the configuration.
-
-    Returns
-    -------
-        DictConfig: The configuration dictionary for testing.
-    """
-    return DictConfig(
-        {
-            "task_name": "test",
-            "fixed_files": [
-                str(static_info_file),
-            ],
-            "double_precision": None,
-            "tensorboard_dir": base_path + "/results/{task_name}",
-            "stats_dir": base_path + "/results/{task_name}",
-            "summary_frequency": None,
-            "checkpoint_frequency": None,
-            "stdout": None,
-            "num_cuda_devices": 1,
-            "omp_num_threads": 1,
-            "xla_force_host_platform_device_count": None,
-            "output_json": base_path + "/results/output.json",
-            "lf_config": {"distributed": False},
-            "ga_config": {
-                "runtime_seconds": 30,
-                "me_descriptors": [{"metric": "split_subs", "num_cells": 5}],
-                "observed_metrics": ["overload_energy_artificial_limit_n_1", "split_subs"],
-            },
-        }
-    )
-
-
-@pytest.fixture(scope="session")
-def dc_config(static_information_file_complex: Path, tmp_path_factory: pytest.TempPathFactory) -> DictConfig:
-    """ToOp configuration to test the optimiser."""
-    base_path = str(tmp_path_factory.mktemp("base"))
-    return build_dc_config(base_path, static_information_file_complex)
-
-
-def build_ac_config() -> DictConfig:
-    """AC validation configuration to test the optimiser."""
-    return DictConfig(
-        {"n_processes": 1, "k_best_topos": 5, "critical_voltage_jump_percent": 5.0, "critical_va_diff_degree": 20.0}
-    )
-
-
-def build_pipeline_cfg(complex_grid_dst: Path, iteration_name: str, file_name: str) -> DictConfig:
-    """Builds a pipeline configuration dictionary for testing purposes."""
-    return DictConfig({"root_path": complex_grid_dst, "iteration_name": iteration_name, "file_name": file_name})
-
-
-@pytest.fixture(scope="session")
-def pipeline_and_configs(
-    tmp_path_factory: pytest.TempPathFactory, _grid_folder: Path
-) -> tuple[DictConfig, DictConfig, DictConfig]:
-    """Configuration for the end-to-end pipeline tests"""
-    tmp_grid_folder = tmp_path_factory.mktemp("pipeline_grid")
-    # Copy complex grid data to temporary folder
-    complex_grid_src = _grid_folder / "complex_grid"
-    complex_grid_dst = tmp_grid_folder / "complex_grid"
-    os.makedirs(complex_grid_dst, exist_ok=True)
-    shutil.copytree(str(complex_grid_src), str(complex_grid_dst), dirs_exist_ok=True)
-
-    file_name = "grid.xiidm"
-    iteration_name = ""
-    pipeline_cfg = build_pipeline_cfg(complex_grid_dst, iteration_name, file_name)
-    dc_cfg = build_dc_config(
-        str(tmp_grid_folder),
-        complex_grid_dst / Path(file_name).stem / PREPROCESSING_PATHS["static_information_file_path"],
-    )
-    ac_cfg = build_ac_config()
-    return pipeline_cfg, dc_cfg, ac_cfg
-
-
-@pytest.fixture(scope="session")
-def preprocessing_parameters() -> DictConfig:
-    """Preprocessing parameters for the end-to-end pipeline tests"""
-    return DictConfig({"action_set_clip": 2**10, "preprocess_bb_outages": True})
 
 
 @pytest.fixture

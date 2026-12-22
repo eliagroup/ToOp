@@ -19,7 +19,7 @@ MODULES: list[str] = [
     "toop_engine_topology_optimizer.dc.genetic_functions.initialization",
     "toop_engine_topology_optimizer.dc.ga_helpers",
     "toop_engine_topology_optimizer.dc.worker.optimizer",
-    "toop_engine_topology_optimizer.benchmark.benchmark_utils",
+    "toop_engine_topology_optimizer.pipeline",
     "toop_engine_topology_optimizer.ac.optimizer",
     "toop_engine_topology_optimizer.ac.scoring_functions",
     "toop_engine_topology_optimizer.ac.worker",

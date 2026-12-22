@@ -29,46 +29,49 @@ print(static_information.dynamic_information.unsplit_flow.shape)  # (timesteps, 
 
 ## The whole pipeline: import, optimize, validate
 
-The pipeline helpers take a grid file all the way to AC-validated topologies. On a laptop CPU this takes about a minute:
+The functions in `toop_engine_topology_optimizer.pipeline` take a grid file all the way to AC-validated topologies. On a
+laptop CPU this takes about a minute:
 
 ```python
 from pathlib import Path
 
-from omegaconf import DictConfig
 from toop_engine_grid_helpers.powsybl.example_grids import create_complex_grid_battery_hvdc_svc_3w_trafo
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     AreaSettings,
     CgmesImporterParameters,
     PreprocessParameters,
 )
-from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
-    get_run_dir,
-    perform_ac_analysis,
-    run_dc_optimization_stage,
-    run_preprocessing,
-)
-from toop_engine_topology_optimizer.dc.main import CLIArgs
+from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACGAParameters, ACOptimizerParameters
 from toop_engine_topology_optimizer.interfaces.messages.commons import DescriptorDef
-from toop_engine_topology_optimizer.interfaces.messages.dc_params import BatchedMEParameters, LoadflowSolverParameters
+from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
+    BatchedMEParameters,
+    DCOptimizerParameters,
+    LoadflowSolverParameters,
+)
+from toop_engine_topology_optimizer.pipeline import import_grid, search_dc, validate_ac
 
 # 1. Write a small demo grid
-grid_file = Path("data/demo/grid.xiidm")
-data_folder = grid_file.with_suffix("")
-data_folder.mkdir(parents=True, exist_ok=True)
-create_complex_grid_battery_hvdc_svc_3w_trafo().save(grid_file)
+source_dir = Path("data/demo")
+work_dir = source_dir / "work"
+source_dir.mkdir(parents=True, exist_ok=True)
+create_complex_grid_battery_hvdc_svc_3w_trafo().save(source_dir / "grid.xiidm")
 
 # 2. Import it and prepare everything the GPU needs
-importer_parameters = CgmesImporterParameters(
-    grid_model_file=grid_file,
-    data_folder=data_folder,
-    area_settings=AreaSettings(cutoff_voltage=10, control_area=[""], view_area=[""], nminus1_area=[""]),
+imported = import_grid(
+    source_dir=source_dir,
+    work_dir=work_dir,
+    importer_parameters=CgmesImporterParameters(
+        grid_model_file="grid.xiidm",
+        data_folder="grid",
+        area_settings=AreaSettings(cutoff_voltage=10, control_area=[""], view_area=[""], nminus1_area=[""]),
+    ),
+    preprocess_parameters=PreprocessParameters(),
 )
-run_preprocessing(importer_parameters, data_folder, PreprocessParameters())
 
 # 3. Search for good topologies for ten seconds
-run_dir = get_run_dir(data_folder / "optimizer_snapshot")
-dc_config = DictConfig(
-    CLIArgs(
+dc_result = search_dc(
+    work_dir,
+    DCOptimizerParameters(
         ga_config=BatchedMEParameters(
             runtime_seconds=10,
             me_descriptors=(
@@ -76,26 +79,16 @@ dc_config = DictConfig(
                 DescriptorDef(metric="disconnected_branches", num_cells=3),
             ),
         ),
-        lf_config=LoadflowSolverParameters(max_num_splits=2, max_num_disconnections=2),
-        fixed_files=(str(data_folder / "static_information.hdf5"),),
-        tensorboard_dir=str(run_dir / "tensorboard"),
-        stats_dir=str(run_dir / "stats"),
-    ).model_dump()
+        loadflow_solver_config=LoadflowSolverParameters(max_num_splits=2, max_num_disconnections=2),
+    ),
 )
-dc_config.update(
-    task_name="demo",
-    num_cuda_devices=0,  # set to 1 to run on a GPU
-    omp_num_threads=4,
-    xla_force_host_platform_device_count=None,
-    double_precision=True,
-)
-run_dc_optimization_stage(dc_config, run_dir)
 
 # 4. Check the three best topologies with a full AC contingency analysis
-ac_config = DictConfig(
-    {"n_processes": 1, "k_best_topos": 3, "critical_voltage_jump_percent": 5.0, "critical_va_diff_degree": 20.0}
-)
-print(perform_ac_analysis(data_folder, run_dir, ac_validation_cfg=ac_config))
+best_first = sorted((found.topology for found in dc_result.found), key=lambda topo: topo.metrics.fitness, reverse=True)
+ac_params = ACOptimizerParameters(ga_config=ACGAParameters(runner_processes=1))
+unsplit, scores = validate_ac(work_dir, ac_params, best_first[:3], imported.initial_loadflow)
+print(f"N-1 overload current: {unsplit.fitness:.0f} A without changes")
+print([f"{score.metrics.fitness:.0f} A" for score in scores])
 ```
 
 Most workflows start like this, by turning a raw grid file into a processed grid folder. The importer creates the backend grid snapshot, masks, loadflow parameters and topology metadata; [`load_grid`][toop_engine_dc_solver.preprocess.load_grid] then adds `static_information.hdf5`, `action_set.json`, `action_set_diffs.hdf5` and the final `nminus1_definition.json` used by the solver and optimizer.

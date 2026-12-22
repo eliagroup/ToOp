@@ -11,11 +11,14 @@ from pathlib import Path
 import pytest
 from beartype.typing import Optional
 from fsspec.implementations.dirfs import DirFileSystem
-from omegaconf import DictConfig
 from sqlmodel import Session, select
 from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
 from toop_engine_interfaces.loadflow_result_filter import BranchLoadflowResultFilter, LoadflowResultFilter
-from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
+    AreaSettings,
+    CgmesImporterParameters,
+    PreprocessParameters,
+)
 from toop_engine_topology_optimizer.ac.optimizer import (
     initialize_optimization,
     process_fast_failing_results,
@@ -24,15 +27,19 @@ from toop_engine_topology_optimizer.ac.optimizer import (
     run_remaining_epoch,
 )
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology, convert_message_topo_to_db_topo, create_session
-from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
-    prepare_importer_parameters,
-    run_preprocessing,
-    run_task_process,
-    set_environment_variables,
-)
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACGAParameters, ACOptimizerParameters
-from toop_engine_topology_optimizer.interfaces.messages.commons import FilterStrategy, Framework, GridFile, OptimizerType
-from toop_engine_topology_optimizer.interfaces.messages.dc_params import DCOptimizerParameters
+from toop_engine_topology_optimizer.interfaces.messages.commons import (
+    DescriptorDef,
+    FilterStrategy,
+    Framework,
+    GridFile,
+    OptimizerType,
+)
+from toop_engine_topology_optimizer.interfaces.messages.dc_params import (
+    BatchedMEParameters,
+    DCOptimizerParameters,
+    LoadflowSolverParameters,
+)
 from toop_engine_topology_optimizer.interfaces.messages.results import (
     Metrics,
     Strategy,
@@ -40,6 +47,7 @@ from toop_engine_topology_optimizer.interfaces.messages.results import (
     TopologyPushResult,
     TopologyRejectionResult,
 )
+from toop_engine_topology_optimizer.pipeline import import_grid, search_dc
 
 
 @pytest.fixture(scope="session")
@@ -69,15 +77,17 @@ def acceptance_grid_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     net.save(input_grid)
 
-    data_folder = base_path / input_grid.stem
-    importer_parameters = prepare_importer_parameters(input_grid, data_folder)
-    preprocessing_parameters = PreprocessParameters(action_set_clip=2**10, preprocess_bb_outages=False)
-    run_preprocessing(
-        importer_parameters=importer_parameters,
-        data_folder=data_folder,
-        preprocessing_parameters=preprocessing_parameters,
+    import_grid(
+        source_dir=base_path,
+        work_dir=base_path,
+        importer_parameters=CgmesImporterParameters(
+            grid_model_file=input_grid.name,
+            data_folder="grid",
+            area_settings=AreaSettings(cutoff_voltage=10, control_area=[""], view_area=[""], nminus1_area=[""]),
+        ),
+        preprocess_parameters=PreprocessParameters(action_set_clip=2**10, preprocess_bb_outages=False),
     )
-    return data_folder
+    return base_path / "processed" / "grid"
 
 
 @pytest.fixture(scope="session")
@@ -94,46 +104,31 @@ def dc_acceptance_result(acceptance_grid_folder: Path) -> dict:
     dict
         Serialized DC optimization results with candidate topologies.
     """
-    output_dir = acceptance_grid_folder / "dc_results"
-    dc_config = DictConfig(
-        {
-            "task_name": "test_ac_acceptance_dc",
-            "fixed_files": [str(acceptance_grid_folder / "static_information.hdf5")],
-            "double_precision": None,
-            "tensorboard_dir": str(output_dir / "tensorboard" / "{task_name}"),
-            "stats_dir": str(output_dir / "stats" / "{task_name}"),
-            "summary_frequency": None,
-            "checkpoint_frequency": None,
-            "stdout": None,
-            "num_cuda_devices": 1,
-            "omp_num_threads": 1,
-            "xla_force_host_platform_device_count": None,
-            "output_json": str(output_dir / "output.json"),
-            "lf_config": {"distributed": False},
-            "ga_config": {
-                "runtime_seconds": 5,
-                "n_worst_contingencies": 10,
-                "target_metrics": [["overload_energy_artificial_limit_n_1", 1.0]],
-                "me_descriptors": [
-                    {"metric": "split_subs", "num_cells": 5},
-                    {"metric": "switching_distance", "num_cells": 40},
-                ],
-                "observed_metrics": [
-                    "overload_energy_artificial_limit_n_1",
-                    "split_subs",
-                    "critical_branch_count_artificial_limit_n_1",
-                    "switching_distance",
-                ],
-                "cell_depth": 10,
-                "seed": 42,
-            },
-        }
+    params = DCOptimizerParameters(
+        loadflow_solver_config=LoadflowSolverParameters(distributed=False),
+        ga_config=BatchedMEParameters(
+            runtime_seconds=5,
+            n_worst_contingencies=10,
+            target_metrics=(("overload_energy_artificial_limit_n_1", 1.0),),
+            me_descriptors=(
+                DescriptorDef(metric="split_subs", num_cells=5),
+                DescriptorDef(metric="switching_distance", num_cells=40),
+            ),
+            observed_metrics=(
+                "overload_energy_artificial_limit_n_1",
+                "split_subs",
+                "critical_branch_count_artificial_limit_n_1",
+                "switching_distance",
+            ),
+            cell_depth=10,
+        ),
     )
-    set_environment_variables(dc_config)
-    result = run_task_process(dc_config)
-    assert result is not None
-    assert result["best_topos"], "DC optimization did not produce candidate topologies for AC acceptance testing."
-    return result
+    result = search_dc(acceptance_grid_folder.parent.parent, params)
+    improving = [
+        found.topology.model_dump() for found in result.found if found.topology.metrics.fitness > result.unsplit.fitness
+    ]
+    assert improving, "DC optimization did not produce candidate topologies for AC acceptance testing."
+    return {"best_topos": improving}
 
 
 @pytest.fixture

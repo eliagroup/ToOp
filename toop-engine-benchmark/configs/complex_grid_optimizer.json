@@ -1,0 +1,44 @@
+{
+  "dc_params": {
+    "loadflow_solver_config": {
+      "max_num_splits": 3,
+      "max_num_disconnections": 2,
+      "batch_size": 64
+    },
+    "ga_config": {
+      "runtime_seconds": 20,
+      "iterations_per_epoch": 10,
+      "n_worst_contingencies": 2,
+      "enable_nodal_inj_optim": true,
+      "enable_parallel_pst_group_optim": true,
+      "enable_bb_outage": true,
+      "target_metrics": [
+        ["overload_energy_artificial_limit_n_1", 1.0],
+        ["split_subs", 10.0],
+        ["disconnected_branches", 10.0]
+      ],
+      "observed_metrics": [
+        "overload_energy_artificial_limit_n_1",
+        "split_subs",
+        "switching_distance",
+        "disconnected_branches",
+        "pst_activated"
+      ],
+      "me_descriptors": [
+        {"metric": "split_subs", "num_cells": 4},
+        {"metric": "disconnected_branches", "num_cells": 3},
+        {"metric": "pst_activated", "num_cells": 3}
+      ]
+    }
+  },
+  "ac_params": {
+    "ga_config": {
+      "runner_processes": 4,
+      "worst_k_runner_processes": 4,
+      "filter_strategy": {
+        "filter_dominator_metrics_target": ["split_subs", "disconnected_branches"],
+        "filter_dominator_metrics_observed": ["switching_distance"]
+      }
+    }
+  }
+}

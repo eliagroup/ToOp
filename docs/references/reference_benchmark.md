@@ -1,3 +1,1 @@
-::: toop-engine-benchmark.benchmark_toop.main
-::: toop-engine-benchmark.assess_benchmarks.main
-::: toop_engine_topology_optimizer.benchmark.benchmark_utils
+::: toop-engine-benchmark.quality_benchmark

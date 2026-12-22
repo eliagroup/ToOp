@@ -1,67 +1,110 @@
-# Benchmark
+# Quality benchmark
 
-ToOp comes with a Python file `toop-engine-benchmark/benchmark_toop.py` to benchmark and profile it.
-The script supports:
+The quality benchmark answers two questions about a set of grids:
 
-1. Multirun to sweep across different parameter configurations
-2. Profiling of all stages (Preprocessing, Optimization, Validation)
-3. Insights into the performance of the GPU-based topology optimizer stage:
-    - Number of computed injection combinations
-    - Number of computed topologies (per epoch)
-    - Tensorboard traces to analyze the optimization in-depth
-    - Plotting cell distribution of genetic algorithm
-4. Assessment to propose the best parameter configuration using `toop-engine-benchmark/assess_benchmark.py`, including:
-    - Timing metrics across runs for each stage
-    - Best run based on metric
-    - Best parameter combination
+1. **Do strategies that improve in DC also improve in AC?** (the [DC/AC mismatch](glossary.md#dcac-mismatch))
+2. **Does the AC stage pick the best strategies first?**
 
-We use the common [hydra](https://hydra.cc/docs/intro/) library for multiruns and configuration parameter optimization.
-It uses YAML files for its configuration which can be found in `toop-engine-benchmark/config/`.
-These files pose the *default* config with which the benchmark runs.
+It runs import, DC optimization and AC validation on every grid, without Kafka. Unlike in production, *all* strategies that
+the DC stage found get a full AC N-1 analysis, including those that are worse than the unsplit grid in DC.
 
-You can run the a single benchmark with
+The run times of the stages are recorded as well, but this is not a performance benchmark: the stages run one after another in
+one process.
+
+## Run it
+
 ```bash
-uv run python -m toop-engine-benchmark.benchmark_toop
-```
-and read the results from the `benchmark_summary.json`.
-
-In most cases, you probably want to run several benchmarks with different parameters.
-
-## Multirun and parameter sweep
-
-If you aim to find the best parameter configuration for ToOp and your grid file(s), you want to run the algorithm with several combinations of parameters.
-You start a multirun by passing the multirun flag `--multirun` to hydra. At the project's root directory, we run:
-```bash
-uv run python -m toop-engine-benchmark.benchmark_toop --multirun grid=config_grid_node_breaker ga_config.runtime_seconds=10,20 ga_config.split_subs=2,5
+uv sync --all-groups --all-extras
+uv run python toop-engine-benchmark/quality_benchmark.py \
+    --grid-dir grids \
+    --importer-config toop-engine-benchmark/configs/complex_grid_importer.json \
+    --optimizer-config toop-engine-benchmark/configs/complex_grid_optimizer.json \
+    --output-dir results/first-run
 ```
 
-This will run the benchmark on the grid node breaker example using two different runtimes for the genetic algorithm and two different maximum number of split substations, in total four different combinations.
-The output directory of the benchmark is configured in `toop-engine-benchmark/configs/grid/config_grid_node_breaker.yaml` via the `output_dir` field.
+The grid folder has one subfolder per grid, with the grid file (`.zip` for CGMES, `.xiidm` or `.uct`) and the N-1 definition:
 
-## Extensibility
-
-Since ToOp requires a large number of configuration parameters that rarely require tuning but may still investigated, we decided to prioritize usability over exhaustive parameter selection.
-We restricted the configurable parameters to the subset we deem most relevant to investigate the overall performance.
-
-If you wish to investigate other parameters, you can extend the main loop of `toop-engine-benchmark/benchmark_toop.py` to support this.
-You need to perform three steps to extend the set of parameters that can be considered for hyperparameter search:
-1. Create (or extend an existing) hydra YAML file with the parameter you would like to include.
-2. Extend the main loop of the benchmark to pass the config's new parameter to its corresponding internal config (e.g. `ga_config`, `lf_config` etc.).
-3. Vary the parameter via CLI multirun (or using hydra experiment configs).
-
-For example, `ga_config` contains `mutation_repetition` which determines the number of candidates to mutate during an iteration.
-One may want to adjust this to steer the algorithm to explore more randomly.
-
-## Assessment
-
-We include an assessment script that computes a number of interesting metrics to observe the performance over time.
-These metrics could be displayed in a health dashboard of the software.
-
-When prompted with a directory of results of a multirun, the assessment script assesses the hyperparameter sweep, providing the best combination found.
-It also computes timing metrics of each stage of the pipeline.
-
-Let's imagine you have previously run a multirun.
-You can then assess it via:
-```bash
-uv run python -m toop-engine-benchmark.assess_benchmarks root=/workspaces/ToOp/data/grid_node_breaker/results/multirun save=/workspaces/ToOp/data/grid_node_breaker/results/aggregate_report.json print=true
 ```
+grids/
+├── 20260101T0030/
+│   ├── grid.zip
+│   └── input_nminus1_definition.json
+└── 20260101T0130/
+    └── ...
+```
+
+Every run needs a new output folder. If a grid fails, the error is recorded, the other grids still run, and the exit code is 1.
+
+The `complex_grid_*.json` configs belong to the example grid of the repository, which you can write with:
+
+```python
+from pathlib import Path
+
+from toop_engine_grid_helpers.powsybl.example_grids import (
+    create_complex_grid_battery_hvdc_svc_3w_trafo,
+    create_complex_grid_nminus1_definition,
+)
+from toop_engine_interfaces.nminus1_definition import save_nminus1_definition
+
+folder = Path("grids/complex_grid")
+folder.mkdir(parents=True, exist_ok=True)
+create_complex_grid_battery_hvdc_svc_3w_trafo(connect_line_out_of_service=True).save(folder / "grid.xiidm")
+save_nminus1_definition(folder / "input_nminus1_definition.json", create_complex_grid_nminus1_definition())
+```
+
+## Configuration
+
+The JSON files have the same fields as the commands that start the workers. Fields that are left out have their defaults.
+
+| File | Fields | Model |
+| --- | --- | --- |
+| `--importer-config` | `importer_parameters`, `preprocess_parameters` | `StartPreprocessingCommand` |
+| `--optimizer-config` | `dc_params`, `ac_params` | `StartOptimizationCommand` |
+
+The benchmark sets the grid file, the N-1 definition and the data folder. Other files in `importer_parameters`, such as
+`ignore_list_file`, are relative to the folder of the grid.
+
+`ac_params` has a few fields without effect here, as nothing is stopped early:
+`runtime_seconds`, `max_initial_wait_seconds` and `worst_k_contingency_processes`.
+
+## Results
+
+| File | Content |
+| --- | --- |
+| `summary.json` | The configuration, and per grid the metrics of each stage, the mismatch and the selection |
+| `strategies.csv` | One row per strategy: the epoch it was found in, all DC and AC metrics, and what it changes |
+| `selection.csv` | One row per pick of the replayed selection |
+| `mismatch.html` | Scatter plot of the DC against the AC improvement |
+| `selection.html` | Share of the best AC improvement that is reached after each pick |
+| `grids/` | The processed grids and loadflow results |
+
+### DC/AC mismatch
+
+Both axes show the improvement over the unsplit grid in the fitness that the stage uses in production, positive is better:
+
+- **DC:** the weighted sum of `target_metrics`, for example overload energy, critical branches and switching effort.
+- **AC:** the N-1 overload current in A.
+
+The units differ, so only the sign and the order can be compared, not the distance to a diagonal.
+
+| | AC worse | AC better |
+| --- | --- | --- |
+| **DC better** | `dc_better_ac_worse`: DC was too optimistic | `dc_better_ac_better`: confirmed |
+| **DC worse** | `dc_worse_ac_worse` | `dc_worse_ac_better`: missed, the DC stage never sends it |
+
+`confirmed_ratio` is the share of the strategies that improve in DC which also improve in AC. `spearman` is the rank
+correlation of the two improvements: 1 if DC and AC put the strategies in the same order. A strategy whose AC validation
+failed counts as worse in AC. A strategy can improve in AC and still be rejected, `rejection_reason` tells why.
+
+### Order of selection
+
+The benchmark replays [`select_strategy`][toop_engine_topology_optimizer.ac.select_strategy.select_strategy] until every
+strategy that improves in DC was picked. The selection is random, so it is replayed for `--selection-seeds` seeds, and with
+both values of `lower_scores_are_better`. The AC stage sets it to `True`, which prefers strategies with a *low* DC fitness,
+although a high one is better.
+
+- `median_position_of_best_ac_strategy`: at which pick the best strategy in AC comes, the median over the seeds.
+- `mean_best_share_after_picks`: how much of the best AC improvement is reached after 1, 5, 10, 20 and 50 picks.
+
+In the replay all strategies are available from the start. In production they arrive while the DC stage is running, so the
+order there also depends on the timing.

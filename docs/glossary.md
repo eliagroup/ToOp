@@ -312,6 +312,14 @@ there (*fast-failing*), before running the remaining contingencies.
 - **Code:** `n_worst_contingencies`, `worst_k_contingency_cases`, `WorstKContingencyResults`, `process_fast_failing_results`.
 - **See:** [Early stopping](topology_optimizer/ac/early_stopping.md).
 
+### DC/AC mismatch
+
+How the improvement of a strategy over the unsplit grid differs between the DC and the AC stage. A strategy is *confirmed* if
+it improves the fitness in both.
+
+- **Code:** `mismatch_metrics` (`toop-engine-benchmark/quality_benchmark.py`).
+- **See:** [Quality benchmark](benchmark.md).
+
 ## Naming conventions in code
 
 - Counts and dimensions start with `n_` (`n_branches`, `n_timesteps`), never `num_` or `_count`.

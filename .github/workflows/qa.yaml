@@ -15,7 +15,7 @@ run-name: >-
 
 # Triggered by a successful completion of the CI workflow run.
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers] never checks out or runs code of the pull request
+  workflow_run:
     workflows: ["Continuous Integration"]
     types:
       - completed

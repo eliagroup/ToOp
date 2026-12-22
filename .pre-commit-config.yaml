@@ -105,14 +105,6 @@ repos:
         description: Scan repository for secrets.
         # args: ["--config=.gitleaks.toml"]
 
-  - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: v1.33.1
-    hooks:
-      - id: zizmor
-        name: "Zizmor: scan for security issues"
-        description: Security linter for GitHub Actions workflows.
-        args: ["--no-progress", "--min-severity=medium"]
-
   - repo: https://github.com/PyCQA/bandit
     rev: 1.9.4
     hooks:

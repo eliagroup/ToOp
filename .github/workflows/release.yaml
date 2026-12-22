@@ -35,7 +35,7 @@ jobs:
       is-dev-release: ${{ steps.version.outputs.is-dev-release }}
     steps:
       - name: Check out repository code
-        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # fetch full history
           fetch-tags: true # ensure tags are fetched
@@ -45,6 +45,7 @@ jobs:
         uses: ./.github/actions/setup-python
         with:
           sync-args: '--frozen --only-group ci'
+          enable-cache: "false"
 
       - name: Get new version
         id: version
@@ -96,7 +97,7 @@ jobs:
       isDevRelease: ${{ needs.next-version.outputs.is-dev-release }}
     steps:
       - name: Check out repository code
-        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # fetch full history
           fetch-tags: true # ensure tags are fetched

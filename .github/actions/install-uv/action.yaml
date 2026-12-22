@@ -13,6 +13,10 @@ inputs:
     description: "Version of uv to install"
     required: false
     default: "0.11.14"
+  enable-cache:
+    description: "Whether to use the GitHub Actions cache for uv. Set to 'false' in workflows that publish"
+    required: false
+    default: "auto"
 
 runs:
   using: "composite"
@@ -23,3 +27,4 @@ runs:
         # Keeps downloaded wheels out of the cache; they would fill the quota.
         prune-cache: true
         version: ${{ inputs.uv-version }}
+        enable-cache: ${{ inputs.enable-cache }}

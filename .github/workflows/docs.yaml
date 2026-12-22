@@ -29,30 +29,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish-docs:
+  # Builds the docs into a local gh-pages branch. This job runs the docs tooling
+  # and its dependencies, so it must not get the deploy key or write permissions.
+  build-docs:
     runs-on: ubuntu-latest
-    environment: docs
-    # Pre-releases have no docs. A release event runs on the release tag, so the
-    # docs environment must allow deployments from v* tags as well as main.
+    # Pre-releases have no docs.
     if: >
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'release' && !github.event.release.prerelease)
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      has-changes: ${{ steps.bundle.outputs.has-changes }}
     steps:
       - name: Check out repository code
-        uses: actions/checkout@0c366fd6a839edf440554fa01a7085ccba70ac98
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # fetch full history
           fetch-tags: true # ensure tags are fetched
-          persist-credentials: true # keeps GITHUB_TOKEN set up for pushing back to remote
-          ssh-key: ${{ secrets.RELEASE_KEY }}
+          persist-credentials: false
 
       - name: Configure git profile
         uses: ./.github/actions/configure-git-profile
 
       - name: "Set up Python"
         uses: ./.github/actions/setup-python
+        with:
+          enable-cache: "false"
 
       # Staged outside the work tree because the build loop below checks out
       # each release tag, and older tags do not contain this script.
@@ -124,12 +127,67 @@ jobs:
         run: |
           uv run mike set-default latest --allow-empty
 
-      - name: Publish documentation
+      # Hands only the new gh-pages commits over to the publishing job.
+      - name: Bundle the new gh-pages commits
+        id: bundle
         run: |
-          git checkout gh-pages --force || git checkout -b gh-pages origin/gh-pages
-          git push origin gh-pages
+          set -euo pipefail
+
+          if [ -z "$(git rev-list origin/gh-pages..refs/heads/gh-pages)" ]; then
+            echo "The documentation did not change. Nothing to publish."
+            echo "has-changes=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git bundle create "$RUNNER_TEMP/gh-pages.bundle" origin/gh-pages..refs/heads/gh-pages
+          echo "has-changes=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the gh-pages bundle
+        if: steps.bundle.outputs.has-changes == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gh-pages-bundle
+          path: ${{ runner.temp }}/gh-pages.bundle
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Restore initial checkout for post-job cleanup
         if: always()
         run: |
           git checkout --force "$GITHUB_SHA"
+
+  # Pushes the built docs. This is the only job with the deploy key. It runs
+  # nothing but git, so do not add steps that install or build something.
+  publish-docs:
+    needs: build-docs
+    if: needs.build-docs.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    # A release event runs on the release tag, so the docs environment must allow
+    # deployments from v* tags as well as main.
+    environment: docs
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the gh-pages branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: gh-pages
+          # The bundle may leave out any content that is already in the history of
+          # gh-pages, so importing it needs the full history.
+          fetch-depth: 0
+          persist-credentials: true # keeps the deploy key set up for pushing
+          ssh-key: ${{ secrets.RELEASE_KEY }}
+
+      - name: Download the gh-pages bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gh-pages-bundle
+          path: ${{ runner.temp }}/gh-pages-bundle
+
+      # --ff-only refuses anything that does not extend the published branch.
+      - name: Publish documentation
+        run: |
+          set -euo pipefail
+          git fetch "$RUNNER_TEMP/gh-pages-bundle/gh-pages.bundle" refs/heads/gh-pages
+          git merge --ff-only FETCH_HEAD
+          git push origin HEAD:refs/heads/gh-pages

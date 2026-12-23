@@ -125,6 +125,18 @@ to the same outage group.
 - **Code:** `outage_group_id`, `element_outage_group_id` (loadflow results), `apply_outage_grouping`.
 - **See:** [Contingency propagation](contingency_analysis/propagation.md).
 
+### Reclosing angle / voltage angle limit
+
+The *reclosing angle* is the voltage angle difference between the two energised busbars that closing an open breaker
+connects, across the breaker itself or across the outage group behind it, e.g. the stations at both ends of an open
+line. A *voltage angle limit* bounds it per voltage band; it is a powsybl voltage angle limit between two elements on
+the busbars, reported in the limit violation table.
+
+- **Code:** `add_voltage_angle_limits`, `get_voltage_angle_limit_pairs`, ids `va_*`; `va_diff_violations`,
+  `va_diff` (loadflow results).
+- **Avoid:** "synchro check angle", "switch angle".
+- **See:** [Voltage angle limits](contingency_analysis/limit_table.md#voltage-angle-limits).
+
 ### Busbar outage
 
 The outage of a physical busbar. It propagates over closed non-breaker couplers and is then expressed as branch outages plus

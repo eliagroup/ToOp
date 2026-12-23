@@ -3103,6 +3103,40 @@ def create_complex_grid_nminus1_definition() -> Nminus1Definition:
     )
 
 
+def create_complex_grid_with_tee_point() -> Network:
+    """Create the complex grid with a three-legged branch meeting in a tee point in VL_2W_MV_HV_MV_INT.
+
+    Based on `create_complex_grid_battery_hvdc_svc_3w_trafo`. The transformer 2W_MV_HV_2 is removed with its bays, and
+    all switches of VL_2W_MV_HV_MV_INT are replaced by internal connections from L8, L9 and 2W_MV_HV_1 to the busbar
+    section VL_2W_MV_HV_MV_INT_1_1. That busbar section becomes the tee point of three legs without a breaker of
+    their own:
+
+    - L8 to VL_2W_MV_HV_MV (110 kV), breaker L82_BREAKER
+    - L9 to VL_2W_MV_HV_MV (110 kV), breaker L92_BREAKER
+    - 2W_MV_HV_1 to VL_2W_MV_HV_HV (380 kV), breaker 2W_MV_HV_11_BREAKER
+
+    The busbar section VL_2W_MV_HV_MV_INT_2_1 is left without connections.
+
+    Returns
+    -------
+    Network
+        The complex grid with the tee point, all switches closed as in the base grid.
+    """
+    net = create_complex_grid_battery_hvdc_svc_3w_trafo()
+    tee_voltage_level_id = "VL_2W_MV_HV_MV_INT"
+    pypowsybl.network.remove_feeder_bays(net, ["2W_MV_HV_2"])
+    topology = net.get_node_breaker_topology(tee_voltage_level_id)
+    net.remove_elements(topology.switches.index.tolist())
+    busbar_node = topology.nodes.index[topology.nodes.connectable_id == "VL_2W_MV_HV_MV_INT_1_1"].item()
+    leg_nodes = topology.nodes.index[topology.nodes.connectable_id.isin(["L8", "L9", "2W_MV_HV_1"])].tolist()
+    net.create_internal_connections(
+        voltage_level_id=[tee_voltage_level_id] * len(leg_nodes),
+        node1=leg_nodes,
+        node2=[busbar_node] * len(leg_nodes),
+    )
+    return net
+
+
 def create_complex_substation_layout_grid() -> Network:
     """Create a simplified complex substation-layout network using bay helpers.
 

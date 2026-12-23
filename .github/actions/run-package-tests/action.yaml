@@ -29,12 +29,14 @@ runs:
     - name: Run tests with code coverage report
       shell: bash
       run: |
-        uv run pytest -n ${{ inputs.workers }} packages/${{ inputs.package }}/tests \
+        uv run pytest -n "$WORKERS" "packages/$PACKAGE/tests" \
           --dist loadgroup \
-          --cov=packages/${{ inputs.package }}/src \
+          "--cov=packages/$PACKAGE/src" \
           --cov-config=.coveragerc \
           --cov-report term-missing 
       env:
+        PACKAGE: ${{ inputs.package }}
+        WORKERS: ${{ inputs.workers }}
         CLEANUP_RAY_AFTER_TESTS: true
         COVERAGE_FILE: coverage-data-${{ inputs.package }}
         RAY_ENABLE_UV_RUN_RUNTIME_ENV: "0"

@@ -47,6 +47,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run package tests
         uses: ./.github/actions/run-package-tests
@@ -69,6 +71,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run package tests
         uses: ./.github/actions/run-package-tests
@@ -88,6 +92,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
@@ -115,6 +121,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
@@ -141,6 +149,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: License Header Check
         uses: B1NARY-GR0UP/nwa@2d3bea97c0cf7629f2907ba52d1de5aa86de5996 # v0.8.1
@@ -156,6 +166,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
@@ -182,6 +194,8 @@ jobs:
     steps:
       - name: Check out repository code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Python and install dependencies
         uses: ./.github/actions/setup-python
@@ -201,6 +215,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # diff-cover compares the pull request with its base branch.
           fetch-depth: 0
 

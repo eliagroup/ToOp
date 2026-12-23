@@ -7,20 +7,18 @@
 
 from time import perf_counter
 
+from beartype.typing import Callable
 from toop_engine_topology_optimizer.dc_bruteforce.generator import iter_workset, take_workset_chunk
 
 
-def test_dc_bruteforce_generator_benchmark(record_property) -> None:
+def test_dc_bruteforce_generator_benchmark(record_property: Callable[[str, object], None]) -> None:
     split_action_groups = tuple(tuple(range(group_start, group_start + 8)) for group_start in range(0, 40 * 8, 8))
-    action_start_indices = tuple(group_start for group_start in range(0, 40 * 8, 8))
-    n_actions_per_sub = (8,) * 40
     chunk_size = 50_000
 
     start = perf_counter()
     chunk = take_workset_chunk(
         iter_workset(
-            action_start_indices=action_start_indices,
-            n_actions_per_sub=n_actions_per_sub,
+            split_action_groups=split_action_groups,
             max_num_splits=3,
             n_disconnectable_branches=20,
             max_num_disconnections=2,

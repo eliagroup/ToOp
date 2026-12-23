@@ -39,7 +39,6 @@ from toop_engine_grid_helpers.powsybl.loadflow_parameters import (
     get_default_security_analysis_parameters,
     get_powsybl_loadflow_parameters,
 )
-from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import get_bus_breaker_master_asset_topology
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     balance_grid,
     load_lf_params_from_fs,
@@ -79,7 +78,6 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     BaseImporterParameters,
     CgmesImporterParameters,
     Trafo3wLegMonitoring,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import (
     ImportResult,
@@ -550,7 +548,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
     Parameters
     ----------
     importer_parameters: BaseImporterParameters
-        Parameters that are required to import the data from a UCTE or CGMES file. This will utilize
+        Parameters that are required to import the data from a CGMES file. This will utilize
         powsybl and the powsybl backend to the loadflow solver
     status_update_fn: StatusUpdateFn
         A function to call to signal progress in the preprocessing pipeline. Takes a stage, an
@@ -610,30 +608,12 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
             extra_voltage_level_ids=get_input_nminus1_definition_voltage_level_ids(network, input_nminus1_definition),
         )
 
-    status_update_fn("apply_cb_list", "Applying Whitelists")
-    if importer_parameters.data_type == "ucte":
-        # TODO: move to UCTE Toolset after all PRs are merged
-        apply_preprocessing_changes_to_network(
-            network=network,
-            statistics=statistics,
-            status_update_fn=status_update_fn,
-        )
-
-        # apply black and white list
-        statistics = network_analysis.apply_cb_lists(
-            network=network,
-            statistics=statistics,
-            white_list_file=importer_parameters.white_list_file,
-            black_list_file=importer_parameters.black_list_file,
-            fs=unprocessed_gridfile_fs,
-        )
-    elif importer_parameters.data_type == "cgmes":
-        statistics = network_analysis.apply_cb_lists_cgmes(
-            statistics=statistics,
-            white_list_file=importer_parameters.white_list_file,
-            ignore_list_file=importer_parameters.ignore_list_file,
-            filesystem=unprocessed_gridfile_fs,
-        )
+    status_update_fn("apply_cb_list", "Applying the ignore list")
+    statistics = network_analysis.apply_ignore_list(
+        statistics=statistics,
+        ignore_list_file=importer_parameters.ignore_list_file,
+        filesystem=unprocessed_gridfile_fs,
+    )
 
     # Save and reload Network due to powsybl changing order during save
     grid_file_path = importer_parameters.data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]
@@ -680,10 +660,10 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
         # save new border limits
 
     status_update_fn("get_topology_model", "Creating canonical asset-topology master data")
-    topology_master_data = get_master_asset_topology_artifact(
-        network,
-        network_masks,
-        importer_parameters,
+    topology_master_data = powsybl_station_to_graph.get_node_breaker_master_asset_topology(
+        network=network,
+        network_masks=network_masks,
+        importer_parameters=importer_parameters,
     )
     fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=network_masks)
 
@@ -789,7 +769,7 @@ def import_grid_with_security_analysis(  # noqa: PLR0915
 
 
 def compute_network_masks(
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
+    importer_parameters: CgmesImporterParameters,
     processed_gridfile_fs: AbstractFileSystem,
     unprocessed_gridfile_fs: AbstractFileSystem,
     network: Network,
@@ -799,7 +779,7 @@ def compute_network_masks(
 
     Parameters
     ----------
-    importer_parameters : Union[UcteImporterParameters, CgmesImporterParameters]
+    importer_parameters : CgmesImporterParameters
         Import configuration providing the data folder and mask generation settings.
     processed_gridfile_fs : AbstractFileSystem
         Filesystem used to persist the generated masks.
@@ -929,7 +909,7 @@ def find_converging_loadflow_params(
 def get_network_masks(
     network: Network,
     slack_id: str,
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
+    importer_parameters: CgmesImporterParameters,
     statistics: PreProcessingStatistics,
     filesystem: AbstractFileSystem,
 ) -> NetworkMasks:
@@ -941,7 +921,7 @@ def get_network_masks(
         The network to create the asset topology for
     slack_id: str
         The id of the slack bus
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters]
+    importer_parameters: CgmesImporterParameters
         import parameters that include the datafolder
     statistics: PreProcessingStatistics
         preprocessing statistics to fill with information
@@ -962,67 +942,6 @@ def get_network_masks(
     )
     fill_statistics_for_network_masks(network=network, statistics=statistics, network_masks=network_masks)
     return network_masks
-
-
-def get_master_asset_topology_artifact(
-    network: Network,
-    network_masks: NetworkMasks,
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
-) -> MasterAssetTopology:
-    """Return canonical asset-topology master data for preprocessing persistence."""
-    if importer_parameters.data_type == "ucte":
-        return get_bus_breaker_master_asset_topology(
-            network=network,
-            relevant_stations=network_masks.relevant_subs,
-            topology_id=importer_parameters.grid_model_file.name,
-            grid_model_file=str(importer_parameters.grid_model_file),
-        )
-
-    if importer_parameters.data_type == "cgmes":
-        return powsybl_station_to_graph.get_node_breaker_master_asset_topology(
-            network=network,
-            network_masks=network_masks,
-            importer_parameters=importer_parameters,
-        )
-
-    raise ValueError(f"Unsupported importer data_type {importer_parameters.data_type}")
-
-
-def apply_preprocessing_changes_to_network(
-    network: Network,
-    statistics: PreProcessingStatistics,
-    status_update_fn: Optional[StatusUpdateFn] = None,
-) -> None:
-    """Apply the default changes to the network.
-
-    These changes include:
-    - removing low impedance lines
-    - removing branches across switches
-
-    Parameters
-    ----------
-    network: Network
-        The network to apply the changes to.
-        Note: This function modifies the network in place.
-    statistics: PreprocessingStatistics
-        The statistics of the preprocessing.
-        Note: This function modifies the statistics in place.
-    status_update_fn: Optional[StatusUpdateFn]
-        A function to call to signal progress in the preprocessing pipeline. Takes a stage and an
-        optional message as parameters
-
-    """
-    if status_update_fn is None:
-        status_update_fn = empty_status_update_fn
-    status_update_fn("modify_low_impedance_lines", "Converting low impedance lines to breakers")
-    low_impedance_lines = network_analysis.convert_low_impedance_lines(network, "D8")
-    statistics.import_result.n_low_impedance_lines = len(low_impedance_lines)
-    statistics.network_changes["low_impedance_lines"] = low_impedance_lines.index.to_list()
-
-    status_update_fn("modify_branches_over_switches", "Removing branches across switches")
-    branches_across_switch = network_analysis.remove_branches_across_switch(network)
-    statistics.import_result.n_branch_across_switch = len(branches_across_switch)
-    statistics.network_changes["branches_across_switch"] = branches_across_switch.index.to_list()
 
 
 def fill_statistics_for_overloads(

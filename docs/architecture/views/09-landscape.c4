@@ -60,7 +60,7 @@ views {
 
     client -> kafka.importerCommands 'StartPreprocessingCommand'
     kafka.importerCommands -> toop.importer 'picks up the job'
-    unprocessedGridStore -> toop.importer 'UCTE / CGMES / PowerFactory file'
+    unprocessedGridStore -> toop.importer 'CGMES file'
     toop.importer -> processedGrid 'normalized snapshot, masks, asset topology'
     toop.importer -> processedGrid 'PTDF, action set, contingency set'
     toop.importer -> loadflowStore 'initial AC N-1 and reference metrics'

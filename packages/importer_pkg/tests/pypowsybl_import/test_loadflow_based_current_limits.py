@@ -479,60 +479,6 @@ def test_get_all_dso_trafo_limits_no_border(limit_update_input):
     assert len(new_limits) == 0
 
 
-def test_create_new_border_limits_no_limits_set(ucte_file_with_border, ucte_importer_parameters):
-    network = pypowsybl.network.load(ucte_file_with_border)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
-    limits_before = network.get_operational_limits().copy()
-
-    ucte_importer_parameters.area_settings.border_line_factors = None
-    ucte_importer_parameters.area_settings.dso_trafo_factors = None
-    ucte_importer_parameters.area_settings.nminus1_area = ["D8", "0"]
-
-    network_masks = powsybl_masks.make_masks(
-        network=network, slack_id=lf_result.reference_bus_id, importer_parameters=ucte_importer_parameters
-    )
-    n_border_lines = network_masks.line_tso_border.sum()
-    n_border_tie_lines = network_masks.tie_line_tso_border.sum()
-    n_border_trafos = network_masks.trafo_dso_border.sum()
-
-    assert n_border_lines == 2
-    assert n_border_tie_lines == 2
-    assert n_border_trafos == 1
-    create_new_border_limits(network, network_masks, ucte_importer_parameters)
-    limits_after = network.get_operational_limits()
-    assert np.array_equal(limits_before, limits_after)
-
-
-def test_create_new_border_limits(ucte_file_with_border, ucte_importer_parameters):
-    network = pypowsybl.network.load(ucte_file_with_border)
-    lf_result, *_ = pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
-    limits_before = network.get_operational_limits().copy()
-    ucte_importer_parameters.area_settings.border_line_factors = LimitAdjustmentParameters()
-    ucte_importer_parameters.area_settings.dso_trafo_factors = LimitAdjustmentParameters()
-    ucte_importer_parameters.area_settings.nminus1_area = ["D8", "0"]
-    network_masks = powsybl_masks.make_masks(
-        network=network, slack_id=lf_result.reference_bus_id, importer_parameters=ucte_importer_parameters
-    )
-    n_cases = 2
-    pypowsybl.loadflow.run_ac(network, get_cgmes_distributed_slack_parameters())
-    branches = network.get_branches()
-    trafos = branches[branches.type == "TWO_WINDINGS_TRANSFORMER"]
-    lines = branches[branches.type == "LINE"]
-    tie_lines = branches[branches.type == "TIE_LINE"]
-    border_trafos_with_lf = trafos[network_masks.trafo_dso_border & ~trafos["i2"].isna()]
-    border_lines_with_lf = lines[network_masks.line_tso_border & ~lines["i2"].isna()]
-    border_tie_lines_with_lf = tie_lines[network_masks.tie_line_tso_border & ~tie_lines["i2"].isna()]
-    n_new_limits = n_cases * (
-        len(border_lines_with_lf) * 2
-        + len(border_tie_lines_with_lf) * 4  # For each dangling line, there are 2 tie line limits. so 4
-        + len(border_trafos_with_lf)
-    )
-    create_new_border_limits(network, network_masks, ucte_importer_parameters)
-    limits_after = network.get_operational_limits()
-
-    assert len(limits_after) == len(limits_before) + n_new_limits
-
-
 def test_create_new_border_limits_3wtrf(test_pypowsybl_cgmes_with_3w_trafo, cgmes_importer_parameters):
     network = pypowsybl.network.load(test_pypowsybl_cgmes_with_3w_trafo)
     pypowsybl.network.replace_3_windings_transformers_with_3_2_windings_transformers(network)

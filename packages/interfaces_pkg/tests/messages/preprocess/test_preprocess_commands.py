@@ -21,7 +21,6 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     ShutdownCommand,
     StartPreprocessingCommand,
     Trafo3wLegMonitoring,
-    UcteImporterParameters,
 )
 
 
@@ -88,16 +87,16 @@ def test_base_importer_parameters():
             cutoff_voltage=220,
         ),
         data_folder=Path("/some/path"),
-        data_type="ucte",
-        grid_model_file=Path("/some/grid/model.uct"),
+        data_type="cgmes",
+        grid_model_file=Path("/some/grid/model.zip"),
     )
     assert params.area_settings.control_area == ["BE", "D2"]
     assert params.area_settings.view_area == ["LU", "D4"]
     assert params.area_settings.nminus1_area == ["FR", "D8"]
     assert params.area_settings.cutoff_voltage == 220
     assert params.data_folder == Path("/some/path")
-    assert params.data_type == "ucte"
-    assert params.grid_model_file == Path("/some/grid/model.uct")
+    assert params.data_type == "cgmes"
+    assert params.grid_model_file == Path("/some/grid/model.zip")
     assert params.area_settings.dso_trafo_weight == 1.0
     assert params.area_settings.border_line_weight == 1.0
 
@@ -116,7 +115,7 @@ def test_base_importer_parameters():
                 cutoff_voltage=220,
             ),
             data_folder=Path("/some/path"),
-            grid_model_file=Path("/some/grid/model.uct"),
+            grid_model_file=Path("/some/grid/model.zip"),
             data_type="Not a valid type",
         )
 
@@ -139,8 +138,8 @@ def test_base_importer_parameters():
             border_line_factors=limit_params,
         ),
         data_folder=Path("/some/path"),
-        data_type="ucte",
-        grid_model_file=Path("/some/grid/model.uct"),
+        data_type="cgmes",
+        grid_model_file=Path("/some/grid/model.zip"),
     )
     assert params.area_settings.dso_trafo_weight == 2.0
     assert params.area_settings.border_line_weight == 2.0
@@ -149,42 +148,11 @@ def test_base_importer_parameters():
 def test_importer_parameters_reject_former_nminus1_definition_file_name() -> None:
     """A command with the former field name fails instead of silently falling back to the mask-derived definition."""
     with pytest.raises(ValidationError, match="renamed to input_nminus1_definition_file"):
-        UcteImporterParameters(
+        CgmesImporterParameters(
             data_folder=Path("/some/path"),
-            grid_model_file=Path("/some/grid/model.uct"),
+            grid_model_file=Path("/some/grid/model.zip"),
             nminus1_definition_file=Path("/some/input_nminus1_definition.json"),
         )
-
-
-def test_ucte_importer_parameters():
-    params = UcteImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/other/path"))
-    assert params.area_settings.control_area == ["D8"]
-    assert params.area_settings.view_area == ["D2", "D4", "D7", "D8"]
-    assert params.area_settings.nminus1_area == ["D2", "D4", "D7", "D8"]
-    assert params.area_settings.cutoff_voltage == 220
-    assert params.data_folder == Path("/some/path")
-    assert params.grid_model_file == Path("/some/other/path")
-    assert params.data_type == "ucte"
-
-
-def test_ucte_importer_parameters_missing_required():
-    with pytest.raises(ValidationError):
-        UcteImporterParameters(grid_model_file=Path("/some/other/path"))
-    with pytest.raises(ValidationError):
-        UcteImporterParameters(data_folder=Path("/some/path"))
-
-
-def test_ucte_importer_parameters_optional():
-    params = UcteImporterParameters(
-        data_folder=Path("/some/path"),
-        grid_model_file=Path("/some/grid/model.uct"),
-        white_list_file=Path("/some/white/list"),
-        black_list_file=Path("/some/black/list"),
-    )
-    assert params.white_list_file == Path("/some/white/list")
-    assert params.black_list_file == Path("/some/black/list")
-
-    assert params.model_dump_json() is not None
 
 
 def test_cgmes_import_parameter():
@@ -202,16 +170,16 @@ def test_cgmes_import_parameter():
 
 
 def test_importer_parameters_security_analysis_settings():
-    params = UcteImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/ucte/file.uct"))
+    params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"))
     assert params.n_contingency_worker == 8
     assert params.contingency_batch_size is None
 
     params = params.model_copy(update={"n_contingency_worker": 2, "contingency_batch_size": 100})
-    assert UcteImporterParameters.model_validate_json(params.model_dump_json()) == params
+    assert CgmesImporterParameters.model_validate_json(params.model_dump_json()) == params
 
     for invalid in ({"n_contingency_worker": 0}, {"contingency_batch_size": 0}, {"contingency_batch_size": -1}):
         with pytest.raises(ValidationError):
-            UcteImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/ucte/file.uct"), **invalid)
+            CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"), **invalid)
 
 
 def test_preprocess_parameters_ignore_removed_initial_loadflow_settings():
@@ -223,7 +191,7 @@ def test_preprocess_parameters_ignore_removed_initial_loadflow_settings():
 
 
 def test_start_preprocessing_command():
-    importer_params = UcteImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/ucte/file.uct"))
+    importer_params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip"))
     preprocess_params = PreprocessParameters(compute_branch_actions=True)
     command = StartPreprocessingCommand(
         importer_parameters=importer_params, preprocess_parameters=preprocess_params, preprocess_id="test_id"
@@ -231,6 +199,20 @@ def test_start_preprocessing_command():
     assert command.importer_parameters == importer_params
     assert command.preprocess_parameters == preprocess_params
     assert command.preprocess_id == "test_id"
+
+
+def test_start_preprocessing_command_rejects_ucte_data_type() -> None:
+    with pytest.raises(ValidationError, match="data_type"):
+        StartPreprocessingCommand.model_validate(
+            {
+                "importer_parameters": {
+                    "data_folder": "/some/path",
+                    "grid_model_file": "/some/ucte/file.uct",
+                    "data_type": "ucte",
+                },
+                "preprocess_id": "test_id",
+            }
+        )
 
 
 def test_shutdown_command():
@@ -243,8 +225,8 @@ def test_shutdown_command():
 
 def test_command_wrapper():
     start_command = StartPreprocessingCommand(
-        importer_parameters=UcteImporterParameters(
-            data_folder=Path("/some/path"), grid_model_file=Path("/some/ucte/file.uct")
+        importer_parameters=CgmesImporterParameters(
+            data_folder=Path("/some/path"), grid_model_file=Path("/some/cgmes/model.zip")
         ),
         preprocess_parameters=PreprocessParameters(),
         preprocess_id="test_id",
@@ -261,9 +243,9 @@ def test_command_wrapper():
 def test_importer_parameters_trafo3w_leg_monitoring_defaults_to_all_legs_and_round_trips(
     leg_monitoring: Trafo3wLegMonitoring,
 ) -> None:
-    params = UcteImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.uct"))
+    params = CgmesImporterParameters(data_folder=Path("/some/path"), grid_model_file=Path("/some/grid/model.zip"))
     assert params.trafo3w_leg_monitoring == Trafo3wLegMonitoring.ALL_LEGS
 
     configured = params.model_copy(update={"trafo3w_leg_monitoring": leg_monitoring})
     assert f'"trafo3w_leg_monitoring":"{leg_monitoring.value}"' in configured.model_dump_json()
-    assert UcteImporterParameters.model_validate_json(configured.model_dump_json()).trafo3w_leg_monitoring == leg_monitoring
+    assert CgmesImporterParameters.model_validate_json(configured.model_dump_json()).trafo3w_leg_monitoring == leg_monitoring

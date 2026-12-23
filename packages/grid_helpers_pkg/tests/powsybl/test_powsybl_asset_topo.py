@@ -482,8 +482,6 @@ def test_materialize_stations_from_network_state_preserves_bus_branch_bus_ids_no
     importer_parameters = CgmesImporterParameters(
         grid_model_file=Path("node_breaker_network.xiidm"),
         data_folder=Path("."),
-        white_list_file=None,
-        black_list_file=None,
         area_settings=AreaSettings(
             cutoff_voltage=110,
             control_area=[""],

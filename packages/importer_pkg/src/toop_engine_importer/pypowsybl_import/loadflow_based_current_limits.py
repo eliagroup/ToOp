@@ -14,14 +14,13 @@ Created: 2024-12-19
 
 import numpy as np
 import pandas as pd
-from beartype.typing import Literal, Union
+from beartype.typing import Literal
 from pypowsybl.network.impl.network import Network
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import sort_powsybl_element_frame_by_id
 from toop_engine_interfaces.loadflow_results import BranchSide
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     CgmesImporterParameters,
     LimitAdjustmentParameters,
-    UcteImporterParameters,
 )
 from toop_engine_interfaces.network_masks import NetworkMasks
 from toop_engine_interfaces.types import OperationalLimit
@@ -369,7 +368,7 @@ def get_all_dso_trafo_limits(
 def create_new_border_limits(
     network: Network,
     network_masks: NetworkMasks,
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters],
+    importer_parameters: CgmesImporterParameters,
 ) -> pd.DataFrame:
     """Create the new border limits for the network.
 
@@ -381,7 +380,7 @@ def create_new_border_limits(
         The network to create the limits for. The loadflow calculation needs to have happened
     network_masks: NetworkMasks
         The network masks for the network containing the trafo_dso_border-, line_tso_border- and tie_line_tso_border-mask
-    importer_parameters: Union[UcteImporterParameters, CgmesImporterParameters]
+    importer_parameters: CgmesImporterParameters
         The parameters for the creation of the limits
 
     Returns

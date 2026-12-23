@@ -13,7 +13,6 @@ import pypowsybl
 import pytest
 from jax_dataclasses import replace
 from pypowsybl.network import Network
-from qdax.utils.metrics import default_ga_metrics
 from toop_engine_dc_solver.jax.aggregate_results import get_overload_energy_n_1_matrix
 from toop_engine_dc_solver.jax.compute_batch import compute_symmetric_batch
 from toop_engine_dc_solver.jax.inputs import load_static_information, validate_static_information
@@ -21,7 +20,6 @@ from toop_engine_dc_solver.jax.topology_computations import default_topology
 from toop_engine_dc_solver.jax.types import NodalInjOptimResults, NodalInjStartOptions, StaticInformation
 from toop_engine_dc_solver.preprocess.network_data import NetworkData
 from toop_engine_interfaces.messages.preprocess.preprocess_results import DynamicInformationStats
-from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
@@ -38,6 +36,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions impor
     scoring_function,
 )
 from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites
+from toop_engine_topology_optimizer.dc.repertoire.emitter import TrackingMixingEmitter
 
 
 @pytest.mark.parametrize("cell_depth", [1, 2])
@@ -99,7 +98,6 @@ def test_discrete_mapelites(static_information_file: str, cell_depth: int) -> No
             0.5,
             batch_size,
         ),
-        metrics_function=default_ga_metrics,
         n_cells_per_dim=(20,),
         cell_depth=cell_depth,
     )
@@ -114,8 +112,10 @@ def test_discrete_mapelites(static_information_file: str, cell_depth: int) -> No
     )
 
     assert repertoire.fitnesses.shape == (20 * cell_depth,)
+    assert emitter_state.total_branch_combis.item() == batch_size
+    assert emitter_state.total_inj_combis.item() == batch_size
 
-    repertoire, emitter_state, _, rng_key = me.update(
+    repertoire, emitter_state, rng_key = me.update(
         repertoire=repertoire,
         emitter_state=emitter_state,
         random_key=rng_key,
@@ -123,6 +123,8 @@ def test_discrete_mapelites(static_information_file: str, cell_depth: int) -> No
     )
 
     assert repertoire.fitnesses.shape == (20 * cell_depth,)
+    assert emitter_state.total_branch_combis.item() == 2 * batch_size
+    assert emitter_state.total_inj_combis.item() == 2 * batch_size
 
 
 # TODO: Fix tap to reduce overload
@@ -269,7 +271,6 @@ def test_pst_optimization(
             0.5,
             batch_size=1,
         ),
-        metrics_function=default_ga_metrics,
         n_cells_per_dim=(
             10,
             10,
@@ -293,7 +294,7 @@ def test_pst_optimization(
     assert repertoire.genotypes.nodal_injections_optimized is not None
 
     for _ in range(100):
-        repertoire, emitter_state, _, rng_key = me.update(
+        repertoire, emitter_state, rng_key = me.update(
             repertoire=repertoire,
             emitter_state=emitter_state,
             random_key=rng_key,

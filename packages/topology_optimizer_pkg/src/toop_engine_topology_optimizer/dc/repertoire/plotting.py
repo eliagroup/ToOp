@@ -13,13 +13,13 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from beartype.typing import Optional
 from jax import numpy as jnp
+from jaxtyping import Array, Float
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from qdax.custom_types import Fitness
 
 
 def plot_repertoire_1d(
-    fitnesses: Fitness,
+    fitnesses: Float[Array, " repertoire_size"],
     n_cells_per_dim: tuple[int, ...],
     descriptor_metrics: tuple[str, ...],
 ) -> Figure:
@@ -27,7 +27,7 @@ def plot_repertoire_1d(
 
     Parameters
     ----------
-    fitnesses : Fitness
+    fitnesses : Float[Array, " repertoire_size"]
         The fitnesses of the repertoire
     n_cells_per_dim : tuple[int, ...]
         The number of cells per dimension
@@ -49,7 +49,7 @@ def plot_repertoire_1d(
 
 
 def plot_repertoire_2d(
-    fitnesses: Fitness,
+    fitnesses: Float[Array, " repertoire_size"],
     n_cells_per_dim: tuple[int, ...],
     descriptor_metrics: tuple[str, ...],
 ) -> Axes:
@@ -57,7 +57,7 @@ def plot_repertoire_2d(
 
     Parameters
     ----------
-    fitnesses : Fitness
+    fitnesses : Float[Array, " repertoire_size"]
         The fitnesses of the repertoire
     n_cells_per_dim : tuple[int, ...]
         The number of cells per dimension
@@ -83,7 +83,7 @@ def plot_repertoire_2d(
 
 
 def plot_repertoire(
-    fitnesses: Fitness,
+    fitnesses: Float[Array, " repertoire_size"],
     iteration: Optional[int],
     folder: Optional[str],
     n_cells_per_dim: tuple[int, ...],
@@ -94,7 +94,7 @@ def plot_repertoire(
 
     Parameters
     ----------
-    fitnesses : Fitness
+    fitnesses : Float[Array, " repertoire_size"]
         The fitnesses of the repertoire
     iteration : Optional[int]
         The current iteration number

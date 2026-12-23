@@ -9,9 +9,6 @@
 ::: toop_engine_importer.contingency_from_power_factory.power_factory_data_class
 ::: toop_engine_importer.contingency_from_power_factory.contingency_from_file
 
-## UCTE Toolset
-::: toop_engine_importer.ucte_toolset
-
 ## Importer Pypowsybl
 ::: toop_engine_importer.pypowsybl_import
 ::: toop_engine_importer.pypowsybl_import.preprocessing
@@ -19,8 +16,3 @@
 ::: toop_engine_importer.pypowsybl_import.contingency_from_file.nminus1_definition_input
 ::: toop_engine_importer.pypowsybl_import.contingency_from_file.nminus1_definition_conversion
 ::: toop_engine_importer.pypowsybl_import.network_reduction
-
-## Exporter
-::: toop_engine_importer.exporter
-::: toop_engine_importer.exporter.asset_topology_to_ucte
-::: toop_engine_importer.exporter.uct_exporter

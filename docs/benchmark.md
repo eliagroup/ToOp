@@ -78,6 +78,17 @@ The benchmark sets the grid file, the N-1 definition and the data folder. Other 
 | `mismatch.html` | Scatter plot of the DC against the AC improvement, with filters |
 | `selection.html` | Share of the best AC improvement that is reached after each pick |
 
+### Write the plots again
+
+To get the current version of the plots for an earlier run, without running any stage:
+
+```bash
+uv run python toop-engine-benchmark/quality_benchmark.py --output-dir results/first-run --replot
+```
+
+Results of older versions do not contain what the strategies change. The command adds it to `strategies.csv` and keeps the
+original as `strategies_before_replot.csv`. This needs the processed grids in `grids/`, so do it before `--clean-up`.
+
 ### Disk space
 
 The processed grid and the loadflow results of a grid are removed as soon as its metrics are computed, also if the grid

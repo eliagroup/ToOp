@@ -271,3 +271,79 @@ def test_run_cli_keeps_foreign_files_when_cleaning_up(benchmark: ModuleType, tmp
     benchmark.run_cli(["--clean-up", "--output-dir", str(tmp_path)])
 
     assert [path.name for path in grid.iterdir()] == ["grid.zip"]
+
+
+@pytest.fixture
+def old_run(
+    benchmark: ModuleType,
+    results: tuple[DCSearchResult, list[ACScore]],
+    names: object,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Path, pd.DataFrame]:
+    """The output folder of a run from before the changes were described, and the strategies of a current run."""
+    dc, scores = results
+    dc.found[0] = replace(
+        dc.found[0],
+        topology=dc.found[0].topology.model_copy(update={"actions": [1, 3], "disconnections": [1], "pst_setpoints": [5, 1]}),
+    )
+    scores[0] = replace(scores[0], metrics=Metrics(fitness=90.0, extra_scores={"switching_distance": 7}))
+    current = benchmark.strategy_table("20260101", dc, AC_UNSPLIT_FITNESS, scores, names)
+    selection = benchmark.selection_table("20260101", dc, scores, current, ACGAParameters(), seeds=1)
+    old_columns = [name for name in current if name != "ac_unsplit_fitness" and name not in benchmark.CHANGE_COLUMNS]
+    current[old_columns].to_csv(tmp_path / "strategies.csv", index=False)
+    selection.to_csv(tmp_path / "selection.csv", index=False)
+    grid = {"grid": "20260101", "stages": {"ac_validation": {"unsplit_fitness": AC_UNSPLIT_FITNESS}}}
+    (tmp_path / "summary.json").write_text(json.dumps({"grids": [{"grid": "broken", "error": "failed"}, grid]}))
+    (tmp_path / "grids" / "20260101" / "processed").mkdir(parents=True)
+    monkeypatch.setattr(benchmark, "load_element_names", lambda _work_dir: names)
+    return tmp_path, current
+
+
+def test_run_cli_adds_changes_to_old_results_when_replotting(
+    benchmark: ModuleType, old_run: tuple[Path, pd.DataFrame]
+) -> None:
+    output_dir, current = old_run
+    before = (output_dir / "strategies.csv").read_bytes()
+
+    assert benchmark.run_cli(["--replot", "--output-dir", str(output_dir)]) == 0
+
+    replotted = pd.read_csv(output_dir / "strategies.csv", dtype={"grid": str})
+    current.to_csv(output_dir / "expected.csv", index=False)
+    expected = pd.read_csv(output_dir / "expected.csv", dtype={"grid": str})
+    pd.testing.assert_frame_equal(replotted, expected, check_like=True)
+    assert (output_dir / "strategies_before_replot.csv").read_bytes() == before
+    mismatch = (output_dir / "mismatch.html").read_text()
+    assert "Station 3 (380 kV)" in mismatch
+    assert "Rejected in AC: no" in mismatch
+    assert (output_dir / "selection.html").exists()
+
+
+def test_run_cli_replots_without_grid_files_when_changes_are_known(
+    benchmark: ModuleType, old_run: tuple[Path, pd.DataFrame]
+) -> None:
+    output_dir, _ = old_run
+    benchmark.run_cli(["--replot", "--output-dir", str(output_dir)])
+    benchmark.run_cli(["--clean-up", "--output-dir", str(output_dir)])
+    (output_dir / "strategies_before_replot.csv").unlink()
+    (output_dir / "mismatch.html").unlink()
+    strategies = (output_dir / "strategies.csv").read_bytes()
+
+    benchmark.run_cli(["--replot", "--output-dir", str(output_dir)])
+
+    assert (output_dir / "mismatch.html").exists()
+    assert (output_dir / "strategies.csv").read_bytes() == strategies
+    assert not (output_dir / "strategies_before_replot.csv").exists()
+
+
+def test_run_cli_changes_nothing_when_replotting_old_results_without_grid_files(
+    benchmark: ModuleType, old_run: tuple[Path, pd.DataFrame]
+) -> None:
+    output_dir, _ = old_run
+    benchmark.run_cli(["--clean-up", "--output-dir", str(output_dir)])
+    before = {path.name: path.read_bytes() for path in output_dir.iterdir()}
+
+    with pytest.raises(SystemExit, match="20260101"):
+        benchmark.run_cli(["--replot", "--output-dir", str(output_dir)])
+
+    assert {path.name: path.read_bytes() for path in output_dir.iterdir()} == before

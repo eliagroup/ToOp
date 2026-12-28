@@ -175,6 +175,47 @@ def load_element_names(work_dir: Path) -> ElementNames:
     )
 
 
+CHANGE_COLUMNS = (
+    "n_split_substations",
+    "n_disconnections",
+    "n_changed_psts",
+    "pst_tap_steps",
+    "n_switches_operated",
+    "split_substations",
+    "disconnected_branches",
+    "changed_psts",
+)
+
+
+def describe_changes(strategy: dict[str, Any], names: ElementNames) -> dict[str, Any]:
+    """Name and count what a strategy changes, as the CHANGE_COLUMNS of its row in the strategy table."""
+    actions, disconnections, setpoints = (
+        json.loads(strategy[column]) for column in ("actions", "disconnections", "pst_setpoints")
+    )
+    tap_changes = [
+        (name, start, tap)
+        for name, start, tap in zip(names.psts, names.starting_taps, setpoints or names.starting_taps, strict=True)
+        if tap != start
+    ]
+    # The AC stage counts the switches it operates in the grid, and leaves the metric out without any action
+    switches = strategy.get("ac_switching_distance", np.nan)
+    if pd.isna(switches) and strategy["rejection_reason"] != "error":
+        switches = 0
+    listed = {
+        "split_substations": [names.substations[action] for action in actions],
+        "disconnected_branches": [names.disconnectable_branches[index] for index in disconnections],
+        "changed_psts": [f"{name}: tap {start} to {tap}" for name, start, tap in tap_changes],
+    }
+    return {
+        "n_split_substations": len(actions),
+        "n_disconnections": len(disconnections),
+        "n_changed_psts": len(tap_changes),
+        "pst_tap_steps": sum(abs(tap - start) for _, start, tap in tap_changes),
+        "n_switches_operated": switches,
+        **{column: json.dumps(values, ensure_ascii=False) for column, values in listed.items()},
+    }
+
+
 def strategy_table(
     grid: str, dc: DCSearchResult, ac_unsplit_fitness: float, scores: list[ACScore], names: ElementNames
 ) -> pd.DataFrame:
@@ -183,16 +224,8 @@ def strategy_table(
     def row(strategy_id: int, found: FoundTopology, score: ACScore) -> dict[str, Any]:
         topology, reason = found.topology, score.rejection_reason
         # A failed validation has a placeholder fitness, which must not end up in the plot
-        failed = reason is not None and reason.criterion == "error"
-        ac_fitness = np.nan if failed else score.metrics.fitness
-        tap_changes = [
-            (name, start, tap)
-            for name, start, tap in zip(
-                names.psts, names.starting_taps, topology.pst_setpoints or names.starting_taps, strict=True
-            )
-            if tap != start
-        ]
-        return {
+        ac_fitness = np.nan if reason is not None and reason.criterion == "error" else score.metrics.fitness
+        strategy = {
             "grid": grid,
             "strategy_id": strategy_id,
             "epoch": found.epoch,
@@ -203,25 +236,13 @@ def strategy_table(
             "dc_improvement": topology.metrics.fitness - dc.unsplit.fitness,
             "ac_improvement": ac_unsplit_fitness - ac_fitness,
             "rejection_reason": None if reason is None else reason.criterion,
-            "n_split_substations": len(topology.actions),
-            "n_disconnections": len(topology.disconnections),
-            "n_changed_psts": len(tap_changes),
-            "pst_tap_steps": sum(abs(tap - start) for _, start, tap in tap_changes),
-            # The AC stage counts the switches it operates in the grid, and leaves the metric out without any action
-            "n_switches_operated": np.nan if failed else score.metrics.extra_scores.get("switching_distance", 0),
-            "split_substations": json.dumps([names.substations[action] for action in topology.actions], ensure_ascii=False),
-            "disconnected_branches": json.dumps(
-                [names.disconnectable_branches[index] for index in topology.disconnections], ensure_ascii=False
-            ),
-            "changed_psts": json.dumps(
-                [f"{name}: tap {start} to {tap}" for name, start, tap in tap_changes], ensure_ascii=False
-            ),
             "actions": json.dumps(topology.actions),
             "disconnections": json.dumps(topology.disconnections),
             "pst_setpoints": json.dumps(topology.pst_setpoints),
             **{f"dc_{name}": value for name, value in topology.metrics.extra_scores.items()},
             **{f"ac_{name}": value for name, value in score.metrics.extra_scores.items()},
         }
+        return strategy | describe_changes(strategy, names)
 
     return pd.DataFrame([row(index, *pair) for index, pair in enumerate(zip(dc.found, scores, strict=True))])
 
@@ -526,6 +547,47 @@ def plot_selection(selection: pd.DataFrame) -> go.Figure:
     )
 
 
+def write_plots(output_dir: Path, strategies: pd.DataFrame, selection: pd.DataFrame) -> None:
+    """Write mismatch.html and selection.html."""
+    filters = Path(__file__).with_name("mismatch_filters.js").read_text()
+    plot_mismatch(strategies).write_html(output_dir / "mismatch.html", post_script=filters)
+    plot_selection(selection).write_html(output_dir / "selection.html")
+
+
+def replot(output_dir: Path) -> None:
+    """Write the plots of an earlier run again, without running any stage.
+
+    The results of older versions do not describe what the strategies change. This is added to strategies.csv, which needs
+    the processed grids of the run, and the original file is kept as strategies_before_replot.csv.
+
+    Parameters
+    ----------
+    output_dir : Path
+        The output folder of the run.
+    """
+    # Only empty cells are missing values, as the setpoints are "null" if the PSTs were not optimized
+    strategies = pd.read_csv(output_dir / "strategies.csv", dtype={"grid": str}, keep_default_na=False, na_values=[""])
+    selection = pd.read_csv(output_dir / "selection.csv", dtype={"grid": str})
+    strategies["rejection_reason"] = strategies["rejection_reason"].astype(object).where(lambda column: column.notna(), None)
+    if not set(CHANGE_COLUMNS) <= set(strategies.columns):
+        grids = strategies["grid"].unique()
+        missing = [grid for grid in grids if not (output_dir / "grids" / grid / "processed").exists()]
+        if missing:
+            raise SystemExit(f"The processed grids of {', '.join(missing)} are needed, but were removed from {output_dir}")
+        summary = json.loads((output_dir / "summary.json").read_text())
+        unsplit_fitness = {
+            grid["grid"]: grid["stages"]["ac_validation"]["unsplit_fitness"] for grid in summary["grids"] if "stages" in grid
+        }
+        names = {grid: load_element_names(output_dir / "grids" / grid) for grid in grids}
+        strategies["ac_unsplit_fitness"] = strategies["grid"].map(unsplit_fitness)
+        changes = [describe_changes(strategy, names[strategy["grid"]]) for strategy in strategies.to_dict("records")]
+        strategies = strategies.join(pd.DataFrame(changes))
+        (output_dir / "strategies.csv").rename(output_dir / "strategies_before_replot.csv")
+        strategies.to_csv(output_dir / "strategies.csv", index=False)
+    write_plots(output_dir, strategies, selection)
+    logger.info("Wrote the plots", folder=str(output_dir))
+
+
 def main(
     grid_dir: Path,
     importer_config: Path,
@@ -537,7 +599,9 @@ def main(
 ) -> int:
     """Benchmark all grids of a folder.
 
-    To only remove the processed grids and loadflow results of an earlier run, use: --clean-up --output-dir PATH
+    Two other commands work on the results of an earlier run:
+    --replot --output-dir PATH writes the plots again.
+    --clean-up --output-dir PATH removes the processed grids and loadflow results.
 
     Parameters
     ----------
@@ -594,18 +658,16 @@ def main(
             all_strategies, all_selections = pd.concat(strategies), pd.concat(selections)
             all_strategies.to_csv(output_dir / "strategies.csv", index=False)
             all_selections.to_csv(output_dir / "selection.csv", index=False)
-            plot_mismatch(all_strategies).write_html(
-                output_dir / "mismatch.html", post_script=Path(__file__).with_name("mismatch_filters.js").read_text()
-            )
-            plot_selection(all_selections).write_html(output_dir / "selection.html")
+            write_plots(output_dir, all_strategies, all_selections)
     return int(any(summary["error"] for summary in summaries))
 
 
 def run_cli(args: list[str]) -> int:
-    """Run the benchmark, or only clean up after an earlier run if --clean-up is given."""
-    if "--clean-up" in args:
-        tyro.cli(remove_grid_files, args=[arg for arg in args if arg != "--clean-up"])
-        return 0
+    """Run the benchmark, or with --replot or --clean-up only work on the results of an earlier run."""
+    for flag, command in (("--replot", replot), ("--clean-up", remove_grid_files)):
+        if flag in args:
+            tyro.cli(command, args=[arg for arg in args if arg != flag])
+            return 0
     return tyro.cli(main, args=args)
 
 

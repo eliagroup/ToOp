@@ -8,10 +8,12 @@
 """Unit tests of the evaluation in the quality benchmark, on hand-made strategies."""
 
 import importlib.util
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
 import pandas as pd
+import plotly.graph_objects as go
 import pytest
 from toop_engine_topology_optimizer.ac.scoring_functions import INF_FITNESS
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACGAParameters
@@ -108,3 +110,69 @@ def test_selection_metrics_reports_position_and_reached_share_when_best_is_picke
     assert metrics["lower_scores_are_better"]["median_position_of_best_ac_strategy"] == 3
     assert metrics["higher_scores_are_better"]["median_position_of_best_ac_strategy"] == 1
     assert metrics["higher_scores_are_better"]["mean_best_share_after_picks"][1] == 1.0
+
+
+@pytest.fixture
+def run_benchmark(benchmark: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+    """Run the benchmark on a good and a failing grid, with stages that only write the files of a work directory."""
+    for name in ("bad", "good"):
+        (tmp_path / "input" / name).mkdir(parents=True)
+
+    def fake_run_grid(grid: Path, work_dir: Path, *_args: object, **_kwargs: object) -> tuple:
+        for file in ("processed/grid/static_information.hdf5", "loadflows/initial/branch_results.parquet"):
+            (work_dir / file).parent.mkdir(parents=True)
+            (work_dir / file).write_text("large")
+        if grid.name == "bad":
+            raise ValueError("broken")
+        strategies = pd.DataFrame({"grid": [grid.name], "strategy_id": [0]})
+        return {"grid": grid.name, "error": None}, strategies, strategies
+
+    monkeypatch.setattr(benchmark, "run_grid", fake_run_grid)
+    for plot in ("plot_mismatch", "plot_selection"):
+        monkeypatch.setattr(benchmark, plot, lambda _table: go.Figure())
+
+    def run(**options: object) -> Path:
+        configs = Path(benchmark.__file__).parent / "configs"
+        exit_code = benchmark.main(
+            output_dir=tmp_path / "results",
+            grid_dir=tmp_path / "input",
+            importer_config=configs / "complex_grid_importer.json",
+            optimizer_config=configs / "complex_grid_optimizer.json",
+            **options,
+        )
+        assert exit_code == 1  # one grid is broken
+        return tmp_path / "results"
+
+    return run
+
+
+RESULT_FILES = {"summary.json", "strategies.csv", "selection.csv", "mismatch.html", "selection.html"}
+
+
+def test_main_keeps_only_result_files_when_grids_succeed_or_fail(run_benchmark: Callable[..., Path]) -> None:
+    results = run_benchmark()
+
+    assert {path.name for path in results.iterdir()} == RESULT_FILES
+
+
+def test_run_cli_removes_kept_grid_files_when_cleaning_up_after_a_run(
+    benchmark: ModuleType, run_benchmark: Callable[..., Path]
+) -> None:
+    results = run_benchmark(keep_grid_files=True)
+    assert (results / "grids/good/processed/grid/static_information.hdf5").exists()
+    assert (results / "grids/bad/loadflows/initial/branch_results.parquet").exists()
+    contents = {name: (results / name).read_bytes() for name in RESULT_FILES}
+
+    assert benchmark.run_cli(["--output-dir", str(results), "--clean-up"]) == 0
+
+    assert {path.name: path.read_bytes() for path in results.iterdir()} == contents
+
+
+def test_run_cli_keeps_foreign_files_when_cleaning_up(benchmark: ModuleType, tmp_path: Path) -> None:
+    grid = tmp_path / "grids" / "grid"
+    (grid / "processed").mkdir(parents=True)
+    (grid / "grid.zip").write_text("an input grid")
+
+    benchmark.run_cli(["--clean-up", "--output-dir", str(tmp_path)])
+
+    assert [path.name for path in grid.iterdir()] == ["grid.zip"]

@@ -94,6 +94,22 @@ def test_search_dc_finds_improvement_when_busbar_outages_are_imported(
     assert best.extra_scores[overload] < result.unsplit.extra_scores[overload]
 
 
+def test_search_dc_stops_after_max_epochs_when_runtime_is_left(
+    imported_grid: tuple[Path, PreprocessingSuccessResult],
+) -> None:
+    params = DCOptimizerParameters(
+        loadflow_solver_config=LoadflowSolverParameters(distributed=False),
+        ga_config=BatchedMEParameters(
+            runtime_seconds=300,
+            iterations_per_epoch=1,
+            n_worst_contingencies=2,
+            me_descriptors=(DescriptorDef(metric="split_subs", num_cells=5),),
+        ),
+    )
+
+    assert search_dc(imported_grid[0], params, max_epochs=2).n_epochs == 2
+
+
 def test_validate_ac_scores_every_topology_in_order_when_there_are_more_than_one_chunk(
     imported_grid: tuple[Path, PreprocessingSuccessResult],
 ) -> None:

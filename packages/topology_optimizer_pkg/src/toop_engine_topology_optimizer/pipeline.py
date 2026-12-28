@@ -138,7 +138,7 @@ def import_grid(
     return result
 
 
-def search_dc(work_dir: Path, params: DCOptimizerParameters) -> DCSearchResult:
+def search_dc(work_dir: Path, params: DCOptimizerParameters, max_epochs: int | None = None) -> DCSearchResult:
     """Run the DC optimization on an imported grid and collect the repertoire after every epoch.
 
     The DC worker only publishes topologies that improve on the unsplit grid. This returns the worse ones as well, which
@@ -150,6 +150,8 @@ def search_dc(work_dir: Path, params: DCOptimizerParameters) -> DCSearchResult:
         The work directory that import_grid was called with.
     params : DCOptimizerParameters
         The parameters of the DC optimizer.
+    max_epochs : int | None
+        Stop after this many epochs, even if the runtime in the parameters is not used up. If None, only the runtime counts.
 
     Returns
     -------
@@ -167,7 +169,7 @@ def search_dc(work_dir: Path, params: DCOptimizerParameters) -> DCSearchResult:
     found: list[FoundTopology] = []
     epoch = 0
     start = time.perf_counter()
-    while epoch == 0 or time.perf_counter() - start < params.ga_config.runtime_seconds:
+    while epoch == 0 or (epoch != max_epochs and time.perf_counter() - start < params.ga_config.runtime_seconds):
         epoch += 1
         optimizer_data = run_epoch(optimizer_data)
         # extract_topologies returns what is better than the initial fitness and remembers it in sent_topologies

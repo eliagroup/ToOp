@@ -33,7 +33,8 @@ grids/
     └── ...
 ```
 
-Every run needs a new output folder. If a grid fails, the error is recorded, the other grids still run, and the exit code is 1.
+The DC optimization stops after `--max-epochs` epochs (20 by default), or after `runtime_seconds` of the configuration if
+that comes first. Every run needs a new output folder. If a grid fails, the error is recorded, the other grids still run, and the exit code is 1.
 
 The `complex_grid_*.json` configs belong to the example grid of the repository, which you can write with:
 
@@ -76,7 +77,21 @@ The benchmark sets the grid file, the N-1 definition and the data folder. Other 
 | `selection.csv` | One row per pick of the replayed selection |
 | `mismatch.html` | Scatter plot of the DC against the AC improvement |
 | `selection.html` | Share of the best AC improvement that is reached after each pick |
-| `grids/` | The processed grids and loadflow results |
+
+### Disk space
+
+The processed grid and the loadflow results of a grid are removed as soon as its metrics are computed, also if the grid
+failed. Only one grid at a time takes up space. The log shows how much was freed and how much is left. To inspect these
+files, keep them in `grids/` with `--keep-grid-files`. Remove them later, or after an interrupted run, with:
+
+```bash
+uv run python toop-engine-benchmark/quality_benchmark.py --output-dir results/first-run --clean-up
+```
+
+This only removes the files in `grids/` that the benchmark created. The five result files stay.
+
+Loading a grid also needs space in the temporary folder, usually `/tmp`. If that is a different, smaller disk, set `TMPDIR`
+to a folder with more space.
 
 ### DC/AC mismatch
 

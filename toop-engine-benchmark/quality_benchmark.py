@@ -17,6 +17,7 @@ Usage:
 """
 
 import json
+import shutil
 import sys
 import time
 from collections import Counter
@@ -246,8 +247,38 @@ def selection_table(
     return table
 
 
+def remove_grid_files(output_dir: Path) -> None:
+    """Remove the processed grids and loadflow results of a run, which are not needed once the metrics are computed.
+
+    Only removes the folders that import_grid creates, so other files in the output folder are safe.
+
+    Parameters
+    ----------
+    output_dir : Path
+        The output folder of the run.
+    """
+    grids_dir = output_dir / "grids"
+    free_before = shutil.disk_usage(output_dir).free
+    for work_dir in sorted(grids_dir.glob("*/")):
+        for name in ("processed", "loadflows"):
+            shutil.rmtree(work_dir / name, ignore_errors=True)
+            if (work_dir / name).exists():
+                logger.warning("Could not remove all grid files", folder=str(work_dir / name))
+        if not any(work_dir.iterdir()):
+            work_dir.rmdir()
+    if grids_dir.exists() and not any(grids_dir.iterdir()):
+        grids_dir.rmdir()
+    free = shutil.disk_usage(output_dir).free
+    logger.info("Removed grid files", freed_gb=round((free - free_before) / 1e9, 2), free_gb=round(free / 1e9, 2))
+
+
 def run_grid(
-    grid: Path, work_dir: Path, importer_config: ImporterConfig, optimizer_config: OptimizerConfig, seeds: int
+    grid: Path,
+    work_dir: Path,
+    importer_config: ImporterConfig,
+    optimizer_config: OptimizerConfig,
+    seeds: int,
+    max_epochs: int,
 ) -> tuple[dict[str, Any], pd.DataFrame, pd.DataFrame]:
     """Run all stages on one grid. Returns its summary, the strategies and the selection replays."""
     jax.clear_caches()
@@ -256,7 +287,7 @@ def run_grid(
         grid, work_dir, importer_parameters_for(grid, importer_config), importer_config.preprocess_parameters
     )
     times.append(time.perf_counter())
-    dc = search_dc(work_dir, optimizer_config.dc_params)
+    dc = search_dc(work_dir, optimizer_config.dc_params, max_epochs)
     times.append(time.perf_counter())
     ac_unsplit, scores = validate_ac(
         work_dir, optimizer_config.ac_params, [found.topology for found in dc.found], imported.initial_loadflow
@@ -352,8 +383,18 @@ def plot_selection(selection: pd.DataFrame) -> go.Figure:
     return _style(figure, "How early the AC stage picks the best strategies").update_layout(hovermode="x unified")
 
 
-def main(grid_dir: Path, importer_config: Path, optimizer_config: Path, output_dir: Path, selection_seeds: int = 20) -> int:
+def main(
+    grid_dir: Path,
+    importer_config: Path,
+    optimizer_config: Path,
+    output_dir: Path,
+    selection_seeds: int = 20,
+    max_epochs: int = 20,
+    keep_grid_files: bool = False,
+) -> int:
     """Benchmark all grids of a folder.
+
+    To only remove the processed grids and loadflow results of an earlier run, use: --clean-up --output-dir PATH
 
     Parameters
     ----------
@@ -367,6 +408,10 @@ def main(grid_dir: Path, importer_config: Path, optimizer_config: Path, output_d
         Folder for the results. It must not hold the results of another run.
     selection_seeds : int
         How many times to replay the selection of strategies for the AC validation.
+    max_epochs : int
+        Stop the DC optimization after this many epochs, or after its runtime_seconds if that comes first.
+    keep_grid_files : bool
+        Keep the processed grids and loadflow results, which are otherwise removed after each grid.
 
     Returns
     -------
@@ -389,13 +434,15 @@ def main(grid_dir: Path, importer_config: Path, optimizer_config: Path, output_d
         logger.info("Benchmarking grid", grid=grid.name)
         try:
             summary, grid_strategies, grid_selection = run_grid(
-                grid, output_dir / "grids" / grid.name, importer, optimizer, selection_seeds
+                grid, output_dir / "grids" / grid.name, importer, optimizer, selection_seeds, max_epochs
             )
             strategies.append(grid_strategies)
             selections.append(grid_selection)
         except Exception as error:
             logger.exception("Grid failed", grid=grid.name)
             summary = {"grid": grid.name, "error": f"{type(error).__name__}: {error}"}
+        if not keep_grid_files:
+            remove_grid_files(output_dir)
         summaries.append(summary)
         # Written after every grid, so that an interrupted run keeps its results
         config = {"importer": json.loads(importer_config.read_text()), "optimizer": json.loads(optimizer_config.read_text())}
@@ -409,5 +456,13 @@ def main(grid_dir: Path, importer_config: Path, optimizer_config: Path, output_d
     return int(any(summary["error"] for summary in summaries))
 
 
+def run_cli(args: list[str]) -> int:
+    """Run the benchmark, or only clean up after an earlier run if --clean-up is given."""
+    if "--clean-up" in args:
+        tyro.cli(remove_grid_files, args=[arg for arg in args if arg != "--clean-up"])
+        return 0
+    return tyro.cli(main, args=args)
+
+
 if __name__ == "__main__":
-    sys.exit(tyro.cli(main))
+    sys.exit(run_cli(sys.argv[1:]))

@@ -73,9 +73,9 @@ The benchmark sets the grid file, the N-1 definition and the data folder. Other 
 | File | Content |
 | --- | --- |
 | `summary.json` | The configuration, and per grid the metrics of each stage, the mismatch and the selection |
-| `strategies.csv` | One row per strategy: the epoch it was found in, all DC and AC metrics, and what it changes |
+| `strategies.csv` | One row per strategy: the epoch it was found in, all DC and AC metrics, and the names and number of the elements it changes |
 | `selection.csv` | One row per pick of the replayed selection |
-| `mismatch.html` | Scatter plot of the DC against the AC improvement |
+| `mismatch.html` | Scatter plot of the DC against the AC improvement, with filters |
 | `selection.html` | Share of the best AC improvement that is reached after each pick |
 
 ### Disk space
@@ -110,6 +110,24 @@ The units differ, so only the sign and the order can be compared, not the distan
 `confirmed_ratio` is the share of the strategies that improve in DC which also improve in AC. `spearman` is the rank
 correlation of the two improvements: 1 if DC and AC put the strategies in the same order. A strategy whose AC validation
 failed counts as worse in AC. A strategy can improve in AC and still be rejected, `rejection_reason` tells why.
+
+#### Filter the strategies
+
+The sliders in `mismatch.html` set a maximum for what a strategy changes. They apply together and to all grids. The line
+above each panel counts the strategies that are left, and how many of them are confirmed.
+
+| Filter | Column in `strategies.csv` | Meaning |
+| --- | --- | --- |
+| Split substations | `n_split_substations` | Substations that are reconfigured |
+| Disconnections | `n_disconnections` | Branches that are disconnected |
+| Changed PSTs | `n_changed_psts` | PSTs with another tap than in the unsplit grid |
+| PST tap steps | `pst_tap_steps` | Sum of the tap changes over all PSTs |
+| Switching distance | `dc_switching_distance` | Electrical [switching distance](glossary.md#switching-distance) that the DC stage optimizes. Only if it is in `observed_metrics` |
+| Switches operated | `n_switches_operated` | Breakers and disconnectors that change in a node-breaker grid to split the substations, without the disconnections |
+
+Hover over a strategy to see the names of the substations, branches and PSTs it changes, and the AC N-1 overload current
+before and after. A strategy whose AC validation failed is not plotted, but counted above the panel. It has no number of
+switches operated, so it is left out as soon as that filter is used.
 
 ### Order of selection
 

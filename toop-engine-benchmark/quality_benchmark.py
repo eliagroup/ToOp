@@ -16,11 +16,13 @@ Usage:
       --optimizer-config toop-engine-benchmark/configs/complex_grid_optimizer.json
 """
 
+import html
 import json
 import shutil
 import sys
 import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +32,11 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import polars as pl
+import pypowsybl
 import structlog
 import tyro
 from fsspec.implementations.dirfs import DirFileSystem
+from plotly.subplots import make_subplots
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.loadflow_result_helpers_polars import load_loadflow_results_polars
@@ -44,6 +48,7 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
 )
 from toop_engine_interfaces.messages.preprocess.preprocess_results import PreprocessingSuccessResult
 from toop_engine_interfaces.nminus1_definition import load_nminus1_definition
+from toop_engine_interfaces.stored_action_set import GridElement, load_action_set
 from toop_engine_topology_optimizer.ac.evolution_functions import default_scorer
 from toop_engine_topology_optimizer.ac.select_strategy import select_strategy
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
@@ -64,6 +69,18 @@ logger = structlog.get_logger(__name__)
 
 GRID_SUFFIXES = (".zip", ".xiidm", ".uct")
 SELECTION_SETTINGS = {"lower_scores_are_better": True, "higher_scores_are_better": False}
+
+PANEL_HEIGHT = 420
+PANEL_GAP = 110
+# Columns of strategies.csv that can be filtered in the mismatch plot. A column without values is left out.
+MISMATCH_FILTERS = {
+    "n_split_substations": "Split substations",
+    "n_disconnections": "Disconnections",
+    "n_changed_psts": "Changed PSTs",
+    "pst_tap_steps": "PST tap steps",
+    "dc_switching_distance": "Switching distance",
+    "n_switches_operated": "Switches operated",
+}
 
 
 class ImporterConfig(BaseModel):
@@ -113,23 +130,92 @@ def import_metrics(result: PreprocessingSuccessResult, work_dir: Path) -> dict[s
     }
 
 
-def strategy_table(grid: str, dc: DCSearchResult, ac_unsplit_fitness: float, scores: list[ACScore]) -> pd.DataFrame:
+@dataclass(frozen=True)
+class ElementNames:
+    """The names of what the indices in a strategy refer to."""
+
+    substations: list[str]
+    """The substation that each action splits."""
+
+    disconnectable_branches: list[str]
+    """The branch of each disconnection."""
+
+    psts: list[str]
+    """The PST of each setpoint."""
+
+    starting_taps: list[int]
+    """The tap of each PST in the unsplit grid."""
+
+
+def load_element_names(work_dir: Path) -> ElementNames:
+    """Load the names of the elements that the strategies of an imported grid can change."""
+    processed = work_dir / "processed"
+    action_set = load_action_set(processed / GRID_FILE.action_set_file, processed / GRID_FILE.action_set_diff_file)
+    # The name of a station is the one of its voltage level, which does not always tell the substation
+    network = pypowsybl.network.load(str(processed / GRID_FILE.grid_file))
+    levels = network.get_voltage_levels().join(network.get_substations()["name"].rename("substation"), on="substation_id")
+    substations = {
+        level.Index: f"{level.substation or level.name or level.Index} ({level.nominal_v:g} kV)"
+        for level in levels.itertuples()
+    }
+
+    def element_name(element: GridElement) -> str:
+        # Without a name of its own, a branch is only named after its two buses: "bus 1 ## bus 2 ## "
+        name = (element.name or "").strip()
+        return element.id if not name or name.endswith("##") else name
+
+    return ElementNames(
+        substations=[
+            substations.get(station.voltage_level_id, station.name or station.grid_model_id)
+            for station in action_set.local_actions
+        ],
+        disconnectable_branches=[element_name(branch) for branch in action_set.disconnectable_branches],
+        psts=[element_name(pst) for pst in action_set.pst_ranges],
+        starting_taps=[pst.starting_tap for pst in action_set.pst_ranges],
+    )
+
+
+def strategy_table(
+    grid: str, dc: DCSearchResult, ac_unsplit_fitness: float, scores: list[ACScore], names: ElementNames
+) -> pd.DataFrame:
     """One row per strategy. Positive improvements are better than the unsplit grid, in DC and in AC."""
 
     def row(strategy_id: int, found: FoundTopology, score: ACScore) -> dict[str, Any]:
         topology, reason = found.topology, score.rejection_reason
         # A failed validation has a placeholder fitness, which must not end up in the plot
-        ac_fitness = np.nan if reason is not None and reason.criterion == "error" else score.metrics.fitness
+        failed = reason is not None and reason.criterion == "error"
+        ac_fitness = np.nan if failed else score.metrics.fitness
+        tap_changes = [
+            (name, start, tap)
+            for name, start, tap in zip(
+                names.psts, names.starting_taps, topology.pst_setpoints or names.starting_taps, strict=True
+            )
+            if tap != start
+        ]
         return {
             "grid": grid,
             "strategy_id": strategy_id,
             "epoch": found.epoch,
             "dc_fitness": topology.metrics.fitness,
             "ac_fitness": ac_fitness,
+            "ac_unsplit_fitness": ac_unsplit_fitness,
             # The DC fitness is maximised, the AC fitness is an overload current that is minimised
             "dc_improvement": topology.metrics.fitness - dc.unsplit.fitness,
             "ac_improvement": ac_unsplit_fitness - ac_fitness,
             "rejection_reason": None if reason is None else reason.criterion,
+            "n_split_substations": len(topology.actions),
+            "n_disconnections": len(topology.disconnections),
+            "n_changed_psts": len(tap_changes),
+            "pst_tap_steps": sum(abs(tap - start) for _, start, tap in tap_changes),
+            # The AC stage counts the switches it operates in the grid, and leaves the metric out without any action
+            "n_switches_operated": np.nan if failed else score.metrics.extra_scores.get("switching_distance", 0),
+            "split_substations": json.dumps([names.substations[action] for action in topology.actions], ensure_ascii=False),
+            "disconnected_branches": json.dumps(
+                [names.disconnectable_branches[index] for index in topology.disconnections], ensure_ascii=False
+            ),
+            "changed_psts": json.dumps(
+                [f"{name}: tap {start} to {tap}" for name, start, tap in tap_changes], ensure_ascii=False
+            ),
             "actions": json.dumps(topology.actions),
             "disconnections": json.dumps(topology.disconnections),
             "pst_setpoints": json.dumps(topology.pst_setpoints),
@@ -296,7 +382,7 @@ def run_grid(
     if not dc.found:
         raise ValueError("The DC optimization found no strategies")
 
-    strategies = strategy_table(grid.name, dc, ac_unsplit.fitness, scores)
+    strategies = strategy_table(grid.name, dc, ac_unsplit.fitness, scores, load_element_names(work_dir))
     selection = selection_table(grid.name, dc, scores, strategies, optimizer_config.ac_params.ga_config, seeds)
     n_unsplit_failures = ac_unsplit.extra_scores.get("non_converging_loadflows", 0)
     import_seconds, dc_seconds, ac_seconds = np.diff(times).tolist()
@@ -336,26 +422,78 @@ def _style(figure: go.Figure, title: str) -> go.Figure:
     )
 
 
+def _panel_layout(n_grids: int) -> tuple[int, int, float]:
+    """Rows of two panels, the height of the figure and the gap between the rows, so that panels keep their size."""
+    rows = (n_grids + 1) // 2
+    plot_height = rows * PANEL_HEIGHT + (rows - 1) * PANEL_GAP
+    return rows, plot_height + 200, PANEL_GAP / plot_height
+
+
+def _hover_text(strategy: pd.Series) -> str:
+    """Describe what a strategy changes and what it achieves."""
+
+    def listed(column: str) -> str:
+        return html.escape(", ".join(json.loads(strategy[column])), quote=False) or "none"
+
+    before, after = strategy["ac_unsplit_fitness"], strategy["ac_fitness"]
+    lines = [
+        f"<b>Strategy {strategy['strategy_id']}</b>, found in epoch {strategy['epoch']}",
+        f"Split substations: {listed('split_substations')}",
+        f"Disconnected: {listed('disconnected_branches')}",
+        f"PSTs: {listed('changed_psts')}",
+        f"AC N-1 overload current: {before:.0f} A initially → {after:.0f} A ({after - before:+.0f} A)",
+        f"DC fitness improvement: {strategy['dc_improvement']:.1f}",
+        *(
+            f"{MISMATCH_FILTERS[name]}: {strategy[name]:.0f}"
+            for name in ("dc_switching_distance", "n_switches_operated")
+            if pd.notna(strategy.get(name))
+        ),
+        f"Rejected in AC: {strategy['rejection_reason'] or 'no'}",
+    ]
+    return "<br>".join(lines)
+
+
 def plot_mismatch(strategies: pd.DataFrame) -> go.Figure:
-    """Scatter the DC against the AC improvement, one panel per grid."""
-    figure = px.scatter(
-        strategies,
-        x="dc_improvement",
-        y="ac_improvement",
-        color="epoch",
-        color_continuous_scale=["#b7d3f8", "#257de0", "#0b2e5c"],
-        facet_col="grid",
-        facet_col_wrap=2,
-        hover_data=["strategy_id", "actions", "disconnections", "pst_setpoints", "rejection_reason"],
-        labels={
-            "dc_improvement": "DC fitness improvement",
-            "ac_improvement": "AC N-1 overload current reduction [A]",
-            "epoch": "Found in epoch",
-        },
+    """Scatter the DC against the AC improvement, one panel per grid.
+
+    The figure carries the values to filter by, mismatch_filters.js adds the controls for them to the page.
+    """
+    grids = strategies["grid"].unique()
+    rows, height, gap = _panel_layout(len(grids))
+    figure = make_subplots(
+        rows=rows, cols=min(len(grids), 2), subplot_titles=[html.escape(grid) for grid in grids], vertical_spacing=gap
     )
-    figure.update_traces(marker={"size": 9, "line": {"width": 1, "color": "#ffffff"}})
-    figure.update_xaxes(matches=None).update_yaxes(matches=None)
+    filters = [name for name in MISMATCH_FILTERS if name in strategies and strategies[name].notna().any()]
+    for index, grid in enumerate(grids):
+        table = strategies[strategies["grid"] == grid]
+        # Lists instead of arrays, as Plotly encodes arrays in a way that the script of the page cannot read
+        figure.add_scatter(
+            name=grid,
+            x=table["dc_improvement"].tolist(),
+            y=table["ac_improvement"].tolist(),
+            customdata=table[filters].astype(object).where(table[filters].notna(), None).to_numpy().tolist(),
+            text=[_hover_text(strategy) for _, strategy in table.astype(object).iterrows()],
+            hoverinfo="text",
+            hoverlabel_align="left",
+            mode="markers",
+            marker={
+                "size": 9,
+                "line": {"width": 1, "color": "#ffffff"},
+                "color": table["epoch"].tolist(),
+                "coloraxis": "coloraxis",
+            },
+            row=index // 2 + 1,
+            col=index % 2 + 1,
+        )
     figure.add_hline(y=0, line_color="#666666", line_width=1).add_vline(x=0, line_color="#666666", line_width=1)
+    figure.update_xaxes(title="DC fitness improvement").update_yaxes(title="AC N-1 overload current reduction [A]")
+    figure.update_layout(
+        height=height,
+        margin={"t": 120, "b": 80},
+        showlegend=False,
+        coloraxis={"colorscale": ["#b7d3f8", "#257de0", "#0b2e5c"], "colorbar": {"title": "Found in epoch"}},
+        meta={"filters": [{"label": MISMATCH_FILTERS[name], "max": float(strategies[name].max())} for name in filters]},
+    )
     return _style(figure, "Strategies in the upper right improve in DC and in AC")
 
 
@@ -363,6 +501,7 @@ def plot_selection(selection: pd.DataFrame) -> go.Figure:
     """Plot how much of the best AC improvement is reached after each pick, averaged over the seeds."""
     curves = selection.groupby(["grid", "lower_scores_are_better", "position"], as_index=False)["best_share"].mean()
     curves["setting"] = curves["lower_scores_are_better"].map({flag: name for name, flag in SELECTION_SETTINGS.items()})
+    _, height, gap = _panel_layout(curves["grid"].nunique())
     figure = px.line(
         curves,
         x="position",
@@ -372,6 +511,8 @@ def plot_selection(selection: pd.DataFrame) -> go.Figure:
         color_discrete_map={"lower_scores_are_better": "#257de0", "higher_scores_are_better": "#f47230"},
         facet_col="grid",
         facet_col_wrap=2,
+        facet_row_spacing=gap,
+        height=height,
         labels={
             "position": "Strategies picked (log scale)",
             "best_share": "Share of the best AC improvement",
@@ -380,7 +521,9 @@ def plot_selection(selection: pd.DataFrame) -> go.Figure:
     )
     # Most of the improvement is reached within the first picks
     figure.update_xaxes(matches=None, type="log", dtick=1).update_yaxes(range=[0, 1.05], tickformat=".0%")
-    return _style(figure, "How early the AC stage picks the best strategies").update_layout(hovermode="x unified")
+    return _style(figure, "How early the AC stage picks the best strategies").update_layout(
+        hovermode="x unified", margin={"t": 120, "b": 80}
+    )
 
 
 def main(
@@ -451,7 +594,9 @@ def main(
             all_strategies, all_selections = pd.concat(strategies), pd.concat(selections)
             all_strategies.to_csv(output_dir / "strategies.csv", index=False)
             all_selections.to_csv(output_dir / "selection.csv", index=False)
-            plot_mismatch(all_strategies).write_html(output_dir / "mismatch.html")
+            plot_mismatch(all_strategies).write_html(
+                output_dir / "mismatch.html", post_script=Path(__file__).with_name("mismatch_filters.js").read_text()
+            )
             plot_selection(all_selections).write_html(output_dir / "selection.html")
     return int(any(summary["error"] for summary in summaries))
 

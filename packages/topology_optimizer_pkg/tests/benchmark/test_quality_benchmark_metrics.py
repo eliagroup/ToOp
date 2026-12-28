@@ -8,17 +8,25 @@
 """Unit tests of the evaluation in the quality benchmark, on hand-made strategies."""
 
 import importlib.util
+import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 
 import pandas as pd
 import plotly.graph_objects as go
 import pytest
+from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
+from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
+    AreaSettings,
+    CgmesImporterParameters,
+    PreprocessParameters,
+)
 from toop_engine_topology_optimizer.ac.scoring_functions import INF_FITNESS
 from toop_engine_topology_optimizer.interfaces.messages.ac_params import ACGAParameters
 from toop_engine_topology_optimizer.interfaces.messages.results import Metrics, Topology, TopologyRejectionReason
-from toop_engine_topology_optimizer.pipeline import ACScore, DCSearchResult, FoundTopology
+from toop_engine_topology_optimizer.pipeline import ACScore, DCSearchResult, FoundTopology, import_grid
 
 AC_UNSPLIT_FITNESS = 100.0
 
@@ -62,10 +70,21 @@ def results() -> tuple[DCSearchResult, list[ACScore]]:
     return DCSearchResult(unsplit=unsplit, found=found, n_epochs=1), scores
 
 
+@pytest.fixture
+def names(benchmark: ModuleType) -> object:
+    """The names of the elements that the strategies of the results fixture change."""
+    return benchmark.ElementNames(
+        substations=[f"Station {index} (380 kV)" for index in range(5)],
+        disconnectable_branches=["Line A", "Line <B>"],
+        psts=["PST 1", "PST 2"],
+        starting_taps=[5, -3],
+    )
+
+
 def test_mismatch_metrics_counts_failed_validation_as_worse_when_dc_improves(
-    benchmark: ModuleType, results: tuple[DCSearchResult, list[ACScore]]
+    benchmark: ModuleType, results: tuple[DCSearchResult, list[ACScore]], names: object
 ) -> None:
-    strategies = benchmark.strategy_table("grid", results[0], AC_UNSPLIT_FITNESS, results[1])
+    strategies = benchmark.strategy_table("grid", results[0], AC_UNSPLIT_FITNESS, results[1], names)
 
     assert strategies["dc_improvement"].tolist() == [40, 20, 10, -10, -20]
     assert strategies["ac_improvement"].tolist() == pytest.approx([10, 50, float("nan"), 5, -30], nan_ok=True)
@@ -76,6 +95,82 @@ def test_mismatch_metrics_counts_failed_validation_as_worse_when_dc_improves(
     assert metrics["dc_worse_ac_worse"] == 1
     assert metrics["confirmed_ratio"] == pytest.approx(2 / 3)
     assert metrics["spearman_dc_better"] == pytest.approx(-1.0)
+
+
+def test_strategy_table_describes_what_a_strategy_changes_when_it_has_all_kinds_of_actions(
+    benchmark: ModuleType, results: tuple[DCSearchResult, list[ACScore]], names: object
+) -> None:
+    dc, scores = results
+    changes = {"actions": [1, 3], "disconnections": [0], "pst_setpoints": [5, 1]}
+    dc.found[0] = replace(dc.found[0], topology=dc.found[0].topology.model_copy(update=changes))
+    scores[0] = replace(scores[0], metrics=Metrics(fitness=90.0, extra_scores={"switching_distance": 7}))
+
+    row = benchmark.strategy_table("grid", dc, AC_UNSPLIT_FITNESS, scores, names).iloc[0]
+
+    assert row["ac_unsplit_fitness"] == AC_UNSPLIT_FITNESS
+    assert json.loads(row["split_substations"]) == ["Station 1 (380 kV)", "Station 3 (380 kV)"]
+    assert json.loads(row["disconnected_branches"]) == ["Line A"]
+    assert json.loads(row["changed_psts"]) == ["PST 2: tap -3 to 1"]
+    counts = ["n_split_substations", "n_disconnections", "n_changed_psts", "pst_tap_steps", "n_switches_operated"]
+    assert row[counts].tolist() == [2, 1, 1, 4, 7]
+
+
+def test_plot_mismatch_provides_filters_and_hover_text_when_there_are_two_grids(
+    benchmark: ModuleType, results: tuple[DCSearchResult, list[ACScore]], names: object
+) -> None:
+    dc, scores = results
+    dc.found[1] = replace(dc.found[1], topology=dc.found[1].topology.model_copy(update={"disconnections": [0, 1]}))
+    tables = [benchmark.strategy_table(grid, dc, AC_UNSPLIT_FITNESS, scores, names) for grid in ("first", "second")]
+
+    figure = benchmark.plot_mismatch(pd.concat(tables))
+
+    assert [trace.name for trace in figure.data] == ["first", "second"]
+    filters = {item["label"]: (index, item["max"]) for index, item in enumerate(figure.layout.meta["filters"])}
+    column, maximum = filters["Disconnections"]
+    assert maximum == 2
+    assert [values[column] for values in figure.data[0].customdata] == [0, 2, 0, 0, 0]
+    # The DC switching distance was not observed in these results, so it cannot be filtered
+    assert "Switching distance" not in filters
+    hover = figure.data[1].text[1]
+    assert "Station 1 (380 kV)" in hover
+    assert "Line A, Line &lt;B&gt;" in hover
+    assert "100 A initially → 50 A (-50 A)" in hover
+
+
+@pytest.mark.parametrize("plot", ["plot_mismatch", "plot_selection"])
+def test_plots_keep_panel_height_when_there_are_many_grids(
+    benchmark: ModuleType, results: tuple[DCSearchResult, list[ACScore]], names: object, plot: str
+) -> None:
+    strategies = benchmark.strategy_table("grid", results[0], AC_UNSPLIT_FITNESS, results[1], names)
+    selection = benchmark.selection_table("grid", *results, strategies, ACGAParameters(), seeds=1)
+    table = strategies if plot == "plot_mismatch" else selection
+
+    figure = getattr(benchmark, plot)(pd.concat([table.assign(grid=f"grid {index:02}") for index in range(40)]))
+
+    bottom, top = figure.layout.yaxis.domain
+    plot_height = figure.layout.height - figure.layout.margin.t - figure.layout.margin.b
+    assert (top - bottom) * plot_height > 250
+
+
+def test_load_element_names_returns_substation_with_voltage_when_grid_is_imported(
+    benchmark: ModuleType, tmp_path: Path
+) -> None:
+    basic_node_breaker_network_powsybl().save(tmp_path / "grid.xiidm")
+    imported = import_grid(
+        source_dir=tmp_path,
+        work_dir=tmp_path,
+        importer_parameters=CgmesImporterParameters(
+            grid_model_file="grid.xiidm",
+            data_folder="grid",
+            area_settings=AreaSettings(cutoff_voltage=10, control_area=[""], view_area=[""], nminus1_area=[""]),
+        ),
+        preprocess_parameters=PreprocessParameters(action_set_clip=2**10),
+    )
+
+    names = benchmark.load_element_names(tmp_path)
+
+    assert len(names.substations) == imported.static_information_stats.n_actions
+    assert set(names.substations) == {"Station2 (225 kV)"}
 
 
 @pytest.mark.parametrize(("flag", "never_first"), [(True, 0), (False, 2)])

@@ -1349,3 +1349,21 @@ def test_translate_element_names():
     assert va_diff_df.loc[(timestep, contingency, element_id), "element_name"] == element_name, (
         "The original element_name column should contain the translated name"
     )
+
+
+def test_get_va_diff_results_returns_empty_frame_when_nothing_is_monitored() -> None:
+    va_diff_results = get_va_diff_results(
+        pd.DataFrame(), ["contingency_1"], va_diff_with_buses=pd.DataFrame(), bus_map=pd.DataFrame(), timestep=0
+    )
+
+    assert va_diff_results.empty
+    assert va_diff_results.index.names == ["timestep", "contingency", "element"]
+
+
+def test_get_node_results_returns_nan_rows_when_every_outage_failed() -> None:
+    node_results = get_node_results(
+        pd.DataFrame(), ["bus_1", "bus_2"], pd.DataFrame(), pd.DataFrame(), ["contingency_1"], timestep=0, method="ac"
+    )
+
+    assert node_results.index.to_list() == [(0, "contingency_1", "bus_1"), (0, "contingency_1", "bus_2")]
+    assert node_results["vm"].isna().all()

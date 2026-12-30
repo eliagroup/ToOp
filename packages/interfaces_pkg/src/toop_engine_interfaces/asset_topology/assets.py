@@ -223,13 +223,13 @@ class SwitchableAsset(BaseModel):
 class BranchAsset(SwitchableAsset):
     """Canonical switchable asset representing a branch-type element."""
 
-    asset_type: Optional[AssetBranchType] = None
+    asset_type: Optional[AssetBranchType] = None  # ty: ignore[incompatible-mutable-override] # pydantic validates the narrowed type
 
 
 class InjectionAsset(SwitchableAsset):
     """Canonical switchable asset representing an injection-type element."""
 
-    asset_type: Optional[AssetInjectionType] = None
+    asset_type: Optional[AssetInjectionType] = None  # ty: ignore[incompatible-mutable-override] # pydantic validates the narrowed type
 
 
 class AssetSetpoint(BaseModel):

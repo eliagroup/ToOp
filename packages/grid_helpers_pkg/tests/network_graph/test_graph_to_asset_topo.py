@@ -300,6 +300,23 @@ def test_get_coupler_df_busbar_coupler(network_graph_for_asset_topo: tuple[nx.Gr
     assert res.empty
 
 
+def test_get_coupler_df_drops_coupler_when_bay_id_is_missing(
+    network_graph_for_asset_topo: tuple[nx.Graph, NetworkGraphData],
+) -> None:
+    graph, network_graph_data = network_graph_for_asset_topo
+    switches_df = network_graph_data.switches
+    substation_id = graph.nodes[0]["substation_id"]
+    busbar_df = get_busbar_df(network_graph_data.nodes, substation_id)
+    coupler = switches_df[switches_df["grid_model_id"] == "5"].iloc[0]
+    graph = graph.copy()
+    # The connection info is matched by grid model id, so the coupler does not get a bay id
+    graph.edges[coupler["from_node"], coupler["to_node"]]["grid_model_id"] = "unknown"
+
+    res = get_coupler_df(switches_df, busbar_df, substation_id, graph=graph)
+
+    assert "5" not in res["grid_model_id"].to_list()
+
+
 def test_get_coupler_df_ignores_empty_bay_disconnector_path() -> None:
     graph = nx.Graph()
     graph.add_node(1, substation_id="station", node_type="busbar", grid_model_id="bb1")
@@ -876,6 +893,23 @@ def test_get_asset_disconnector():
     assert result is None, f"Expected None, but got {result}"
     assert n_asset_disconnector == 0
     assert logs == []
+
+
+def test_get_asset_disconnector_selects_first_when_none_is_open() -> None:
+    asset_bays_df = pd.DataFrame(
+        {
+            "asset_type": ["DISCONNECTOR", "DISCONNECTOR"],
+            "direct_busbar_grid_model_id": ["", ""],
+            "foreign_id": ["switch1", "switch2"],
+            "grid_model_id": ["id1", "id2"],
+            "open": [False, False],
+        }
+    )
+
+    result, _logs, n_asset_disconnector = get_asset_disconnector(asset_bays_df)
+
+    assert result == "id1"
+    assert n_asset_disconnector == 2
 
 
 def test_get_breaker(caplog):

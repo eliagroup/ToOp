@@ -13,6 +13,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 from beartype.typing import List, Literal, Optional, Type, TypeAlias, Union
+from pandera.api.pandas.model_config import BaseConfig
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
@@ -33,14 +34,17 @@ EDGE_ID: TypeAlias = tuple[int, int]
 DUPLICATED_EDGE_SUFFIX: TypeAlias = Literal["_FROM", "_TO"]
 
 
+class ValidationOnlyConfig(BaseConfig):
+    """Disable schema-driven dataframe shaping."""
+
+    coerce = False
+    add_missing_columns = False
+
+
 class ValidationOnlyDataFrameModel(pa.DataFrameModel):
     """Pandera base model configured for validation-only usage."""
 
-    class Config:
-        """Disable schema-driven dataframe shaping."""
-
-        coerce = False
-        add_missing_columns = False
+    Config = ValidationOnlyConfig
 
 
 class SubstationInformation(BaseModel):
@@ -323,13 +327,14 @@ class BranchSchema(AssetSchema):
     @classmethod
     def validate_node_tuple(cls, node_tuples: pd.Series) -> pd.Series:
         """Validate that every node tuple contains two integer node identifiers."""
-        return node_tuples.isna() | node_tuples.map(
+        validated_node_tuples: pd.Series = node_tuples.isna() | node_tuples.map(
             lambda node_tuple: (
                 isinstance(node_tuple, tuple)
                 and len(node_tuple) == 2
                 and all(isinstance(node_id, int) for node_id in node_tuple)
             )
         )
+        return validated_node_tuples
 
 
 class SwitchSchema(AssetSchema):
@@ -423,7 +428,7 @@ def get_empty_dataframe_from_df_model(df_model: Type[pa.DataFrameModel]) -> pd.D
         for column_name, column_type in schema.dtypes.items()
         if schema.columns[column_name].description != "optional"
     }
-    return pd.DataFrame(columns=columns_dtypes.keys()).astype(columns_dtypes)
+    return pd.DataFrame(columns=pd.Index(list(columns_dtypes))).astype(columns_dtypes)
 
 
 class NetworkGraphData(BaseModel):
@@ -441,17 +446,19 @@ class NetworkGraphData(BaseModel):
     switches: pat.DataFrame[SwitchSchema]
     """ A DataFrame containing the switches."""
 
-    branches: pat.DataFrame[BranchSchema] = Field(
+    # ty does not apply pydantic's dataclass_transform here, so it sees the pydantic Field()
+    # as a dataclasses.Field value rather than the field's declared DataFrame type.
+    branches: pat.DataFrame[BranchSchema] = Field(  # ty: ignore[invalid-assignment]
         default_factory=lambda: get_empty_dataframe_from_df_model(df_model=BranchSchema)
     )
     """ A DataFrame containing the branches."""
 
-    node_assets: pat.DataFrame[NodeAssetSchema] = Field(
+    node_assets: pat.DataFrame[NodeAssetSchema] = Field(  # ty: ignore[invalid-assignment]
         default_factory=lambda: get_empty_dataframe_from_df_model(df_model=NodeAssetSchema)
     )
     """A DataFrame containing the node assets"""
 
-    helper_branches: pat.DataFrame[HelperBranchSchema] = Field(
+    helper_branches: pat.DataFrame[HelperBranchSchema] = Field(  # ty: ignore[invalid-assignment]
         default_factory=lambda: get_empty_dataframe_from_df_model(df_model=HelperBranchSchema)
     )
     """A DataFrame containing the helper branches."""

@@ -44,8 +44,8 @@ def extract_single_injection_loadflow_result(injections: pd.DataFrame, injection
     tuple[float, float]
         The active and reactive power of the injection
     """
-    p = injections.loc[injection_id, "p"]
-    q = injections.loc[injection_id, "q"]
+    p: float = injections.loc[injection_id, "p"]
+    q: float = injections.loc[injection_id, "q"]
     return p, q
 
 
@@ -72,8 +72,8 @@ def extract_single_branch_loadflow_result(
     p_mapper = "p1" if from_side else "p2"
     q_mapper = "q1" if from_side else "q2"
 
-    p = branches.loc[branch_id, p_mapper]
-    q = branches.loc[branch_id, q_mapper]
+    p: float = branches.loc[branch_id, p_mapper]
+    q: float = branches.loc[branch_id, q_mapper]
     return p, q
 
 
@@ -245,19 +245,19 @@ def get_voltage_level_with_region(
     substation_region.rename(columns={"country": "region"}, inplace=True)
     if attributes is not None and all_attributes is not None:
         raise ValueError("Only one of 'attributes' and 'all_attributes' can be specified")
-    if ((attributes is None) and (not all_attributes)) or attributes == ["region"]:
-        voltage_level = network.get_voltage_levels()
-    elif all_attributes:
+    if all_attributes:
         voltage_level = network.get_voltage_levels(all_attributes=True)
-    elif attributes is not None:
+    elif attributes is None or attributes == ["region"]:
+        voltage_level = network.get_voltage_levels()
+    else:
         if "region" in attributes:
             attributes = [attr for attr in attributes if attr != "region"]
         voltage_level = network.get_voltage_levels(attributes=attributes)
-    voltage_level = voltage_level.merge(
+    voltage_level: pd.DataFrame = voltage_level.merge(
         substation_region, left_on="substation_id", right_on="id", how="left", suffixes=("", "_substation")
     ).set_index(voltage_level.index)
     if ["region"] == attributes:
-        voltage_level = voltage_level[["region"]]
+        voltage_level: pd.DataFrame = voltage_level[["region"]]
     return voltage_level
 
 
@@ -296,7 +296,7 @@ def change_dangling_to_tie(dangling_lines: pd.DataFrame, station_elements: pd.Da
         dangling.set_index("id", inplace=True)
 
         station_elements = station_elements.drop(dangling_index)
-        station_elements = pd.concat([station_elements, dangling])
+        station_elements: pd.DataFrame = pd.concat([station_elements, dangling])
 
     return station_elements
 
@@ -469,7 +469,7 @@ def save_powsybl_to_fs(
         filesystem.makedirs(Path(file_path).parent.as_posix(), exist_ok=True)
     with tempfile.TemporaryDirectory() as temp_dir:
         tmp_grid_path = Path(temp_dir) / file_path.name
-        net.save(str(tmp_grid_path), format=format)
+        net.save(str(tmp_grid_path), format=format)  # ty: ignore[invalid-argument-type] # pypowsybl auto-detects format when None
         filesystem.upload(
             str(tmp_grid_path),
             str(file_path),

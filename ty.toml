@@ -9,10 +9,6 @@ include = [
     "packages/dc_solver_pkg/src",
     "packages/contingency_analysis_pkg/src",
 ]
-exclude = [
-    # The pandapower contingency analysis is not type-checked yet
-    "packages/contingency_analysis_pkg/src/toop_engine_contingency_analysis/pandapower",
-]
 
 [rules]
 dynamic-function-decorator-return = "error"

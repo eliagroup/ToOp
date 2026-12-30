@@ -13,8 +13,15 @@ import numpy as np
 import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
+from pandera.api.pandas.model_config import BaseConfig
 from pypowsybl.network import BusBreakerTopology
 from pypowsybl.network.impl.network import Network
+
+
+class StrictSchemaConfig(BaseConfig):
+    """Config for schemas that do not allow extra columns."""
+
+    strict = True
 
 
 class DanglingLineCreationSchema(pa.DataFrameModel):
@@ -89,11 +96,7 @@ class DanglingGeneratorSchema(pa.DataFrameModel):
     powsybl_gen_id: pat.Series[str]
     """The powsybl id of the generator."""
 
-    class Config:
-        """Config for the schema."""
-
-        strict = True
-        """Do not allow extra columns."""
+    Config = StrictSchemaConfig
 
 
 def check_dangling_node(bus_breaker_topo: BusBreakerTopology) -> None:

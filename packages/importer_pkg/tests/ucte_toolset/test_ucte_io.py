@@ -5,7 +5,7 @@
 # you can obtain one at https://mozilla.org/MPL/2.0/.
 # Mozilla Public License, version 2.0
 
-from toop_engine_importer.ucte_toolset.ucte_io import interpret_ucte, make_ucte, parse_ucte, specs
+from toop_engine_importer.ucte_toolset.ucte_io import create_section, interpret_ucte, make_ucte, parse_ucte, specs
 
 
 def test_parse_ucte(ucte_file_exporter_test):
@@ -55,3 +55,12 @@ def test_interpret_ucte(ucte_file_exporter_test):
         assert spec.name in trafos
         if spec.dtype != str:
             assert trafos[spec.name].dtype == spec.dtype
+
+
+def test_create_section_returns_only_the_header_when_empty(ucte_file):
+    with open(ucte_file, "r") as f:
+        preamble, nodes, lines, trafo, trafo_reg, postamble = parse_ucte(f.read())
+    no_lines = lines.iloc[0:0]
+
+    assert create_section(no_lines, specs["line"], "##L") == "##L"
+    assert "\n##L\n##T\n" in make_ucte(preamble, nodes, no_lines, trafo, trafo_reg, postamble)

@@ -497,3 +497,17 @@ def test_process_file(ucte_json_exporter_test, ucte_file_exporter_test, output_u
             topo_id=0,
             reassign_injections=True,
         )
+
+
+@pytest.mark.parametrize(("branch_id", "expected"), [("replaced", "replacement"), ("kept", "kept"), ("unknown", "unknown")])
+def test_update_id_if_has_been_replaced_returns_the_replacement_only_when_set(branch_id: str, expected: str) -> None:
+    statistics = {
+        "station": {
+            "branches": [
+                {"original_id": "replaced", "replacement_id": "replacement"},
+                {"original_id": "kept", "replacement_id": ""},
+            ]
+        }
+    }
+
+    assert uct_exporter.update_id_if_has_been_replaced(branch_id, statistics) == expected

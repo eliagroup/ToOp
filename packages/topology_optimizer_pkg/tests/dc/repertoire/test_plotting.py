@@ -8,6 +8,7 @@
 import os
 
 import jax.numpy as jnp
+import pytest
 from toop_engine_topology_optimizer.dc.repertoire.plotting import plot_repertoire
 
 
@@ -53,3 +54,8 @@ def test_plot_repertoire_bad_dimensions(tmp_path: str):
         assert str(e) == "Only 1D and 2D plots are supported"
     else:
         assert False, "ValueError not raised"
+
+
+def test_plot_repertoire_raises_when_saving_without_a_folder() -> None:
+    with pytest.raises(ValueError, match="A folder is needed"):
+        plot_repertoire(jnp.array([1.0, 2.0]), None, None, (2,), ("switching_distance",), save_plot=True)

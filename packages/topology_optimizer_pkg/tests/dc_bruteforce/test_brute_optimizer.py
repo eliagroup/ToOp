@@ -201,3 +201,23 @@ def test_chunk_scoring_matches_genotype_scoring(grid_folder: str) -> None:
     np.testing.assert_array_equal(
         np.asarray(chunk_metrics["case_indices"][0]), np.asarray(genotype_metrics["case_indices"][0])
     )
+
+
+def test_convert_improved_topologies_keeps_only_survivors_without_padding() -> None:
+    padding = int(bruteforce_optimizer.int_max())
+
+    topologies = bruteforce_optimizer._convert_improved_topologies(
+        topology_actions=np.array([[1, padding], [2, 3]]),
+        disconnection_chunk=np.array([[4], [padding]]),
+        fitness=np.array([-1.0, -2.0]),
+        metrics={"switching_distance": np.array([5.0, 6.0]), "case_indices": np.array([[0], [1]])},
+        observed_metrics=("switching_distance",),
+        contingency_ids=["c0", "c1"],
+        survivor_indices=np.array([1]),
+    )
+
+    assert len(topologies) == 1
+    assert topologies[0].actions == [2, 3]
+    assert topologies[0].disconnections == []
+    assert topologies[0].metrics.fitness == -2.0
+    assert topologies[0].metrics.worst_k_contingency_cases == ["c1"]

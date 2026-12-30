@@ -274,3 +274,7 @@ def test_convert_db_topo_to_message_topo() -> None:
     assert strategy2.timesteps[1].metrics.fitness == 0.6
     assert strategy2.timesteps[1].metrics.extra_scores == {"overload_energy_artificial_limit_n_1": 124.4}
     assert strategy2.timesteps[1].loadflow_results is None
+
+
+def test_metrics_dataframe_has_the_expected_columns_when_there_are_no_topologies() -> None:
+    assert metrics_dataframe([]).columns.to_list() == ["fitness", "strategy_hash", "optimizer_type"]

@@ -124,3 +124,25 @@ def test_idle_loop_optimization_started_command_too_old() -> None:
     assert isinstance(results[0][0], OptimizationStoppedResult)
     assert results[0][1] == "test"
     assert results[0][0].reason == "command-too-old"
+
+
+def test_idle_loop_drops_message_when_payload_is_missing() -> None:
+    empty_message = Mock()
+    empty_message.value.return_value = None
+    start_command = Command(
+        command=StartOptimizationCommand(
+            dc_params=DCOptimizerParameters(),
+            grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="folder")],
+            optimization_id="test",
+        )
+    )
+    consumer = Mock(spec=LongRunningKafkaConsumer)
+    consumer.poll.side_effect = [empty_message, FakeMessage(serialize_message(start_command.model_dump_json()))]
+
+    parsed = idle_loop(
+        consumer, lambda _: None, lambda _result, _optim: None, heartbeat_interval_ms=100, max_command_age_hours=2.0
+    )
+
+    assert parsed.optimization_id == "test"
+    # Only the dropped message is committed, the start command is committed by the caller
+    consumer.commit.assert_called_once_with()

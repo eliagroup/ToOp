@@ -28,6 +28,7 @@ from toop_engine_topology_optimizer.ac.scoring_functions import (
     extract_switching_distance,
     score_remaining_contingency_batch,
     score_strategy_full,
+    score_strategy_full_batch,
     score_strategy_worst_k,
     score_strategy_worst_k_batch,
     score_topology_batch,
@@ -1232,3 +1233,38 @@ def test_compute_loadflow_and_metrics_and_compute_remaining_loadflows_restore_th
 
     assert case_ids_after_worst_k_stage == all_case_ids
     assert case_ids_after_remaining_stage == all_case_ids
+
+
+def test_score_strategy_full_batch_returns_results_in_topology_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_score_strategy_full(topology, _runner_group, _metrics_unsplit, _scoring_params):
+        return TopologyScoringResult(
+            loadflow_results=Mock(spec=LoadflowResultsPolars),
+            metrics=Metrics(fitness=float(topology.actions[0]), extra_scores={}),
+            rejection_reason=None,
+        )
+
+    topologies = [
+        ACOptimTopology(
+            actions=[action],
+            disconnections=[],
+            pst_setpoints=None,
+            unsplit=False,
+            timestep=0,
+            strategy_hash=bytes([action]),
+            optimization_id="test",
+            optimizer_type=OptimizerType.AC,
+            fitness=0.0,
+            metrics={},
+        )
+        for action in (1, 2, 3)
+    ]
+    monkeypatch.setattr("toop_engine_topology_optimizer.ac.scoring_functions.score_strategy_full", fake_score_strategy_full)
+
+    results = score_strategy_full_batch(
+        topologies,
+        [Mock(spec=PowsyblRunner), Mock(spec=PowsyblRunner)],
+        Metrics(fitness=0.0, extra_scores={}),
+        Mock(spec=ACScoringParameters),
+    )
+
+    assert [result.metrics.fitness for result in results] == [1.0, 2.0, 3.0]

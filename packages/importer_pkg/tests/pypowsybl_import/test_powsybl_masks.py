@@ -1186,3 +1186,34 @@ def test_is_disconnectable(basic_node_breaker_network_powsybl_not_disconnectable
     assert np.array_equal(res, np.array([False]))
     res = powsybl_masks._is_disconnectable(network, ["L1", "not_disconnectable_line"])
     assert np.array_equal(res, np.array([True, False]))
+
+
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_get_mask_for_area_codes_ignores_missing_ids(dtype: type | str) -> None:
+    branches = pd.DataFrame(
+        {
+            "bus1_id": pd.Series(["A1", None, None], dtype=dtype),
+            "bus2_id": pd.Series(["B1", "A2", None], dtype=dtype),
+        }
+    )
+    branches.index = ["line3", "line1", "line2"]
+
+    mask = powsybl_masks.get_mask_for_area_codes(branches, ["A"], "bus1_id", "bus2_id")
+
+    assert mask.dtype == bool
+    assert mask.tolist() == [True, True, False]
+
+
+def test_update_masks_from_power_factory_contingency_list_file_raises_when_no_file_is_set(
+    ucte_file_with_border: Path, ucte_importer_parameters: UcteImporterParameters
+) -> None:
+    ucte_importer_parameters.contingency_list_file = None
+    network = pypowsybl.network.load(ucte_file_with_border)
+
+    with pytest.raises(ValueError, match="contingency_list_file must be set"):
+        powsybl_masks.update_masks_from_power_factory_contingency_list_file(
+            network_masks=powsybl_masks.create_default_network_masks(network),
+            network=network,
+            importer_parameters=ucte_importer_parameters,
+            filesystem=LocalFileSystem(),
+        )

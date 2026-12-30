@@ -21,6 +21,7 @@ from toop_engine_grid_helpers.powsybl.powsybl_asset_topo import (
     _get_branch_station_assets_from_df,
     _get_bus_breaker_structural_bus_groups,
     _get_injection_station_assets_from_df,
+    _get_station_asset_inputs_from_topology,
     assert_station_in_network,
     get_all_element_names,
     get_asset_info_from_topology,
@@ -852,3 +853,14 @@ def test_get_bus_breaker_structural_bus_groups_ignores_retained_flag() -> None:
     )
 
     assert structural_groups == [{"bus_a", "bus_b", "bus_c"}]
+
+
+def test_get_station_asset_inputs_from_topology_raises_when_asset_type_is_unsupported() -> None:
+    station_elements = pd.DataFrame(index=["asset1"], data={"type": ["UNKNOWN_TYPE"], "bus_id": ["bus1"]})
+    station_buses = pd.DataFrame({"grid_model_id": ["bus1"], "int_id": [0]})
+    dangling_lines = pd.DataFrame({"tie_line_id": pd.Series(dtype=str)})
+
+    with pytest.raises(ValueError, match="Unsupported asset_type 'UNKNOWN_TYPE' for asset asset1"):
+        _get_station_asset_inputs_from_topology(
+            station_elements, station_buses, dangling_lines, pd.Series({"asset1": "Asset 1"})
+        )

@@ -13,6 +13,7 @@ This module only contains needed definitions, currently it focuses on switches.
 import pandera.pandas as pa
 import pandera.typing as pat
 from beartype.typing import Literal
+from pandera.api.pandas.model_config import BaseConfig
 
 DGS_SHEETS = Literal[
     "General",
@@ -53,6 +54,12 @@ DGS_GENERAL_SHEET_CONTENT_FID_CIM = [
 ]
 
 
+class StrictDgsConfig(BaseConfig):
+    """Config for the DGS schemas, which do not allow extra columns."""
+
+    strict = True
+
+
 class DgsGeneralSchema(pa.DataFrameModel):
     """Schema for the DGS General sheet."""
 
@@ -66,10 +73,7 @@ class DgsGeneralSchema(pa.DataFrameModel):
         alias=VAL_KEY,
     )
 
-    class Config:
-        """Configuration for the DGS General schema."""
-
-        strict = True
+    Config = StrictDgsConfig
 
 
 class DgsElmCoupSchema(pa.DataFrameModel):
@@ -89,7 +93,4 @@ class DgsElmCoupSchema(pa.DataFrameModel):
         description="Value to be set for the switch, 0 for open, 1 for closed.",
     )
 
-    class Config:
-        """Pandera Configuration for the DGS schema."""
-
-        strict = True
+    Config = StrictDgsConfig

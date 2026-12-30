@@ -801,11 +801,9 @@ def reduce_branch_dimension(network_data: NetworkData) -> NetworkData:
         # WARNING: This assumes that PSTs are ordered the same way in both masks
         kept_pst_nodes_indices = pst_node_indices[kept_pst_branches]
         # Adapt the controllable PST node mask
-        assert network_data.controllable_pst_node_mask is not None
         kept_controllable_pst_node_mask = np.zeros(network_data.controllable_pst_node_mask.shape, dtype=bool)
         kept_controllable_pst_node_mask[kept_pst_nodes_indices] = True
     else:
-        assert network_data.controllable_pst_node_mask is not None
         kept_controllable_pst_node_mask = np.zeros(network_data.controllable_pst_node_mask.shape, dtype=bool)
 
     assert network_data.psdf is not None

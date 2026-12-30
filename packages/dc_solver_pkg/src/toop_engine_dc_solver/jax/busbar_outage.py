@@ -453,7 +453,6 @@ def perform_rel_bb_outage_single_topo(
     assert action_set.rel_bb_outage_data.branch_outage_set is not None, (
         "Branch outage set is None in dynamic information. Perform the outage calculation first."
     )
-    assert action_set.rel_bb_outage_data is not None
     assert branch_action_set.shape[0] == action_set.rel_bb_outage_data.branch_outage_set.shape[0], (
         "Mismatch in branch action set and branch outage set."
     )
@@ -468,13 +467,9 @@ def perform_rel_bb_outage_single_topo(
     # already retries with a preserved skeleton branch when a direct outage would split the
     # station, so keep the original outage data for no-op branch actions.
     unsplit_action_mask = jnp.logical_not(jnp.any(selected_branch_actions, axis=1))
-    assert action_set.rel_bb_outage_data is not None
     original_branch_outages = action_set.rel_bb_outage_data.branch_outage_set.at[action_indices].get()
-    assert action_set.rel_bb_outage_data is not None
     original_nodal_indices = action_set.rel_bb_outage_data.nodal_indices.at[action_indices].get()
-    assert action_set.rel_bb_outage_data is not None
     original_deltap = action_set.rel_bb_outage_data.deltap_set.at[action_indices].get()
-    assert action_set.rel_bb_outage_data is not None
     original_zero_flow_branch_outages = action_set.rel_bb_outage_data.zero_flow_branch_set.at[action_indices].get()
 
     branch_outages = jnp.where(unsplit_action_mask[:, None, None], original_branch_outages, branch_outages)
@@ -497,7 +492,6 @@ def perform_rel_bb_outage_single_topo(
     zero_flow_branch_outages: Int[Array, " n_rel_subs*max_n_physical_bb_per_sub max_zero_flow_branches_per_sub"] = (
         jnp.concatenate(zero_flow_branch_outages, axis=0)
     )
-    assert action_set.rel_bb_outage_data is not None
     valid_busbar_flat_indices = action_set.rel_bb_outage_data.valid_busbar_flat_indices
 
     branch_outages = branch_outages.at[valid_busbar_flat_indices].get()

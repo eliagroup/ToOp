@@ -822,13 +822,11 @@ def validate_network_data(network_data: NetworkData) -> None:
     assert len(network_data.simplified_asset_topology.bus_groups) == n_rel_subs
     assert network_data.realised_stations is not None
     assert len(network_data.realised_stations) == n_rel_subs
-    assert network_data.realised_stations is not None
     for realizations in network_data.realised_stations:
         for realized_station in realizations:
             SimplifiedBusGroup.model_validate(realized_station)
     assert network_data.busbar_a_mappings is not None
     assert len(network_data.busbar_a_mappings) == n_rel_subs
-    assert network_data.branch_action_set_switching_distance is not None
     assert len(network_data.branch_action_set_switching_distance) == n_rel_subs
 
 

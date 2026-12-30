@@ -20,7 +20,7 @@ import numpy as np
 import pandera.typing as pat
 import pypowsybl
 import structlog
-from beartype.typing import Iterator, Literal, Optional, TypeAlias, Union
+from beartype.typing import Generator, Literal, Optional, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float
@@ -54,7 +54,9 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     extract_single_injection_loadflow_result,
     load_powsybl_from_fs,
 )
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
+from toop_engine_interfaces.asset_topology.applied_topology import (
+    RealizedTopology,  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
+)
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, Nminus1Definition
@@ -62,7 +64,7 @@ from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 
 # Additional information about the last applied action, e.g. to compute its switching distance
-AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]
+AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
 
 logger = structlog.get_logger(__name__)
 
@@ -441,7 +443,7 @@ class PowsyblRunner:
         return None
 
     @contextmanager
-    def temp_grid(self) -> Iterator[Network]:
+    def temp_grid(self) -> Generator[Network, None, None]:
         """Yield the base grid with a temporary working variant selected.
 
         For node-breaker grids, this will clone the base variant and set the clone as the working variant,
@@ -449,10 +451,10 @@ class PowsyblRunner:
         For other grids, this will yield a deepcopy of the base grid,
         since only switches and state changes are working with variants.
 
-        Returns
-        -------
-        Iterator[Network]
-            An iterator yielding a powsybl network with the base grid topology,
+        Yields
+        ------
+        Network
+            A powsybl network with the base grid topology,
             which can be modified in-place without affecting the base grid.
             The changes will be discarded after use.
         """

@@ -20,7 +20,7 @@ import numpy as np
 import pandera.typing as pat
 import pypowsybl
 import structlog
-from beartype.typing import Iterator, Literal, Optional, TypeAlias, Union
+from beartype.typing import Generator, Literal, Optional, TypeAlias, Union
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float
@@ -54,7 +54,9 @@ from toop_engine_grid_helpers.powsybl.powsybl_helpers import (
     extract_single_injection_loadflow_result,
     load_powsybl_from_fs,
 )
-from toop_engine_interfaces.asset_topology.applied_topology import RealizedTopology
+from toop_engine_interfaces.asset_topology.applied_topology import (
+    RealizedTopology,  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
+)
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
 from toop_engine_interfaces.loadflow_results_polars import LoadflowResultsPolars
 from toop_engine_interfaces.nminus1_definition import Contingency, Nminus1Definition
@@ -62,7 +64,7 @@ from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 
 # Additional information about the last applied action, e.g. to compute its switching distance
-AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]
+AdditionalActionInfo: TypeAlias = Union[pat.DataFrame[SwitchUpdateSchema], RealizedTopology]  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
 
 logger = structlog.get_logger(__name__)
 
@@ -441,7 +443,7 @@ class PowsyblRunner:
         return None
 
     @contextmanager
-    def temp_grid(self) -> Iterator[Network]:
+    def temp_grid(self) -> Generator[Network, None, None]:
         """Yield the base grid with a temporary working variant selected.
 
         For node-breaker grids, this will clone the base variant and set the clone as the working variant,
@@ -449,10 +451,10 @@ class PowsyblRunner:
         For other grids, this will yield a deepcopy of the base grid,
         since only switches and state changes are working with variants.
 
-        Returns
-        -------
-        Iterator[Network]
-            An iterator yielding a powsybl network with the base grid topology,
+        Yields
+        ------
+        Network
+            A powsybl network with the base grid topology,
             which can be modified in-place without affecting the base grid.
             The changes will be discarded after use.
         """
@@ -504,10 +506,13 @@ class PowsyblRunner:
         """
         self.last_action_info = None
         if len(actions):
+            assert self.action_set is not None
             self.last_action_info = apply_topology(net, actions, self.action_set)
         if len(disconnections):
+            assert self.action_set is not None
             apply_disconnections(net, disconnections, self.action_set)
         if pst_setpoints is not None and len(pst_setpoints):
+            assert self.action_set is not None
             apply_pst_setpoints(net, pst_setpoints, self.action_set)
 
     def build_topology_network(
@@ -520,10 +525,13 @@ class PowsyblRunner:
         assert self.net is not None, "Base grid must be loaded before building a topology network"
         net = deepcopy(self.net)
         if len(actions):
+            assert self.action_set is not None
             _ = apply_topology(net, actions, self.action_set)
         if len(disconnections):
+            assert self.action_set is not None
             apply_disconnections(net, disconnections, self.action_set)
         if pst_setpoints is not None and len(pst_setpoints):
+            assert self.action_set is not None
             apply_pst_setpoints(net, pst_setpoints, self.action_set)
         return net
 
@@ -613,13 +621,14 @@ class PowsyblRunner:
         assert self.net is not None, "Base grid must be loaded before running loadflow"
 
         # Run a "N-1" loadflow with only the BASECASE outage
+        assert self.nminus1_definition is not None
         nminus1_definition = self.nminus1_definition.model_copy(
             update={"contingencies": [Contingency(elements=[], id="BASECASE")]}
         )
         with self.temp_grid() as net:
             self._apply_requested_changes(net, actions, disconnections, pst_setpoints)
             balance_grid(net, "dc", self.lf_params)
-            return run_contingency_analysis_powsybl(
+            results = run_contingency_analysis_powsybl(
                 net=net,
                 n_minus_1_definition=nminus1_definition,
                 job_id="",
@@ -629,6 +638,9 @@ class PowsyblRunner:
                 security_analysis_params=self.security_analysis_params,
                 branch_limit_cache=self.branch_limit_cache,
             )
+            if not isinstance(results, LoadflowResultsPolars):
+                raise TypeError("Expected polars loadflow results")
+            return results
 
     def run_dc_loadflow(
         self, actions: list[int], disconnections: list[int], pst_setpoints: Optional[list[int]] = None
@@ -711,6 +723,7 @@ class PowsyblRunner:
             limit violation tables only.
         """
         assert self.net is not None, "Base grid must be loaded before running loadflow"
+        assert self.nminus1_definition is not None, "N-1 definition must be set before running loadflow"
         with self.temp_grid() as net:
             self._apply_requested_changes(net, actions, disconnections, pst_setpoints)
             # Both runners balance the working copy after the topology changes, so they start from the same N-0. The DC
@@ -727,7 +740,7 @@ class PowsyblRunner:
                 if method == "dc":
                     security_analysis_params = deepcopy(security_analysis_params)
                     security_analysis_params.load_flow_parameters.distributed_slack = False
-                return run_contingency_analysis_powsybl_violation_table(
+                results = run_contingency_analysis_powsybl_violation_table(
                     net=net,
                     n_minus_1_definition=nminus1_definition,
                     job_id="",
@@ -740,18 +753,22 @@ class PowsyblRunner:
                     batch_size=self.batch_size,
                     branch_limit_cache=self.branch_limit_cache,
                 )
-            return run_contingency_analysis_powsybl(
-                net=net,
-                n_minus_1_definition=nminus1_definition,
-                job_id="",
-                timestep=0,
-                method=method,
-                polars=True,
-                security_analysis_params=self.security_analysis_params,
-                branch_limit_cache=self.branch_limit_cache,
-                result_filter=self.result_filter,
-                batch_size=self.batch_size,
-            )
+            else:
+                results = run_contingency_analysis_powsybl(
+                    net=net,
+                    n_minus_1_definition=nminus1_definition,
+                    job_id="",
+                    timestep=0,
+                    method=method,
+                    polars=True,
+                    security_analysis_params=self.security_analysis_params,
+                    branch_limit_cache=self.branch_limit_cache,
+                    result_filter=self.result_filter,
+                    batch_size=self.batch_size,
+                )
+            if not isinstance(results, LoadflowResultsPolars):
+                raise TypeError("Expected polars loadflow results")
+            return results
 
     def get_last_action_info(self) -> Optional[AdditionalActionInfo]:
         """Get the additional action info from the last run.

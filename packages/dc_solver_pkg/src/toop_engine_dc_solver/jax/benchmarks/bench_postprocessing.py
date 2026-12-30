@@ -57,8 +57,8 @@ def compute_loadflows(
     list[int]:
         The number of failed loadflows for each topology.
     """
-    converged = []
-    failures = []
+    converged: list[int] = []
+    failures: list[int] = []
     nminus1_definition = runner.get_nminus1_definition()
     run_loadflow = runner.run_dc_loadflow if method == "dc" else runner.run_ac_loadflow
     for action in topologies:

@@ -15,11 +15,12 @@ The meaning of the metrics is documented in metrics.md in the docs folder.
 
 from enum import Enum
 
-from beartype.typing import Literal, TypeAlias
+from beartype.typing import Literal, TypeAlias, get_args
+from typing_extensions import TypeIs
 
-# How a matrix of branch flows is aggregated to a single value. Every MatrixMetric except top_k_overloads_n_1
-# is named <aggregation>[_limited]_n_0 or <aggregation>[_limited]_n_1: the aggregation applied to the N-0 or
-# N-1 matrix, optionally against the limited branch ratings.
+# How a matrix of branch flows is aggregated to a single value. Every MatrixMetric except
+# top_k_overloads_artificial_limit_n_1 is named <aggregation>_artificial_limit_n_0 or <aggregation>_artificial_limit_n_1:
+# the aggregation applied to the N-0 or N-1 matrix against the artificial branch limits.
 MatrixAggregation: TypeAlias = Literal[
     "max_flow",
     "median_flow",
@@ -50,6 +51,39 @@ MatrixMetric: TypeAlias = Literal[
     "transport_artificial_limit_n_0",
     "transport_artificial_limit_n_1",
 ]
+
+
+def is_matrix_aggregation(value: object) -> TypeIs[MatrixAggregation]:
+    """Check whether a value is a known matrix aggregation.
+
+    Parameters
+    ----------
+    value : object
+        The value to check, e.g. a matrix metric without its limit and case suffix.
+
+    Returns
+    -------
+    TypeIs[MatrixAggregation]
+        True if the value is a known matrix aggregation.
+    """
+    return value in get_args(MatrixAggregation)
+
+
+def is_matrix_metric(value: object) -> TypeIs[MatrixMetric]:
+    """Check whether a value is a metric computed from the N-0 or N-1 matrix.
+
+    Parameters
+    ----------
+    value : object
+        The value to check, usually a MetricType.
+
+    Returns
+    -------
+    TypeIs[MatrixMetric]
+        True if the value is a matrix metric.
+    """
+    return value in get_args(MatrixMetric)
+
 
 OperationMetric: TypeAlias = Literal[
     "switching_distance",

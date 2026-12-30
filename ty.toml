@@ -6,6 +6,7 @@ include = [
     "packages/grid_helpers_pkg/src",
     "packages/interfaces_pkg/src",
     "packages/importer_pkg/src",
+    "packages/dc_solver_pkg/src",
 ]
 
 [rules]

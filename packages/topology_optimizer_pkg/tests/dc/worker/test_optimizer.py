@@ -31,7 +31,7 @@ def test_extract_topologies(
                 runtime_seconds=5,
             ),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="oberrhein")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="complex_grid")],
         optimization_id="test",
     )
 

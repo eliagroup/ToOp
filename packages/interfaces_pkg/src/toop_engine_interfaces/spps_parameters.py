@@ -7,16 +7,12 @@
 
 """String enums for SpPS (Special Protection Scheme) parameters and table columns.
 
-Values match the wire / DataFrame / JSON string literals used in pandapower
+Values match the wire / DataFrame / JSON string literals used in the N-1 definition
 and Pandera schemas. Subclass :class:`str` so members compare equal to their
 string values and serialize as plain strings in Pydantic.
 """
 
 from enum import StrEnum
-
-
-def _values(e: type[StrEnum]) -> tuple[str, ...]:
-    return tuple(m.value for m in e)
 
 
 class SppsConditionType(StrEnum):
@@ -58,13 +54,6 @@ class SppsMeasureType(StrEnum):
     SWITCHING_STATE = "switching_state"
 
 
-class SppsPowerFlowFailurePolicy(StrEnum):
-    """In-loop power-flow error handling for :func:`run_spps` and contingency config."""
-
-    RAISE = "raise"
-    KEEP_PREVIOUS = "keep_previous"
-
-
 class SppsSwitchActionTarget(StrEnum):
     """Lowercase wire values for switch ``switching_state`` (``measure_value`` strings)."""
 
@@ -96,12 +85,3 @@ class SppsConditionMode(StrEnum):
 
     CON = "CON"
     """Evaluate the condition after the contingency has been applied."""
-
-
-# For Pandera ``isin=`` and similar (stable order)
-SPPS_CONDITION_TYPE_VALUES: tuple[str, ...] = _values(SppsConditionType)
-SPPS_CONDITION_CHECK_TYPE_VALUES: tuple[str, ...] = _values(SppsConditionCheckType)
-SPPS_CONDITION_SIDE_VALUES: tuple[str, ...] = _values(SppsConditionSide)
-SPPS_CONDITION_LOGIC_VALUES: tuple[str, ...] = _values(SppsConditionLogic)
-SPPS_CONDITION_MODE_VALUES: tuple[str, ...] = _values(SppsConditionMode)
-SPPS_MEASURE_TYPE_VALUES: tuple[str, ...] = _values(SppsMeasureType)

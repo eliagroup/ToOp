@@ -23,6 +23,9 @@ runs:
   steps:
     - name: Configure git profile
       shell: bash
+      env:
+        GIT_USERNAME: ${{ inputs.username }}
+        GIT_EMAIL: ${{ inputs.email }}
       run: |
-        git config user.name "${{ inputs.username }}"
-        git config user.email "${{ inputs.email }}"
+        git config user.name "$GIT_USERNAME"
+        git config user.email "$GIT_EMAIL"

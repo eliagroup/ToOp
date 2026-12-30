@@ -131,7 +131,6 @@ def test_definition_without_busbar_cases_outages_no_busbars(
     shutil.copytree(data_folder, tmp_path, dirs_exist_ok=True)
     _stats, _static_information, network_data = load_grid(
         data_folder_dirfs=DirFileSystem(str(tmp_path)),
-        pandapower=False,
         parameters=PreprocessParameters(preprocess_bb_outages=True),
     )
     assert extract_busbar_outage_ids(network_data) == []

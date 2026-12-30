@@ -9,9 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pypowsybl
 import pytest
 from fsspec.implementations.dirfs import DirFileSystem
-from toop_engine_dc_solver.example_grids import case30_with_psts_pandapower
+from tests.network_data_pickle import load_network_data
 from toop_engine_dc_solver.postprocess.write_aux_data import write_aux_data
 from toop_engine_dc_solver.preprocess.convert_to_jax import convert_to_jax
 from toop_engine_dc_solver.preprocess.network_data import (
@@ -20,7 +21,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     extract_busbar_outage_ids,
     extract_nminus1_definition,
 )
-from toop_engine_dc_solver.preprocess.pandapower.pandapower_backend import PandaPowerBackend
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess import preprocess
 from toop_engine_interfaces.folder_structure import PREPROCESSING_PATHS
 from toop_engine_interfaces.nminus1_definition import (
@@ -147,11 +148,10 @@ def test_write_aux_data_keeps_importer_nminus1_definition(network_data_preproces
     )
 
 
-def test_write_aux_data_pst_ranges(tmp_path_factory: pytest.TempPathFactory) -> None:
-    tmp_path = tmp_path_factory.mktemp("test_write_aux_data_pst_ranges")
-    case30_with_psts_pandapower(tmp_path)
+def test_write_aux_data_pst_ranges(data_folder: Path) -> None:
+    tmp_path = data_folder
     filesystem_dir = DirFileSystem(str(tmp_path))
-    backend = PandaPowerBackend(filesystem_dir)
+    backend = PowsyblBackend(filesystem_dir)
     network_data = preprocess(backend)
 
     write_aux_data(tmp_path, network_data)
@@ -161,7 +161,23 @@ def test_write_aux_data_pst_ranges(tmp_path_factory: pytest.TempPathFactory) -> 
     )
 
     assert len(action_set.local_actions) == sum(len(x) for x in network_data.branch_action_set)
-    assert len(action_set.pst_ranges) == network_data.controllable_phase_shift_mask.sum()
+    assert len(action_set.pst_ranges) == network_data.controllable_phase_shift_mask.sum() == 2
+
+
+def test_extract_action_set_takes_the_tap_range_of_each_pst_from_the_grid_model(
+    three_node_pst_example_data_folder: Path,
+) -> None:
+    network_data = load_network_data(three_node_pst_example_data_folder / "network_data.pkl")
+    net = pypowsybl.network.load(three_node_pst_example_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    tap_changers = net.get_phase_tap_changers(attributes=["low_tap", "high_tap"])
+
+    action_set = extract_action_set(network_data)
+
+    assert action_set.pst_ranges
+    assert [(pst_range.low_tap, pst_range.high_tap) for pst_range in action_set.pst_ranges] == [
+        (int(tap_changers.at[pst_range.id, "low_tap"]), int(tap_changers.at[pst_range.id, "high_tap"]))
+        for pst_range in action_set.pst_ranges
+    ]
 
 
 def test_write_aux_data_persists_pst_groups_and_clipped_ranges(
@@ -207,5 +223,6 @@ def test_write_aux_data_persists_pst_groups_and_clipped_ranges(
 
     assert [pst_range.pst_group for pst_range in action_set.pst_ranges] == ["shared_group", "shared_group"]
     assert [pst_range.low_tap for pst_range in action_set.pst_ranges] == [5, 5]
-    assert [pst_range.high_tap for pst_range in action_set.pst_ranges] == [7, 7]
+    # Two taps from tap 5 on are taps 5 and 6
+    assert [pst_range.high_tap for pst_range in action_set.pst_ranges] == [6, 6]
     assert [pst_range.starting_tap for pst_range in action_set.pst_ranges] == [6, 6]

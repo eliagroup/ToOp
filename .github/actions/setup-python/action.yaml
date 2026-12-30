@@ -21,24 +21,34 @@ inputs:
     description: 'Additional arguments to pass to uv sync'
     required: false
     default: '--all-groups --all-extras --frozen'
+  enable-cache:
+    description: 'Whether to use the GitHub Actions cache for uv. Set to "false" in workflows that publish'
+    required: false
+    default: 'auto'
 
 runs:
   using: 'composite'
   steps:
     - uses: ./.github/actions/install-uv
+      with:
+        enable-cache: ${{ inputs.enable-cache }}
 
     - name: Set up requested Python
       if: inputs.python-version != ''
-      uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+      uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
       with:
         python-version: ${{ inputs.python-version }}
 
     - name: Set up project Python
       if: inputs.python-version == ''
-      uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+      uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
       with:
         python-version-file: ${{ inputs.python-version-file }}
 
     - name: Install dependencies
       shell: bash
-      run: uv sync ${{ inputs.sync-args }}
+      env:
+        SYNC_ARGS: ${{ inputs.sync-args }}
+      run: |
+        read -r -a sync_args <<< "$SYNC_ARGS"
+        uv sync "${sync_args[@]}"

@@ -67,7 +67,7 @@ def test_deserialization():
     with pytest.raises(ValueError):
         StartOptimizationCommand(
             optimization_id="test",
-            grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="test", coupling="tight")],
+            grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="test", coupling="tight")],
         )
 
     command = Command(
@@ -75,7 +75,7 @@ def test_deserialization():
             optimization_id="test",
             grid_files=[
                 GridFile(
-                    framework=Framework.PANDAPOWER,
+                    framework=Framework.PYPOWSYBL,
                     grid_folder="test",
                 )
             ],

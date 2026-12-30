@@ -379,7 +379,7 @@ class UcteImporterParameters(BaseImporterParameters):
     file will be loaded in one import/preprocessing run. For multiple timesteps, the preprocessing
     is triggered multiple times."""
 
-    data_type: Literal["ucte"] = "ucte"
+    data_type: Literal["ucte"] = "ucte"  # ty: ignore[incompatible-mutable-override] # constant tag of the importer type
     """A constant field to indicate that this is a UCTE importer"""
 
 
@@ -412,7 +412,7 @@ class CgmesImporterParameters(BaseImporterParameters):
     - TPBD.xml
     """
 
-    data_type: Literal["cgmes"] = "cgmes"
+    data_type: Literal["cgmes"] = "cgmes"  # ty: ignore[incompatible-mutable-override] # constant tag of the importer type
     """A constant field to indicate that this is a CGMES importer"""
 
 

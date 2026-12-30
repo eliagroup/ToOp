@@ -22,12 +22,7 @@ model {
           preprocessing does per station.
         '
       }
-      applyPp = component 'apply_asset_topo_pandapower' {
-        #pandapowerOnly
-        link https://eliagroup.github.io/ToOp/latest/references/reference_dc_solver/#toop_engine_dc_solver.postprocess.apply_asset_topo_pandapower 'apply_asset_topo_pandapower'
-      }
       applyPw = component 'apply_asset_topo_powsybl' {
-        #powsyblOnly
         link https://eliagroup.github.io/ToOp/latest/references/reference_dc_solver/#toop_engine_dc_solver.postprocess.apply_asset_topo_powsybl 'apply_asset_topo_powsybl'
         description 'Node-breaker switch changes, applied on a temporary network variant.'
       }
@@ -40,7 +35,6 @@ model {
         description 'Writes the modified grid back out as UCTE.'
       }
       sldExport = component 'Single line diagrams' {
-        #powsyblOnly
         link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.single_line_diagram.get_single_line_diagram_custom 'get_single_line_diagram_custom'
         description 'Substation layouts before and after the split.'
       }

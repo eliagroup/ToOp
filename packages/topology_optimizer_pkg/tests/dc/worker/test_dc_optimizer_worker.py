@@ -138,8 +138,8 @@ def test_main(
         ),
         grid_files=[
             GridFile(
-                framework=Framework.PANDAPOWER,
-                grid_folder="oberrhein",
+                framework=Framework.PYPOWSYBL,
+                grid_folder="complex_grid",
             )
         ],
         optimization_id="test",
@@ -231,7 +231,7 @@ def test_optimization_loop(
             ),
             loadflow_solver_config=LoadflowSolverParameters(distributed=distributed),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="oberrhein")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="complex_grid")],
         optimization_id="test",
     )
 
@@ -282,7 +282,7 @@ def test_optimization_loop_error_handling(
                 runtime_seconds=5,
             ),
         ),
-        grid_files=[GridFile(framework=Framework.PANDAPOWER, grid_folder="oberrhein")],
+        grid_files=[GridFile(framework=Framework.PYPOWSYBL, grid_folder="complex_grid")],
         optimization_id="test",
     )
 

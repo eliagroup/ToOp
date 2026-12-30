@@ -13,7 +13,7 @@ from functools import lru_cache
 import pandas as pd
 import pandera.polars as pal
 import polars as pl
-from beartype.typing import Type, TypeVar, cast
+from beartype.typing import Any, Type, TypeVar
 from pandera.pandas import DataFrameModel, Index
 from pandera.pandas import typing as pat
 
@@ -84,8 +84,10 @@ def get_empty_dataframe_from_model(model: Type[DataFrameModelT]) -> pat.DataFram
     ValueError
         If no index is found in the DataFrameModel, but it has been defined.
     """
-    df = _get_empty_dataframe_from_model_cached(model)
-    return cast(pat.DataFrame[DataFrameModelT], deepcopy(df))
+    # The cache erases the schema of the model it was called with, and validating every copy would defeat its purpose
+    cached_df: Any = _get_empty_dataframe_from_model_cached(model)
+    empty_df: pat.DataFrame[DataFrameModelT] = deepcopy(cached_df)
+    return empty_df
 
 
 @lru_cache(maxsize=None)

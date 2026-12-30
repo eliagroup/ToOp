@@ -45,6 +45,7 @@ An input (or business) N-1 definition is a Pydantic JSON dump of [`Nminus1Defini
 - A contingency whose name equals its id has no name of its own. It takes the name of its single element even if the grid has none for it, and, once three-winding transformers are converted, a contingency that outages exactly the three legs of one transformer takes the transformer's name (the leg name without `-Leg1`, `-Leg2` or `-Leg3`).
 - Contingencies that lose all their elements are dropped. The empty base case is kept.
 - SPPS rules are dropped as a whole if their contingency was dropped or if any condition or action element is not in the grid.
+- Legs (`<id>-Leg1`, `-Leg2`, `-Leg3`) of a three-winding transformer that is itself a monitored element are dropped from the monitored elements, with a `trafo3w_legs_dropped_from_monitored_elements` warning. The conversion monitors the legs of a monitored three-winding transformer instead, so the grid-validated definition lists each leg once.
 
 Three-winding transformers are referenced by their original id, which is why this validation runs on the grid before the conversion.
 

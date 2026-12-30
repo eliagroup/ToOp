@@ -33,7 +33,6 @@ the JAX solver says *bus* (`n_bus` in the PTDF). Use whichever the surrounding m
 
 - **Avoid:** "bus" when you mean a physical [busbar](#busbar-physical-vs-electrical).
   Note that in the N-1 definition `GridElement.kind == "bus"` refers to a busbar section or bus-breaker bus.
-- Note the different naming conventions in pandapower and powsybl. Pandapower has a unified "bus" concept that applies to across bus-branch buses and node-breaker nodes.
 ### Station / bus group
 
 A switchable group of busbars together with the assets connected to them. The asset-topology model calls it a *bus group*
@@ -175,7 +174,7 @@ The DC preprocessing reads the loading constraint only to decide whether a branc
 
 - **Code:** `LoadingConstraint` (`RELIEVE`, `HOLD`, `RELIEVE_HOLD`, `CAP`, `UNCONSTRAINED`), `MonitoredElement.loading_constraint`,
   `RELIEVE_CONSTRAINTS`, `HOLD_CONSTRAINTS`, `MONITORED_CONSTRAINTS`; masks `*_for_relieve`, `*_for_hold`;
-  `BackendInterface.get_branch_loading_constraints`, `NetworkData.branch_loading_constraints`;
+  `PowsyblBackend.get_branch_loading_constraints`, `NetworkData.branch_loading_constraints`;
   statistics `n_branches_relieve`, `n_branches_hold`, `n_branches_cap`; `DoubleLimits.hold_margin`, `minimum_hold_limit`.
 - **Avoid:** "optimized" for relieve and "non-worsening" for hold (the former names, also `*_for_optimized`, `*_for_non_worsening`);
   "observed" for relieve; "role" for the loading constraint.

@@ -583,21 +583,21 @@ def test_busbar_outage_equals_connected_element_outage(
 
 
 @pytest.mark.parametrize("powsybl_net", ["powsybl_bus_breaker_net", "powsybl_node_breaker_net"])
-def test_contingency_analysis_ray_vs_powsybl(powsybl_net: str, request, init_ray) -> None:
+def test_get_security_analysis_results_defaults_to_timestep_zero_in_parallel(powsybl_net: str, request) -> None:
     net = request.getfixturevalue(powsybl_net)
 
     nminus1_definition = get_full_nminus1_definition_powsybl(net)
 
-    lf_parallel_ray_polars = get_security_analysis_results(net, nminus1_definition, job_id="test_job", n_processes=2)
+    lf_default_timestep = get_security_analysis_results(net, nminus1_definition, job_id="test_job", n_processes=2)
 
-    lf_parallel_native_polars = get_security_analysis_results(
+    lf_timestep_zero = get_security_analysis_results(
         net,
         nminus1_definition,
         job_id="test_job",
         timestep=0,
         n_processes=2,
     )
-    assert lf_parallel_ray_polars == lf_parallel_native_polars
+    assert lf_default_timestep == lf_timestep_zero
 
 
 def test_run_contingency_analysis_powsybl_not_converging_basecase() -> None:

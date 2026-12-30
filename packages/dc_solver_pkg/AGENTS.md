@@ -5,8 +5,7 @@ Background reading: `docs/dc_solver/` (quickstart, preprocessing, busbar outage,
 
 ## Pipeline
 
-1. `preprocess/`: a `BackendInterface` implementation (`pandapower/pandapower_backend.py`, `powsybl/powsybl_backend.py`)
-   feeds `preprocess.preprocess()`, which produces `NetworkData` (`preprocess/network_data.py`).
+1. `preprocess/`: `PowsyblBackend` (`powsybl/powsybl_backend.py`) feeds `preprocess.preprocess()`, which produces `NetworkData` (`preprocess/network_data.py`).
 2. `preprocess/convert_to_jax.py::convert_to_jax()` turns `NetworkData` into `StaticInformation`.
    Always check the result with `jax/inputs.py::validate_static_information()`.
 3. `jax/inputs.py` saves and loads `StaticInformation` as HDF5 (`save_static_information`, `load_static_information`).
@@ -64,8 +63,7 @@ Skill: `enforcing-jax-typing-shapes`.
 
 ## Tests
 
-- Fixtures live in `tests/conftest.py`. Start with `jax_inputs` (case14) and only move to `jax_inputs_oberrhein`
-  or other large grids when the behaviour needs them.
+- Fixtures live in `tests/conftest.py`. Start with `jax_inputs` (IEEE 14 bus, powsybl) and only move to larger grids
+  (case30, case57, case300, the complex grid) when the behaviour needs them.
 - `tests/numpy_reference.py` is a NumPy reference implementation of the solver. Compare new JAX paths against it.
-- Backend changes must keep `packages/interfaces_pkg/tests/test_backend.py` and
-  `tests/test_example_grids.py::test_case57_backends_match` green.
+- Backend changes must keep `tests/preprocessing/test_powsybl_backend.py` green.

@@ -460,7 +460,6 @@ def filter_splits_by_bsdf(
     from_stat_bool = network_data.branch_direction[sub_id]
 
     assert tot_stat.shape == from_stat_bool.shape == (repo.shape[1],)
-    assert network_data.split_multi_outage_branches is not None
     effective_batch_size = max(1, batch_size)
     valid_mask_parts: list[np.ndarray] = []
     common_kwargs = {
@@ -843,7 +842,6 @@ def determine_injection_topology(
         local_busbar_a_mapping = network_data.busbar_a_mappings[sub_idx]
         assert network_data.injection_idx_at_nodes is not None
         n_injections_at_node = len(network_data.injection_idx_at_nodes[sub_idx])
-        assert network_data.injection_idx_at_nodes is not None
         local_injection_set = determine_injection_topology_sub(
             network_data,
             network_data.injection_idx_at_nodes[sub_idx],

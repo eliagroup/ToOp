@@ -369,9 +369,7 @@ def case30_without_relevant_subs(tmp_path_factory: pytest.TempPathFactory) -> Pa
     n_lines = len(pypowsybl.network.load(folder / PREPROCESSING_PATHS["grid_file_path_powsybl"]).get_lines())
     np.save(masks_folder / NETWORK_MASK_NAMES["line_disconnectable"], np.ones(n_lines, dtype=bool))
 
-    _, static_information, _ = load_grid(
-        DirFileSystem(str(folder)), pandapower=False, lf_params=get_cgmes_distributed_slack_parameters()
-    )
+    _, static_information, _ = load_grid(DirFileSystem(str(folder)), lf_params=get_cgmes_distributed_slack_parameters())
     dynamic_information = static_information.dynamic_information
     assert dynamic_information.n_actions == 0
     assert dynamic_information.n_disconnectable_branches > 0

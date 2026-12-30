@@ -3,16 +3,16 @@
 Architecture-as-code for the ToOp engine, written in [LikeC4](https://likec4.dev).
 The `.c4` files here are the source of truth; everything else is generated.
 
-<!-- markdown-link-check-disable -->
 **[Browse the diagrams online](https://eliagroup.github.io/ToOp/latest/architecture/app/)**
 — the interactive app, published with the docs for the newest release. Pan,
 zoom, search, and click into any nested element.
-<!-- markdown-link-check-enable -->
 
 For a lighter, narrated tour of the same pipeline, open the interactive tour,
 [`docs/tour/index.html`](../tour/index.html): a standalone page with no build
 step that walks input → importer → DC-Optimizer → AC-Validator → results, with an
 animated sketch per component and the package dependency graph.
+
+[▶ Take the interactive tour](../tour/index.html){ .md-button .md-button--primary }
 
 ## Start the viewer
 
@@ -44,14 +44,11 @@ Each view answers one question. Start with `overview`.
 | `nminus1Journeys` | How is the N-1 definition built, with and without an input N-1 definition? |
 | `dcWorkerInternals` | How do repertoire, mutation, scoring and the GPU solver fit together? |
 | `acValidatorInternals` | How does a DC candidate get selected, checked and accepted? |
-| `contingencyAnalysis` | What can pandapower and PyPowSyBl each do, and what does each fill in? |
+| `contingencyAnalysis` | Which runner computes an N-1, and what does it fill in? |
 | `assetTopology` | How does a topology travel from the grid file to an export? |
 | `loadflowFormat` | What is inside a stored loadflow folder? |
 | `optimizerCoordination` | How do the client and the two optimizer stages talk to each other today? |
 | `index` | Everything at one level. |
-
-In `contingencyAnalysis`, color carries meaning: **green** works on both
-backends, **amber** is pandapower only, **violet** is PyPowSyBl only.
 
 Boxes that map onto a module or function link to the published API reference, so
 you can click from a diagram straight to the docstring.

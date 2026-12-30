@@ -13,6 +13,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 from beartype.typing import List, Literal, Optional, Type, TypeAlias, Union
+from pandera.api.pandas.model_config import BaseConfig
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
@@ -20,30 +21,30 @@ NODE_TYPES: TypeAlias = Literal["busbar", "node"]
 SWITCH_TYPES: TypeAlias = Literal["DISCONNECTOR", "BREAKER", "LOAD_BREAK_SWITCH", "CB", "DS", "LBS"]
 
 # Note: a PHASE_SHIFTER is a special type of TWO_WINDING_TRANSFORMER with the same voltage level on both sides
-BRANCH_TYPES_POWSYBL: TypeAlias = Literal[
+BRANCH_TYPES: TypeAlias = Literal[
     "LINE",
     "TWO_WINDING_TRANSFORMER",
     "PHASE_SHIFTER",
     "TWO_WINDING_TRANSFORMER_WITH_TAP_CHANGER",
     "THREE_WINDINGS_TRANSFORMER",
 ]
-BRANCH_TYPES_PANDAPOWER: TypeAlias = Literal["line", "trafo", "trafo3w", "dcline", "tcsc", "impedance"]
-
-BRANCH_TYPES: TypeAlias = Union[BRANCH_TYPES_POWSYBL, BRANCH_TYPES_PANDAPOWER]
 
 EDGE_ID: TypeAlias = tuple[int, int]
 
 DUPLICATED_EDGE_SUFFIX: TypeAlias = Literal["_FROM", "_TO"]
 
 
+class ValidationOnlyConfig(BaseConfig):
+    """Disable schema-driven dataframe shaping."""
+
+    coerce = False
+    add_missing_columns = False
+
+
 class ValidationOnlyDataFrameModel(pa.DataFrameModel):
     """Pandera base model configured for validation-only usage."""
 
-    class Config:
-        """Disable schema-driven dataframe shaping."""
-
-        coerce = False
-        add_missing_columns = False
+    Config = ValidationOnlyConfig
 
 
 class SubstationInformation(BaseModel):
@@ -315,9 +316,7 @@ class BranchSchema(AssetSchema):
     to_node: pat.Series[int] = pa.Field()
     """The nodes int_id of the node where the branch ends."""
 
-    asset_type: pat.Series[str] = pa.Field(
-        isin=[branch_type for branch_type_model in BRANCH_TYPES.__args__ for branch_type in branch_type_model.__args__]
-    )
+    asset_type: pat.Series[str] = pa.Field(isin=list(BRANCH_TYPES.__args__))
     """The type of the branch."""
 
     node_tuple: Optional[pat.Series[object]] = pa.Field(nullable=True, description="optional")

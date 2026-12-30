@@ -1508,7 +1508,7 @@ def topology_diff(
         branch_disconnection_diff,
         injection_disconnection_diff,
     ) = accumulate_diffs(realized_stations)
-    return RealizedTopology(  # ty: ignore[deprecated] # intentional compat pending RuntimeAssetTopology migration
+    realized_topology = RealizedTopology(  # ty: ignore[deprecated] # intentional compat pending RuntimeAssetTopology migration
         master_data=master_data,
         bus_groups=target_bus_groups,
         coupler_diff=coupler_diff,
@@ -1517,6 +1517,7 @@ def topology_diff(
         branch_disconnection_diff=branch_disconnection_diff,
         injection_disconnection_diff=injection_disconnection_diff,
     )
+    return realized_topology
 
 
 def order_bus_group_assets(bus_group: RuntimeBusGroup, asset_ids: list[str]) -> tuple[RuntimeBusGroup, list[str], list[str]]:

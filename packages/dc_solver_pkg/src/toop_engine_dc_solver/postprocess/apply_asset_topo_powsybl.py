@@ -923,7 +923,7 @@ def apply_topology_bus_branch_bus_groups(
         injection_disconnection_diff,
     ) = accumulate_diffs(realized_stations)
 
-    return RealizedTopology(  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
+    realized_topology = RealizedTopology(  # ty: ignore[deprecated] # RuntimeAssetTopology migration pending
         bus_groups=[realized_station.bus_group for realized_station in realized_stations],
         coupler_diff=coupler_diff,
         branch_reassignment_diff=branch_reassignment_diff,
@@ -931,6 +931,7 @@ def apply_topology_bus_branch_bus_groups(
         branch_disconnection_diff=branch_disconnection_diff,
         injection_disconnection_diff=injection_disconnection_diff,
     )
+    return realized_topology
 
 
 @pa.check_types

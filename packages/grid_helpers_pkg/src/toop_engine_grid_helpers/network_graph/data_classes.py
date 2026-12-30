@@ -13,6 +13,7 @@ import pandas as pd
 import pandera.pandas as pa
 import pandera.typing as pat
 from beartype.typing import List, Literal, Optional, Type, TypeAlias, Union
+from pandera.api.pandas.model_config import BaseConfig
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
 
@@ -33,14 +34,17 @@ EDGE_ID: TypeAlias = tuple[int, int]
 DUPLICATED_EDGE_SUFFIX: TypeAlias = Literal["_FROM", "_TO"]
 
 
+class ValidationOnlyConfig(BaseConfig):
+    """Disable schema-driven dataframe shaping."""
+
+    coerce = False
+    add_missing_columns = False
+
+
 class ValidationOnlyDataFrameModel(pa.DataFrameModel):
     """Pandera base model configured for validation-only usage."""
 
-    class Config:
-        """Disable schema-driven dataframe shaping."""
-
-        coerce = False
-        add_missing_columns = False
+    Config = ValidationOnlyConfig
 
 
 class SubstationInformation(BaseModel):

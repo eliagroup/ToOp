@@ -356,6 +356,8 @@ Good names make most review comments unnecessary. Before you open a PR, read you
 - Where ty cannot infer a type, for example the result of a pandas, JAX or pypowsybl call, annotate the variable where
   it is defined (`limits: pd.DataFrame = ...`) instead of ignoring the diagnostic or weakening the return type.
 - Annotated variables are checked at runtime by beartype in the tests, so the annotation has to be true.
+- Return statements carry no `# ty: ignore` and no `cast`. If the returned value is untyped, annotate a local variable
+  and return that; for dataframes with a schema, return the result of `Schema.validate(...)`.
 - Keep a `# ty: ignore[<rule>]` for library limitations only, scoped to the rule and followed by the reason.
 
 ### Docstrings and comments

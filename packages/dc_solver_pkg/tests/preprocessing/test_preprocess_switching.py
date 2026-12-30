@@ -11,7 +11,9 @@ from pathlib import Path
 import jax.numpy as jnp
 import networkx as nx
 import numpy as np
+import pytest
 from beartype.typing import get_args
+from toop_engine_dc_solver.preprocess import preprocess_switching
 from toop_engine_dc_solver.preprocess.preprocess_switching import (
     identify_unnecessary_configurations,
     make_optimal_separation_set,
@@ -326,3 +328,29 @@ def test_prepare_for_separation_set_node_breaker_test_station():
     )
     assert isinstance(preprocessed_station, SimplifiedBusGroup)
     assert len(preprocessed_station.couplers)
+
+
+@pytest.mark.parametrize(
+    ("best_effort_step", "failing_step"),
+    [
+        ("_filter_disconnected_busbars_best_effort", "filter_disconnected_busbars"),
+        ("_filter_duplicate_couplers_best_effort", "filter_duplicate_couplers"),
+        ("_fix_multi_connected_assets_best_effort", "fix_multi_connected_without_coupler"),
+    ],
+)
+def test_best_effort_steps_keep_the_station_when_the_step_fails(
+    best_effort_step: str, failing_step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("broken station")
+
+    station = build_runtime_bus_group(
+        "station", [RuntimeBusbar(grid_model_id="bb1", int_id=0)], [], [], np.zeros((1, 0), dtype=bool)
+    )
+    monkeypatch.setattr(preprocess_switching, failing_step, fail)
+
+    result, problems, error = getattr(preprocess_switching, best_effort_step)(station)
+
+    assert result is station
+    assert problems == []
+    assert "broken station" in error

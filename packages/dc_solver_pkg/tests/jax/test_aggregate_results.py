@@ -18,6 +18,7 @@ from beartype.typing import Callable
 from toop_engine_contingency_analysis.compute_metrics import compute_metrics
 from toop_engine_contingency_analysis.pypowsybl import run_contingency_analysis_powsybl
 from toop_engine_dc_solver.jax.aggregate_results import (
+    _select_max_fn,
     aggregate_matrix_to_metric,
     aggregate_n_1_matrix,
     aggregate_to_metric,
@@ -1072,3 +1073,43 @@ def test_aggregate_to_metric_pst_switching_distance() -> None:
     )
 
     assert switching_distance_linear == 3.0, f"Expected linear switching distance 3.0, got {switching_distance_linear}"
+
+
+def test_get_max_flow_n_1_matrix_ignores_nan_only_with_nanmax() -> None:
+    n_1_matrix = jnp.array([[[1.0, jnp.nan], [-3.0, 2.0]]])
+    max_mw_flow = jnp.array([1.0, 1.0])
+
+    assert jnp.isnan(get_max_flow_n_1_matrix(n_1_matrix, max_mw_flow, aggregate_strategy="max"))
+    assert get_max_flow_n_1_matrix(n_1_matrix, max_mw_flow, aggregate_strategy="nanmax") == 3.0
+
+
+def test_select_max_fn_raises_when_strategy_is_unknown() -> None:
+    with pytest.raises(ValueError, match="Unknown aggregate strategy: median"):
+        get_unwrapped_function(_select_max_fn)("median")
+
+
+@pytest.mark.parametrize(
+    ("metric", "message"),
+    [("cross_coupler_flow", "No cross_coupler_flows"), ("switching_distance", "No branch_action_index")],
+)
+def test_aggregate_to_metric_raises_when_the_results_lack_the_input(metric: str, message: str) -> None:
+    flow = jnp.ones((1, 2, 3))
+    lf_res = SolverLoadflowResults(
+        n_0_matrix=flow[:, 0],
+        n_1_matrix=flow,
+        cross_coupler_flows=None,
+        branch_action_index=None,
+        branch_topology=jnp.zeros((1, 2), dtype=bool),
+        sub_ids=jnp.array([0]),
+        injection_topology=jnp.zeros((1, 2), dtype=bool),
+        disconnections=None,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        aggregate_to_metric(
+            lf_res,
+            BranchLimits(max_mw_flow=jnp.ones(3)),
+            reassignment_distance=jnp.array([0]),
+            n_relevant_subs=1,
+            metric=metric,
+        )

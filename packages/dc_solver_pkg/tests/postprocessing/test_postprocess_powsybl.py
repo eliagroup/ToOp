@@ -1580,3 +1580,22 @@ def test_n0_in_ac_split_with_disconnections(preprocessed_powsybl_data_folder: Pa
     assert np.sum(ac_better) > np.sum(dc_better), "DC Better"
     # Comment this in if you want the test to always fail
     # assert np.sum(dc_better) > np.sum(ac_better), "AC Better"
+
+
+def test_powsybl_runner_raises_when_dc_results_are_not_polars(
+    preprocessed_powsybl_data_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = PowsyblRunner()
+    runner.load_base_grid(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["grid_file_path_powsybl"])
+    runner.store_nminus1_definition(
+        load_nminus1_definition(preprocessed_powsybl_data_folder / PREPROCESSING_PATHS["dc_nminus1_definition_file_path"])
+    )
+    monkeypatch.setattr(
+        "toop_engine_dc_solver.postprocess.postprocess_powsybl.run_contingency_analysis_powsybl",
+        lambda **_kwargs: None,
+    )
+
+    with pytest.raises(TypeError, match="Expected polars loadflow results"):
+        runner.run_dc_n_0([], [])
+    with pytest.raises(TypeError, match="Expected polars loadflow results"):
+        runner.run_dc_loadflow([], [])

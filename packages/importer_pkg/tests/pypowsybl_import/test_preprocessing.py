@@ -1056,3 +1056,29 @@ def test_import_grid_with_security_analysis_monitored_trafo3w_legs_in_input_are_
     monitored_ids = [element.id for element in definition.monitored_elements]
     assert trafo3w_id not in monitored_ids
     assert [monitored_ids.count(leg_id) for leg_id in leg_ids] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("fail_on_non_convergence", [True, False])
+def test_find_converging_loadflow_params_raises_when_every_loadflow_fails(
+    ucte_file: Path,
+    ucte_importer_parameters: UcteImporterParameters,
+    monkeypatch: pytest.MonkeyPatch,
+    fail_on_non_convergence: bool,
+) -> None:
+    def failing_run_ac(*_args: object, **_kwargs: object) -> None:
+        raise pypowsybl.PyPowsyblError("loadflow failed")
+
+    network = pypowsybl.network.load(ucte_file)
+    parameters = ucte_importer_parameters.model_copy(update={"fail_on_non_convergence": fail_on_non_convergence})
+    monkeypatch.setattr(pypowsybl.loadflow, "run_ac", failing_run_ac)
+
+    with pytest.raises(RuntimeError, match="failed with an error for all loadflow parameters"):
+        preprocessing.find_converging_loadflow_params(parameters, network)
+
+
+def test_get_slack_ids_returns_generator_buses_when_reference_priorities_are_set() -> None:
+    network = pypowsybl.network.create_ieee14()
+    generator_id = network.get_generators().index[0]
+    network.create_extensions("referencePriorities", id=generator_id, priority=1)
+
+    assert preprocessing.get_slack_ids(network) == network.get_generators()["bus_id"].to_list()

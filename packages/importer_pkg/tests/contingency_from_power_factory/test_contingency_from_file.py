@@ -19,6 +19,7 @@ from toop_engine_importer.contingency_from_power_factory.contingency_from_file i
     match_contingencies_column,
     match_contingencies_with_suffix,
 )
+from toop_engine_importer.contingency_from_power_factory.helper_functions import get_stats_n1_list_found
 from toop_engine_importer.contingency_from_power_factory.power_factory_data_class import (
     AllGridElementsSchema,
     ContingencyImportSchemaPowerFactory,
@@ -311,3 +312,23 @@ def test_match_contingencies_with_suffix() -> None:
         "Line1-3_w_trafo_leg_1",
         "Line2-3_w_trafo_leg_1",
     ]
+
+
+def test_get_stats_n1_list_found_counts_found_and_missing_elements() -> None:
+    n1_definition = pd.DataFrame(
+        {
+            "contingency_name": ["found", "missing"],
+            "contingency_id": [1, 2],
+            "power_factory_grid_model_name": ["Line1", "Bay1 SW"],
+            "power_factory_grid_model_fid": ["", ""],
+            "power_factory_grid_model_rdf_id": ["", ""],
+            "element_type": ["LINE", None],
+            "grid_model_id": ["line1", None],
+            "grid_model_name": ["Line1", None],
+        }
+    )
+
+    stats = get_stats_n1_list_found(ContingencyMatchSchema.validate(n1_definition))
+
+    assert stats["stats"] == {"LINE": 1, "NA": 1}
+    assert stats["stats_not_found_name"]["switch"] == ["Bay1 SW"]

@@ -217,3 +217,11 @@ def test_loadflow_results_equality_ifferent_index():
     lfr2 = deepcopy(lfr1)
     lfr2.branch_results.index = lfr2.branch_results.index.set_levels(lfr2.branch_results.index.levels[0] + 1, level=0)
     assert lfr1 != lfr2
+
+
+def test_loadflow_results_equality_when_a_required_table_is_missing() -> None:
+    results = get_loadflow_results_example(job_id="job", timestep=0, size=2)
+    without_nodes = results.model_copy(update={"node_results": None})
+
+    assert results != without_nodes
+    assert without_nodes == without_nodes.model_copy()

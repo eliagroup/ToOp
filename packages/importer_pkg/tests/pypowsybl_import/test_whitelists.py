@@ -7,6 +7,7 @@
 
 import pandas as pd
 import pypowsybl
+import pytest
 from toop_engine_importer.pypowsybl_import import dacf_whitelists, network_analysis
 
 
@@ -117,3 +118,10 @@ def test_apply_white_list_to_operational_limits(ucte_file):
     for i, (key, value) in expected_limits.items():
         assert op_lim_new.iloc[i]["value"] == value
         assert op_lim_new.index.get_level_values("element_id")[i] == key
+
+
+@pytest.mark.parametrize(
+    ("node_id", "expected"), [("D8SU1_11", "bus_breaker_bus"), ("D8SU1_1", "voltage_level"), ("D8SU1", None)]
+)
+def test_get_node_column_prefix_depends_on_the_node_id_length(node_id: str, expected: str | None) -> None:
+    assert dacf_whitelists._get_node_column_prefix(node_id) == expected

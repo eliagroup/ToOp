@@ -13,7 +13,6 @@ agree. These tests pin that agreement, and that the policy reaches the runners t
 
 import pytest
 from pydantic import ValidationError
-from toop_engine_dc_solver.postprocess.postprocess_pandapower import PandapowerRunner
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import PowsyblRunner
 from toop_engine_interfaces.loadflow_result_filter import (
     BranchLoadflowResultFilter,
@@ -81,7 +80,7 @@ def test_rejected_ga_configurations():
         ACGAParameters(result_filter=LoadflowResultFilter(branch_filters=BranchLoadflowResultFilter(loading_above=1.5)))
 
 
-@pytest.mark.parametrize("runner_class", [PandapowerRunner, PowsyblRunner])
+@pytest.mark.parametrize("runner_class", [PowsyblRunner])
 def test_runners_carry_the_policy(runner_class):
     """The runners hold the policy for every loadflow they run, and default to keeping every row."""
     policy = _policy(vm_loading_above=0.7, vm_basecase_deviation_above=5.0)

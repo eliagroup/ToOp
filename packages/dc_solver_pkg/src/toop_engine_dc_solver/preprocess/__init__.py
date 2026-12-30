@@ -7,8 +7,6 @@
 
 """Backend/preprocessing/postprocessing functionalities for the DC solver, refactored version."""
 
-from toop_engine_interfaces.backend import BackendInterface
-
 from .action_set import (
     enumerate_branch_actions,
     pad_out_action_set,
@@ -19,7 +17,6 @@ from .network_data import (
     assert_network_data,
     extract_network_data_from_interface,
 )
-from .pandapower.pandapower_backend import PandaPowerBackend
 from .powsybl.powsybl_backend import PowsyblBackend
 from .preprocess import (
     add_bus_b_columns_to_ptdf,
@@ -38,9 +35,7 @@ from .preprocess import (
 )
 
 __all__ = [
-    "BackendInterface",
     "NetworkData",
-    "PandaPowerBackend",
     "PowsyblBackend",
     "add_bus_b_columns_to_ptdf",
     "add_nodal_injections_to_network_data",

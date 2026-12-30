@@ -33,7 +33,7 @@ Curious how it all fits together? The interactive tour walks you through a whole
 * [Usage](usage.md) – the packages, and the two ways to drive ToOp: from Python or through Kafka
 * [How it works](how_it_works.md) – the three stages of a run, the architecture and the GPU solver
 * Code reference – the API of every package, in the navigation on the left
-* Talks at LF Energy: <!-- markdown-link-check-disable -->[2025](https://www.youtube.com/watch?v=XteDpNsX75A) and [2024](https://lfenergy.org/lf-energy-summit-recap-and-video-a-gpu-native-approach-on-tackling-grid-topology-optimization/)<!-- markdown-link-check-enable -->
+* Talks at LF Energy: [2025](https://www.youtube.com/watch?v=XteDpNsX75A) and [2024](https://lfenergy.org/lf-energy-summit-recap-and-video-a-gpu-native-approach-on-tackling-grid-topology-optimization/)
 
 ToOp ships no GUI or system integration: you drive it from Python or through Kafka commands.
 
@@ -44,6 +44,10 @@ We believe topology optimization works best when it is developed jointly and app
 * **Contributing:** have a look at our [contribution guide](contribution_guide.md).
 * **Roadmap:** see the [open feature requests and planned work](roadmap.md).
 * **Contact:** do not hesitate to reach out if you are interested in the project or need help with the setup. Your first point of contact is <a href="mailto:ToOp@eliagroup.eu">ToOp@eliagroup.eu</a>.
+
+## Changelog
+
+ToOp is versioned through [GitHub Releases](https://github.com/eliagroup/ToOp/releases): every release has a version tag, and these docs are published once per release. The changes of each version are listed in its release notes at [github.com/eliagroup/ToOp/releases](https://github.com/eliagroup/ToOp/releases).
 
 ## Citing ToOp
 
@@ -63,4 +67,4 @@ ToOp builds on JAX, and we gladly credit its authors:
 
 ## License
 
-Distributed under MPL 2.0. <!-- markdown-link-check-disable -->See [LICENSE](https://github.com/eliagroup/ToOp/blob/main/LICENSE).<!-- markdown-link-check-enable -->
+Distributed under MPL 2.0. See [LICENSE](https://github.com/eliagroup/ToOp/blob/main/LICENSE).

@@ -29,19 +29,21 @@ runs:
     - name: Run tests with code coverage report
       shell: bash
       run: |
-        uv run pytest -n ${{ inputs.workers }} packages/${{ inputs.package }}/tests \
+        uv run pytest -n "$WORKERS" "packages/$PACKAGE/tests" \
           --dist loadgroup \
-          --cov=packages/${{ inputs.package }}/src \
+          "--cov=packages/$PACKAGE/src" \
           --cov-config=.coveragerc \
           --cov-report term-missing 
       env:
+        PACKAGE: ${{ inputs.package }}
+        WORKERS: ${{ inputs.workers }}
         CLEANUP_RAY_AFTER_TESTS: true
         COVERAGE_FILE: coverage-data-${{ inputs.package }}
         RAY_ENABLE_UV_RUN_RUNTIME_ENV: "0"
         UV_PROJECT: packages/${{ inputs.package }}
 
     - name: Upload coverage report
-      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: coverage-${{ inputs.package }}
         path: coverage-data-${{ inputs.package }}

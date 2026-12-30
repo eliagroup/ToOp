@@ -12,7 +12,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
-from beartype.typing import Any, Final, Literal, Optional, TypeAlias, Union
+from beartype.typing import Any, Literal, Optional, TypeAlias, Union
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt, model_validator
 from toop_engine_interfaces.types import LimitCase
 
@@ -238,7 +238,7 @@ class BaseImporterParameters(BaseModel):
     For instance a .uct for UCTE data or a .zip for CGMES data.
     """
 
-    data_type: Final[GridModelType]
+    data_type: GridModelType
     """The type of data that is being imported.
 
     This will determine the importer that is used to load the data."""
@@ -379,7 +379,7 @@ class UcteImporterParameters(BaseImporterParameters):
     file will be loaded in one import/preprocessing run. For multiple timesteps, the preprocessing
     is triggered multiple times."""
 
-    data_type: Literal["ucte"] = "ucte"
+    data_type: Literal["ucte"] = "ucte"  # ty: ignore[incompatible-mutable-override] # constant tag of the importer type
     """A constant field to indicate that this is a UCTE importer"""
 
 
@@ -412,7 +412,7 @@ class CgmesImporterParameters(BaseImporterParameters):
     - TPBD.xml
     """
 
-    data_type: Literal["cgmes"] = "cgmes"
+    data_type: Literal["cgmes"] = "cgmes"  # ty: ignore[incompatible-mutable-override] # constant tag of the importer type
     """A constant field to indicate that this is a CGMES importer"""
 
 

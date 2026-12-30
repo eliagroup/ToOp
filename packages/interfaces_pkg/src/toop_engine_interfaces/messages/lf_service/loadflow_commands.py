@@ -134,7 +134,7 @@ class JobWithCGMESChanges(Job):
     There must be as many entries as timesteps in the grid, but the same file can be referenced multiple times.
     """
 
-    job_type: Literal["cgmes_changes"] = "cgmes_changes"
+    job_type: Literal["cgmes_changes"] = "cgmes_changes"  # ty: ignore[incompatible-attribute-override] # constant tag of the job type
     """An identifier for the discriminated union"""
 
 
@@ -174,20 +174,20 @@ class JobWithInjectionAdditions(Job):
     additions: list[InjectionAddition]
     """The injections that are added to the grid"""
 
-    job_type: Literal["injection_additions"] = "injection_additions"
+    job_type: Literal["injection_additions"] = "injection_additions"  # ty: ignore[incompatible-attribute-override] # constant tag of the job type
     """An identifier for the discriminated union"""
 
 
 class BaseGrid(BaseModel, ABC):
-    """A base class for grid files. This is not to be used directly, but to be subclassed"""
+    """A base class for grid files. This is not to be used directly, but to be subclassed
+
+    Every subclass sets a ``grid_type`` literal as the identifier for the discriminated union.
+    """
 
     n_1_definition: Optional[Nminus1Definition] = None
     """The N-1 cases that are to be computed. If this is provided, this shall overwrite the N-1 cases that are defined in
     the grid files if the format supports such definition. If this is not provided, the N-1 cases that are defined in the
     grid files shall be used. If neither is provided, the engine should throw an error."""
-
-    grid_type: Literal["cgmes", "ucte", "powsybl"]
-    """An identifier for the discriminated union, to be set by the subclasses"""
 
 
 class CGMESGrid(BaseGrid):

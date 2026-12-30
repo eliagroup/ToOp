@@ -383,3 +383,18 @@ def test_get_failed_node_results():
 
     res = get_failed_node_results(timestep=timestep, failed_outages=failed_outages, monitored_nodes=[])
     assert len(res) == 0, "Result should be empty when no monitored nodes are provided"
+
+
+def test_extract_branch_results_returns_empty_arrays_when_no_branch_is_monitored() -> None:
+    res = get_loadflow_results_example(job_id="test_job", timestep=0, size=2)
+
+    n_0, n_1 = extract_branch_results(
+        branch_results=res.branch_results,
+        basecase="BASECASE",
+        contingencies=["contingency_1", "contingency_2"],
+        monitored_branches=[],
+        timestep=0,
+    )
+
+    assert n_0.shape == (0,)
+    assert n_1.shape == (2, 0)

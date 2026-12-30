@@ -13,7 +13,7 @@ The loadflow results here mirror what is defined in loadflow_results.py, but use
 import pandera.polars as pal
 import pandera.typing.polars as patpl
 import polars as pl
-from beartype.typing import Optional, Self, Union
+from beartype.typing import Optional, Union
 from polars.testing import assert_frame_equal
 from pydantic import BaseModel, Field
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
@@ -32,7 +32,7 @@ from toop_engine_interfaces.loadflow_results import (
 )
 
 
-class BranchResultSchemaPolars(pal.DataFrameModel, BranchResultSchema):
+class BranchResultSchemaPolars(pal.DataFrameModel, BranchResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of BranchResultSchema."""
 
     pass
@@ -61,55 +61,55 @@ class BranchLimitSchemaPolars(pal.DataFrameModel):
     """The current limit in A."""
 
 
-class LimitViolationSchemaPolars(pal.DataFrameModel, LimitViolationSchema):
+class LimitViolationSchemaPolars(pal.DataFrameModel, LimitViolationSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of LimitViolationSchema."""
 
     pass
 
 
-class NodeResultSchemaPolars(pal.DataFrameModel, NodeResultSchema):
+class NodeResultSchemaPolars(pal.DataFrameModel, NodeResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of NodeResultSchema."""
 
     pass
 
 
-class ConnectivityResultSchemaPolars(pal.DataFrameModel, ConnectivityResultSchema):
+class ConnectivityResultSchemaPolars(pal.DataFrameModel, ConnectivityResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of ConnectivityResultSchema."""
 
     pass
 
 
-class VADiffResultSchemaPolars(pal.DataFrameModel, VADiffResultSchema):
+class VADiffResultSchemaPolars(pal.DataFrameModel, VADiffResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of VADiffResultSchema."""
 
     pass
 
 
-class SwitchResultsSchemaPolars(pal.DataFrameModel, SwitchResultsSchema):
+class SwitchResultsSchemaPolars(pal.DataFrameModel, SwitchResultsSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of SwitchResultsSchema."""
 
     pass
 
 
-class RegulatingElementResultSchemaPolars(pal.DataFrameModel, RegulatingElementResultSchema):
+class RegulatingElementResultSchemaPolars(pal.DataFrameModel, RegulatingElementResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of RegulatingElementResultSchema."""
 
     pass
 
 
-class ConvergedSchemaPolars(pal.DataFrameModel, ConvergedSchema):
+class ConvergedSchemaPolars(pal.DataFrameModel, ConvergedSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of ConvergedSchema."""
 
     pass
 
 
-class SppsResultsSchemaPolars(pal.DataFrameModel, SppsResultsSchema):
+class SppsResultsSchemaPolars(pal.DataFrameModel, SppsResultsSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of SppsResultsSchema."""
 
     pass
 
 
-class CascadeResultSchemaPolars(pal.DataFrameModel, CascadeResultSchema):
+class CascadeResultSchemaPolars(pal.DataFrameModel, CascadeResultSchema):  # ty: ignore[invalid-generic-class] # pandera reuses the pandas schema fields for polars
     """Polars variant of CascadeResultSchema."""
 
     pass
@@ -135,7 +135,7 @@ class LoadflowResultsPolars(BaseModel):
     job_id: str
     """The id of the computation job that created these loadflows"""
 
-    branch_results: Union[patpl.LazyFrame[BranchResultSchemaPolars], pl.LazyFrame] = None
+    branch_results: Union[patpl.LazyFrame[BranchResultSchemaPolars], pl.LazyFrame, None] = None
     """The results for the branches. If no branches are monitored, this is the empty DataFrame.
     Non converging contingencys/timesteps are to be omitted"""
 
@@ -143,19 +143,19 @@ class LoadflowResultsPolars(BaseModel):
     """The current limits of the monitored branch sides, one row per limit name.
     None if the backend does not provide them, in which case the loading of the branch results is all there is."""
 
-    node_results: Union[patpl.LazyFrame[NodeResultSchemaPolars], pl.LazyFrame] = None
+    node_results: Union[patpl.LazyFrame[NodeResultSchemaPolars], pl.LazyFrame, None] = None
     """The results for the nodes. If no nodes are monitored, this is the empty DataFrame."""
 
-    regulating_element_results: Union[patpl.LazyFrame[RegulatingElementResultSchemaPolars], pl.LazyFrame] = None
+    regulating_element_results: Union[patpl.LazyFrame[RegulatingElementResultSchemaPolars], pl.LazyFrame, None] = None
     """The results for the regulating elements. If no regulating elements are monitored, this is the empty DataFrame."""
 
-    converged: Union[patpl.LazyFrame[ConvergedSchemaPolars], pl.LazyFrame] = None
+    converged: Union[patpl.LazyFrame[ConvergedSchemaPolars], pl.LazyFrame, None] = None
     """The convergence information for each timestep and contingency.
     If there were non-converging loadflows for some timesteps/contingencys, these results should be omitted from the other
     tables.
     """
 
-    va_diff_results: Union[patpl.LazyFrame[VADiffResultSchemaPolars], pl.LazyFrame] = None
+    va_diff_results: Union[patpl.LazyFrame[VADiffResultSchemaPolars], pl.LazyFrame, None] = None
     """The voltage angle difference results for each timestep and contingency.
     Considers the ends of the outaged branch, aswell as all open switches in monitored elements.
     """
@@ -226,7 +226,7 @@ class LoadflowResultsPolars(BaseModel):
         """
         return self.branch_violations is not None
 
-    def __eq__(self, lf_result: Self) -> bool:
+    def __eq__(self, lf_result: object) -> bool:
         """Compare two LoadflowResults objects for equality.
 
         Rounds floats to 6 decimal places for comparison.
@@ -257,14 +257,6 @@ class LoadflowResultsPolars(BaseModel):
         if not simple_checks:
             return False
 
-        kw_args_testing = {
-            "check_row_order": True,
-            "check_column_order": False,
-            "check_dtypes": True,
-            "check_exact": False,
-            "abs_tol": rounding_accuracy,
-        }
-
         def assert_optional_frame_equal(left: pl.LazyFrame | None, right: pl.LazyFrame | None) -> None:
             """Assert that optional polars frames are equal.
 
@@ -292,7 +284,11 @@ class LoadflowResultsPolars(BaseModel):
             assert_frame_equal(
                 left.fill_nan(None).sort(row_identifier_columns).collect(),
                 right.fill_nan(None).sort(row_identifier_columns).collect(),
-                **kw_args_testing,
+                check_row_order=True,
+                check_column_order=False,
+                check_dtypes=True,
+                check_exact=False,
+                abs_tol=rounding_accuracy,
             )
 
         try:

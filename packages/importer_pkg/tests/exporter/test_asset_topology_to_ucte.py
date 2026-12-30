@@ -662,3 +662,13 @@ def test_handle_duplicated_grid_ids():
         match="Duplicated grid_model_ids could not be resolved. More than 20 iterations have been reached.",
     ):
         handle_duplicated_grid_ids(ucte_df)
+
+
+def test_asset_topo_to_uct_raises_when_no_input_file_is_known(ucte_asset_topology, tmp_path: Path) -> None:
+    master_data, _stations = deepcopy(ucte_asset_topology)
+
+    with pytest.raises(ValueError, match="grid_model_file_input must be given"):
+        asset_topo_to_uct(
+            master_data=master_data.model_copy(update={"grid_model_file": None}),
+            grid_model_file_output=tmp_path / "output.uct",
+        )

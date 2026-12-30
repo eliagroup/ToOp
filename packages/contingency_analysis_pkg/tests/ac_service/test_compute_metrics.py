@@ -9,8 +9,10 @@ import numpy as np
 import polars as pl
 import pypowsybl
 import pytest
+from toop_engine_contingency_analysis.ac_loadflow_service import ac_loadflow_service
 from toop_engine_contingency_analysis.ac_loadflow_service.ac_loadflow_service import get_security_analysis_results
 from toop_engine_contingency_analysis.compute_metrics import (
+    _as_metric_types,
     _compute_branch_limit_metrics,
     compute_max_load,
     compute_metrics,
@@ -575,3 +577,21 @@ def test_metrics_from_the_violation_table_need_branch_limits(violation_results: 
     results, base_case_id = violation_results
     with pytest.raises(ValueError, match="branch limits"):
         compute_metrics(results.model_copy(update={"branch_limits": None}), base_case_id=base_case_id)
+
+
+def test_as_metric_types_raises_when_metric_is_unknown() -> None:
+    assert _as_metric_types({"max_va_diff_n_1": 1.0}) == {"max_va_diff_n_1": 1.0}
+
+    with pytest.raises(ValueError, match="Unknown metric not_a_metric"):
+        _as_metric_types({"not_a_metric": 1.0})
+
+
+def test_get_security_analysis_results_raises_when_results_are_not_polars(
+    powsybl_bus_breaker_net: pypowsybl.network.Network, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ac_loadflow_service, "run_contingency_analysis_powsybl", lambda *_args, **_kwargs: None)
+
+    with pytest.raises(TypeError, match="Expected polars loadflow results"):
+        get_security_analysis_results(
+            powsybl_bus_breaker_net, get_full_nminus1_definition_powsybl(powsybl_bus_breaker_net), job_id="job", timestep=0
+        )

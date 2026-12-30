@@ -7,6 +7,7 @@
 
 from multiprocessing import Process, set_start_method
 from pathlib import Path
+from unittest.mock import Mock
 
 import pypowsybl
 import pytest
@@ -272,3 +273,23 @@ def test_main_idle(
         # Ensure the process is terminated
         p.terminate()
         p.join()
+
+
+def test_idle_loop_drops_message_when_payload_is_missing() -> None:
+    command = LoadflowServiceCommand(
+        command=StartCalculationCommand(
+            loadflow_id="test", method="ac", grid_data=PowsyblGrid(grid_files=["grid.xiidm"]), jobs=[Job(id="test_job")]
+        )
+    )
+    empty_message = Mock()
+    empty_message.value.return_value = None
+    start_message = Mock()
+    start_message.value.return_value = serialize_message(command.model_dump_json())
+    consumer = Mock(spec=LongRunningKafkaConsumer)
+    consumer.poll.side_effect = [empty_message, start_message]
+
+    parsed = idle_loop(consumer, lambda: None, 100)
+
+    assert parsed.loadflow_id == "test"
+    # Only the dropped message is committed, the start command is committed by the caller
+    consumer.commit.assert_called_once_with()

@@ -157,6 +157,18 @@ def test_change_dangling_to_tie_no_tie():
     assert np.all(result_new == station_elements)
 
 
+def test_change_dangling_to_tie_replaces_only_lines_with_a_tie_line() -> None:
+    station_elements = pd.DataFrame(
+        index=["line1", "dangling1", "dangling2"],
+        data={"type": ["LINE", "BOUNDARY_LINE", "BOUNDARY_LINE"], "name": ["line", "tie", "boundary"]},
+    )
+    dangling_lines = pd.DataFrame(index=["dangling1", "dangling2"], data={"tie_line_id": ["tie_line1", ""]})
+
+    result = change_dangling_to_tie(dangling_lines, station_elements)
+
+    assert result["type"].to_dict() == {"line1": "LINE", "tie_line1": "TIE_LINE", "dangling2": "BOUNDARY_LINE"}
+
+
 def test_load_powsybl_from_fs_mat(ieee14_mat):
     file_system = LocalFileSystem()
 

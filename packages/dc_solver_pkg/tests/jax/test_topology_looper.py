@@ -23,9 +23,12 @@ from toop_engine_dc_solver.jax.topology_computations import (
     convert_action_set_index_to_topo,
     convert_single_branch_topo_vect,
     convert_topo_to_action_set_index,
+    default_topology,
     random_topology,
 )
 from toop_engine_dc_solver.jax.topology_looper import (
+    concatenate_results,
+    convert_topologies,
     run_solver,
     run_solver_symmetric,
 )
@@ -33,6 +36,8 @@ from toop_engine_dc_solver.jax.types import (
     ActionIndexComputations,
     InjectionComputations,
     SolverLoadflowResults,
+    SparseNMinus0,
+    SparseNMinus1,
     SparseSolverOutput,
     StaticInformation,
     TopoVectBranchComputations,
@@ -413,3 +418,39 @@ def test_run_solver_symmetric_with_bb_outage(
     )
     assert len(success) == action_index_topo.action.shape[0]
     assert jnp.all(success)
+
+
+def _sparse_result(value: float, with_injections: bool) -> SparseSolverOutput:
+    values, indices = jnp.full((1, 1, 2), value), jnp.zeros((1, 1, 2), dtype=int)
+    return SparseSolverOutput(
+        n_0_results=SparseNMinus0(pf_n_0_max=values, hist_mon=indices),
+        n_1_results=SparseNMinus1(pf_n_1_max=values, hist_mon=indices, hist_out=indices),
+        success=jnp.array([True]),
+        best_inj_combi=jnp.ones((1, 1, 3), dtype=bool) if with_injections else None,
+    )
+
+
+@pytest.mark.parametrize("with_injections", [True, False])
+def test_concatenate_results_keeps_the_topology_order(with_injections: bool) -> None:
+    result = concatenate_results([_sparse_result(1.0, with_injections), _sparse_result(2.0, with_injections)])
+
+    assert result.n_0_results.pf_n_0_max[:, 0, 0].tolist() == [1.0, 2.0]
+    assert (result.best_inj_combi is not None) == with_injections
+
+
+def test_concatenate_results_raises_when_only_some_results_have_injections() -> None:
+    with pytest.raises(ValueError, match="Either all or none"):
+        concatenate_results([_sparse_result(1.0, True), _sparse_result(2.0, False)])
+
+
+def test_convert_topologies_returns_no_action_set_when_all_actions_are_known(
+    jax_inputs: tuple[TopoVectBranchComputations, InjectionComputations, StaticInformation],
+) -> None:
+    static_information = jax_inputs[2]
+    action_set = static_information.dynamic_information.action_set
+    topologies = default_topology(static_information.solver_config, batch_size=1, topo_vect_format=True)
+
+    converted, extended_action_set = convert_topologies(topologies, action_set)
+
+    assert isinstance(converted, ActionIndexComputations)
+    assert extended_action_set is None

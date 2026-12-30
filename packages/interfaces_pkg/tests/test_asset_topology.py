@@ -56,6 +56,7 @@ from toop_engine_interfaces.asset_topology.runtime_topology import (
 )
 from toop_engine_interfaces.asset_topology.topology_conversion import (
     RuntimeSwitchingState,
+    _resolve_runtime_coupler_busbar_id,
     materialize_runtime_bus_group_from_runtime_state,
     validate_complete_master_asset_topology,
 )
@@ -2519,3 +2520,12 @@ def test_station_bay() -> None:
             branch_switching_table=asset_switching_table,
             bus_group_id=grid_model_id,
         )
+
+
+@pytest.mark.parametrize(("bus_branch_bus_ids", "expected"), [({"bb2": "bus"}, "bb2"), (None, "bb1")])
+def test_resolve_runtime_coupler_busbar_id_falls_back_when_side_is_ambiguous(
+    bus_branch_bus_ids: dict[str, str] | None, expected: str
+) -> None:
+    state = RuntimeSwitchingState(busbar_bus_branch_bus_ids=bus_branch_bus_ids)
+
+    assert _resolve_runtime_coupler_busbar_id({}, state, ["bb1", "bb2"]) == (expected, False)

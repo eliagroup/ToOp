@@ -494,7 +494,7 @@ def test_validate_complete_master_asset_topology_requires_canonical_branch_name(
     """Verify that canonical branch assets must carry productive metadata."""
     master_data = build_reference_master_asset_topology(
         topology_id="topology-master",
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
     )
 
     with pytest.raises(ValueError, match="Branch asset line1 is missing canonical name"):
@@ -513,7 +513,7 @@ def test_validate_complete_master_asset_topology_requires_branch_end() -> None:
     master_data = build_reference_master_asset_topology(
         topology_id="topology-master",
         stations=[station],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line", name="line-1")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE", name="line-1")],
     )
 
     with pytest.raises(ValueError, match="Branch asset line1 in station station1 is missing canonical branch_end"):
@@ -1670,11 +1670,11 @@ def test_topology_extracts_assets_and_materializes_stations() -> None:
         couplers=[
             RuntimeBusbarCoupler(busbar_from_id=1, busbar_to_id=2, open=False, grid_model_id="coupler1"),
         ],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_asset_bays=[asset_bays[0]],
         branch_switching_table=np.array([[True], [False]]),
-        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
         injection_terminals=[None],
         injection_asset_bays=[asset_bays[1]],
         injection_switching_table=np.array([[False], [True]]),
@@ -1684,8 +1684,8 @@ def test_topology_extracts_assets_and_materializes_stations() -> None:
     master_data, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
-            injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
+            injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
             asset_bays=[asset_bays[0]],
         ),
         stations=[station],
@@ -1718,8 +1718,8 @@ def test_topology_extracts_assets_and_materializes_stations() -> None:
 
 
 def test_topology_from_runtime_bus_groups_keeps_single_canonical_asset_for_two_station_views() -> None:
-    asset_from = BranchAsset(grid_model_id="line1", asset_type="line")
-    asset_to = BranchAsset(grid_model_id="line1", asset_type="line")
+    asset_from = BranchAsset(grid_model_id="line1", asset_type="LINE")
+    asset_to = BranchAsset(grid_model_id="line1", asset_type="LINE")
 
     station_from = make_runtime_bus_group(
         bus_group_id="station_from",
@@ -1741,7 +1741,7 @@ def test_topology_from_runtime_bus_groups_keeps_single_canonical_asset_for_two_s
     master_data, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         ),
         stations=[station_from, station_to],
     )
@@ -1767,7 +1767,7 @@ def test_topology_from_runtime_bus_groups_normalizes_equivalent_branch_asset_pay
         bus_group_id="station_from",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_switching_table=np.array([[True]]),
     )
@@ -1775,7 +1775,7 @@ def test_topology_from_runtime_bus_groups_normalizes_equivalent_branch_asset_pay
         bus_group_id="station_to",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar2")],
         couplers=[],
-        branch_assets=[SwitchableAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[SwitchableAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["to"],
         branch_switching_table=np.array([[True]]),
     )
@@ -1783,7 +1783,7 @@ def test_topology_from_runtime_bus_groups_normalizes_equivalent_branch_asset_pay
     master_data, _ = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         ),
         stations=[station_from, station_to],
     )
@@ -1797,10 +1797,10 @@ def test_topology_from_runtime_bus_groups_reuses_reference_canonical_assets() ->
     reference_topology = build_reference_master_asset_topology(
         topology_id="topology1",
         branch_assets=[
-            BranchAsset(grid_model_id="line1", asset_type="line"),
-            BranchAsset(grid_model_id="line_unused", asset_type="line"),
+            BranchAsset(grid_model_id="line1", asset_type="LINE"),
+            BranchAsset(grid_model_id="line_unused", asset_type="LINE"),
         ],
-        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
         asset_bays=[
             AssetBay(
                 asset_bay_id="station1::line1::bay",
@@ -1812,11 +1812,11 @@ def test_topology_from_runtime_bus_groups_reuses_reference_canonical_assets() ->
     station = make_runtime_bus_group(
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_asset_bays=[reference_topology.asset_bays[0]],
         branch_switching_table=np.array([[True]]),
-        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
         injection_switching_table=np.array([[True]]),
         bus_group_id="station1",
     )
@@ -1833,7 +1833,7 @@ def test_topology_from_runtime_bus_groups_raises_when_reference_assets_are_missi
     station = make_runtime_bus_group(
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_switching_table=np.array([[True]]),
         bus_group_id="station1",
     )
@@ -1852,7 +1852,7 @@ def test_get_asset_bay_ids_for_asset_uses_effective_station_view() -> None:
     station = make_runtime_bus_group(
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_asset_bays=[asset_bay],
         branch_switching_table=np.array([[True]]),
@@ -1861,7 +1861,7 @@ def test_get_asset_bay_ids_for_asset_uses_effective_station_view() -> None:
     master_data, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
             injection_assets=[],
             asset_bays=[asset_bay],
         ),
@@ -1877,7 +1877,7 @@ def test_get_asset_bays_for_asset_returns_unique_payloads_in_station_order() -> 
         bus_group_id="station_from",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_asset_bays=[
             AssetBay(
@@ -1892,7 +1892,7 @@ def test_get_asset_bays_for_asset_returns_unique_payloads_in_station_order() -> 
         bus_group_id="station_to",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar2")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["to"],
         branch_asset_bays=[
             AssetBay(
@@ -1906,7 +1906,7 @@ def test_get_asset_bays_for_asset_returns_unique_payloads_in_station_order() -> 
     _, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
             asset_bays=[
                 station_from.branch_connections[0].asset_bay.model_copy(deep=True),
                 station_to.branch_connections[0].asset_bay.model_copy(deep=True),
@@ -1947,7 +1947,7 @@ def test_validate_runtime_station_asset_references_raises_for_missing_injection_
         couplers=[],
         branch_assets=[],
         branch_switching_table=np.zeros((1, 0), dtype=bool),
-        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+        injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
         injection_asset_bays=[asset_bay],
         injection_switching_table=np.array([[True]], dtype=bool),
     )
@@ -1956,7 +1956,7 @@ def test_validate_runtime_station_asset_references_raises_for_missing_injection_
         validate_runtime_bus_group_asset_references(
             stations=[station],
             branch_assets=[],
-            injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="load")],
+            injection_assets=[InjectionAsset(grid_model_id="load1", asset_type="LOAD")],
             asset_bays=[],
         )
 
@@ -2012,7 +2012,7 @@ def test_topology_from_runtime_bus_groups_scopes_generated_asset_bay_ids_per_sta
         bus_group_id="station_from",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["from"],
         branch_asset_bays=[
             AssetBay(
@@ -2027,7 +2027,7 @@ def test_topology_from_runtime_bus_groups_scopes_generated_asset_bay_ids_per_sta
         bus_group_id="station_to",
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar2")],
         couplers=[],
-        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+        branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
         branch_terminals=["to"],
         branch_asset_bays=[
             AssetBay(
@@ -2042,7 +2042,7 @@ def test_topology_from_runtime_bus_groups_scopes_generated_asset_bay_ids_per_sta
     master_data, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
             asset_bays=[
                 station_from.branch_connections[0].asset_bay.model_copy(deep=True),
                 station_to.branch_connections[0].asset_bay.model_copy(deep=True),
@@ -2069,8 +2069,8 @@ def test_topology_from_runtime_bus_groups_scopes_generated_asset_bay_ids_per_occ
         busbars=[RuntimeBusbar(int_id=1, grid_model_id="busbar1")],
         couplers=[],
         branch_assets=[
-            BranchAsset(grid_model_id="line1", asset_type="line"),
-            BranchAsset(grid_model_id="line1", asset_type="line"),
+            BranchAsset(grid_model_id="line1", asset_type="LINE"),
+            BranchAsset(grid_model_id="line1", asset_type="LINE"),
         ],
         branch_asset_bays=[
             AssetBay(
@@ -2090,7 +2090,7 @@ def test_topology_from_runtime_bus_groups_scopes_generated_asset_bay_ids_per_occ
     master_data, runtime_stations = realize_reference_topology(
         reference_topology=build_reference_master_asset_topology(
             topology_id="topology1",
-            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="line")],
+            branch_assets=[BranchAsset(grid_model_id="line1", asset_type="LINE")],
             asset_bays=[
                 station.branch_connections[0].asset_bay.model_copy(deep=True),
                 station.branch_connections[1].asset_bay.model_copy(deep=True),
@@ -2376,8 +2376,8 @@ def test_filter_assets_by_type() -> None:
             RuntimeBusbarCoupler(busbar_from_id=1, busbar_to_id=2, open=False, grid_model_id="coupler1"),
         ],
         branch_assets=[
-            BranchAsset(grid_model_id="line1", asset_type="line"),
-            BranchAsset(grid_model_id="line2", asset_type="line"),
+            BranchAsset(grid_model_id="line1", asset_type="LINE"),
+            BranchAsset(grid_model_id="line2", asset_type="LINE"),
             SwitchableAsset(grid_model_id="line3", asset_type=None),
         ],
         branch_switching_table=np.array(
@@ -2387,8 +2387,8 @@ def test_filter_assets_by_type() -> None:
             ]
         ),
         injection_assets=[
-            InjectionAsset(grid_model_id="gen1", asset_type="gen"),
-            InjectionAsset(grid_model_id="load1", asset_type="load"),
+            InjectionAsset(grid_model_id="gen1", asset_type="GENERATOR"),
+            InjectionAsset(grid_model_id="load1", asset_type="LOAD"),
         ],
         injection_switching_table=np.array(
             [
@@ -2399,7 +2399,7 @@ def test_filter_assets_by_type() -> None:
         bus_group_id="station1",
     )
 
-    station_filtered, removed = filter_assets_by_type(station, set(["line", "trafo"]))
+    station_filtered, removed = filter_assets_by_type(station, set(["LINE", "TWO_WINDINGS_TRANSFORMER"]))
     assert len(station_filtered.branch_connections) == 2
     assert len(station_filtered.injection_connections) == 0
     assert len(removed) == 3
@@ -2407,7 +2407,7 @@ def test_filter_assets_by_type() -> None:
     assert station_filtered.branch_connections[1].asset.grid_model_id == "line2"
     assert station_filtered.branch_switching_table.shape == (2, 2)
 
-    station_filtered, removed = filter_assets_by_type(station, set(["line", "gen"]), allow_none_type=True)
+    station_filtered, removed = filter_assets_by_type(station, set(["LINE", "GENERATOR"]), allow_none_type=True)
     assert len(station_filtered.branch_connections) == 3
     assert len(station_filtered.injection_connections) == 1
     assert len(removed) == 1

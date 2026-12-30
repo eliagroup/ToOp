@@ -17,7 +17,7 @@ class SimplifiedBusGroup(RuntimeBusGroup):
 class SimplifiedAssetTopology(RuntimeAssetTopology):
     """Runtime topology subclass carrying already simplified bus-group views."""
 
-    bus_groups: list[SimplifiedBusGroup]
+    bus_groups: list[SimplifiedBusGroup]  # ty: ignore[incompatible-attribute-override] # pydantic validates the narrowed type
     """Simplified runtime bus-group snapshots for the topology view."""
 
 

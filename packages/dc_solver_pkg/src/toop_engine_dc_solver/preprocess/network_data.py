@@ -16,6 +16,7 @@ import pypowsybl
 from beartype.typing import Any, NamedTuple, Optional, Sequence, Union
 from fsspec.implementations.local import LocalFileSystem
 from jaxtyping import Bool, Float, Int
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess_switching import OptimalSeparationSetInfo
 from toop_engine_grid_helpers.powsybl.powsybl_helpers import load_lf_params_from_fs
 from toop_engine_interfaces.asset_topology.runtime_topology import (
@@ -26,7 +27,6 @@ from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
     SimplifiedAssetTopology,
     SimplifiedBusGroup,
 )
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.nminus1_definition import (
     MONITORED_CONSTRAINTS,
     Contingency,
@@ -555,12 +555,12 @@ def get_network_data_stats(network_data: NetworkData) -> NetworkDataStats:
     }
 
 
-def extract_network_data_from_interface(interface: BackendInterface) -> NetworkData:
+def extract_network_data_from_interface(interface: PowsyblBackend) -> NetworkData:
     """Extract the network data from the interface.
 
     Parameters
     ----------
-    interface : BackendInterface
+    interface : PowsyblBackend
         The interface to extract the network data from
 
     Returns
@@ -822,13 +822,11 @@ def validate_network_data(network_data: NetworkData) -> None:
     assert len(network_data.simplified_asset_topology.bus_groups) == n_rel_subs
     assert network_data.realised_stations is not None
     assert len(network_data.realised_stations) == n_rel_subs
-    assert network_data.realised_stations is not None
     for realizations in network_data.realised_stations:
         for realized_station in realizations:
             SimplifiedBusGroup.model_validate(realized_station)
     assert network_data.busbar_a_mappings is not None
     assert len(network_data.busbar_a_mappings) == n_rel_subs
-    assert network_data.branch_action_set_switching_distance is not None
     assert len(network_data.branch_action_set_switching_distance) == n_rel_subs
 
 
@@ -1110,7 +1108,7 @@ def extract_action_set(network_data: NetworkData) -> ActionSet:
             kind="branch",
             starting_tap=start + low,  # Convert from index to absolute grid model tap position
             low_tap=low,
-            high_tap=low + len(taps),
+            high_tap=low + len(taps) - 1,  # The highest tap, the taps run from low to low + len(taps) - 1
             pst_group=_get_parallel_pst_group_id(network_data=network_data, pst_idx=pst_idx, branch_idx=int(index)),
         )
         for pst_idx, (index, start, low, taps) in enumerate(

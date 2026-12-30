@@ -91,7 +91,7 @@ def hold_complex_grid(tmp_path_factory: pytest.TempPathFactory) -> HoldComplexGr
             ),
         )
     )
-    _stats, static_information, _network_data = load_grid(data_folder_dirfs=DirFileSystem(str(folder)), pandapower=False)
+    _stats, static_information, _network_data = load_grid(data_folder_dirfs=DirFileSystem(str(folder)))
 
     imported_definition = load_nminus1_definition(folder / PREPROCESSING_PATHS["nminus1_definition_file_path"])
     monitored_branch_ids = [element.id for element in imported_definition.monitored_elements if element.kind == "branch"]

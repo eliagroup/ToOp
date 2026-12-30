@@ -35,22 +35,13 @@ from toop_engine_interfaces.spps_parameters import (
 )
 
 # The type of the ids used in the N-1 definition. This changes how the elements are identified in the grid.
-# - unique_pandapower:
-#     The ids are unique across all elements in the pandapower net by
-#     using the pandapower index and table separated by %%. e.g. "0%%line".
-#     Only supported for pandapower grids.
 # - powsybl:
 #     The ids are the global string ids used in powsybl. These are unique across all elements in the powsybl net.
-#     Only supported for powsybl grids.
 # - cgmes:
-#     The GUIDs used in cgmes. Currently only supported for powsybl grids.
-#     TODO: Support pandapower grids with cgmes ids.
+#     The GUIDs used in cgmes.
 # - ucte:
-#     The UCTE ids of the elements. Currently only supported for powsybl grids.
-POWSYBL_SUPPORTED_ID_TYPES = Literal["powsybl", "cgmes", "ucte"]
-
-PANDAPOWER_SUPPORTED_ID_TYPES = Literal["unique_pandapower", "cgmes"]
-ELEMENT_ID_TYPES = Literal[PANDAPOWER_SUPPORTED_ID_TYPES, POWSYBL_SUPPORTED_ID_TYPES]
+#     The UCTE ids of the elements.
+ELEMENT_ID_TYPES = Literal["powsybl", "cgmes", "ucte"]
 
 # The Powsybl element types of grid elements in an N-1 definition. BUS refers to voltage levels.
 GridElementType: TypeAlias = Literal[
@@ -70,31 +61,27 @@ GridElementType: TypeAlias = Literal[
 
 
 class GridElement(BaseModel):
-    """A grid element is identified by its id(powsybl) or its id and type (pandapower)"""
+    """A grid element is identified by its powsybl id"""
 
     id: str
-    """The id of the element. For powsybl grids this is the global string id, for pandapower this is the integer index into
-    the dataframe
-    """
+    """The id of the element, the global string id of the powsybl network."""
 
     name: str = ""
     """The name of the element. This is optional, but can be used to provide a more human-readable name for the element."""
 
     type: Optional[str]
-    """For pandapower, we need to further specify a type which corresponds to the table pandapower stores the information in.
-    Valid tables are 'line', 'trafo', 'ext_grid', 'gen', 'load', 'shunt', ...
-    For powsybl, this is not strictly needed to identify the element however it makes it easier. In that case, type will be
-    something like TIE_LINE, LINE, TWO_WINDING_TRANSFORMER, GENERATOR, etc."""
+    """The powsybl element type, such as TIE_LINE, LINE, TWO_WINDINGS_TRANSFORMER or GENERATOR. It is not strictly needed
+    to identify the element, but it makes resolving the element easier."""
 
     kind: Literal["branch", "bus", "injection", "switch"]
     """The kind of the element. Usually these are handled differently in the grid modelling software, so it
     can make assembling an N-1 analysis easier if it is known if the element is a branch, bus or injection.
     This could be inferred from the type, however for conveniece it is stored separately.
 
-    For the bus type there is some potential confusion in powsybl. In pandapower, this always refers to the net.bus df.
-    In powsybl in a bus/branch model, there are no busbar sections in powsybl, i.e. net.get_node_breaker_topology does not
-    deliver busbar sections. Meaning, the "bus" type refers to the net.get_bus_breaker_topology buses if it's a bus/breaker
-    topology bus. If it's a node/breaker topology, then "bus" refers to the busbar section.
+    For the bus type there is some potential confusion in powsybl. In a bus/branch model, there are no busbar sections
+    in powsybl, i.e. net.get_node_breaker_topology does not deliver busbar sections. Meaning, the "bus" type refers to the
+    net.get_bus_breaker_topology buses if it's a bus/breaker topology bus. If it's a node/breaker topology, then "bus"
+    refers to the busbar section.
     """
 
 
@@ -313,8 +300,7 @@ class SppsRule(BaseModel):
 class Nminus1Definition(BaseModel):
     """An N-1 definition holds monitored and outaged elements for a grid.
 
-    For powsybl, ids are unique across types (i.e. a branch and an injection can not have the same id), however in
-    pandapower, ids are not unique and we have to store the type alongside with them.
+    Powsybl ids are unique across types, i.e. a branch and an injection can not have the same id.
     """
 
     monitored_elements: list[MonitoredElement]
@@ -330,7 +316,7 @@ class Nminus1Definition(BaseModel):
     id_type: Optional[ELEMENT_ID_TYPES] = None
     """The type of the ids used in the N-1 definition. This is used to determine how to interpret the ids in the
     monitored elements and contingencies. See ELEMENT_ID_TYPES for more information. If none,
-    pandapower will try to use the globally unique ids, and powsybl will use the global string ids."""
+    the global powsybl string ids are used."""
 
     @property
     def base_case(self) -> Optional[Contingency]:

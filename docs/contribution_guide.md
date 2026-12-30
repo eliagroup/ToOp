@@ -31,6 +31,38 @@ or the test of some package via
    uv run pytest packages/<package_name>_pkg/tests
 ```
 
+To get the same coverage numbers as CI, see [Coverage](#coverage).
+
+## Reporting bugs and proposing enhancements
+
+We track bugs and enhancements in [GitHub issues](https://github.com/eliagroup/ToOp/issues). Search open and closed
+issues first; if one already describes your case, add to it instead of opening a new one. A pull request that resolves
+an issue names it with `Fixes #<n>`.
+
+### Bugs
+
+Open an issue with the `bug` label and include:
+
+- the ToOp version or commit and how you run it (Python API or Kafka),
+- the smallest grid and steps that reproduce the problem (case14 or a synthetic network is ideal; do not attach
+  confidential grid data),
+- what you expected, what happened, and the full traceback or log,
+- your environment: OS, Python version, CPU or GPU.
+
+Do not report security vulnerabilities in a public issue; follow the
+[security policy](https://github.com/eliagroup/ToOp/blob/main/SECURITY.md) instead.
+
+### Enhancements
+
+Open an issue with the `enhancement` label. Describe the problem before the solution: what you want to do with ToOp,
+what stops you today, and which operational constraints apply.
+
+Larger changes, such as a new kind of remedial action, a change to the interfaces between packages, or adding or
+dropping a dependency, are decided in an architecture decision record (ADR). ADRs live in
+[`docs/architecture/decision-drafts/`](https://github.com/eliagroup/ToOp/tree/main/docs/architecture/decision-drafts),
+one folder per decision (see [Design decisions](./architecture/README.md#design-decisions)). Check them first, as many
+roadmap items already have one. To propose a new decision or change an existing one, open an issue referring to the ADR and start the conversation. Larger changes like this get the additional `adr` label.
+
 ## Contributing via Pull Requests
 
 We use [trunk-based development](https://trunkbaseddevelopment.com/), where **`main`** refers to the stable trunk branch containing all development and releases.
@@ -94,11 +126,13 @@ For that, we provide [commit message types](./contribution_guide.md#commit-types
    git checkout -b feat/your-change
    ```
 
-4. **Implement and validate** (tests + checks):
+4. **Implement and validate** (tests, coverage + checks):
    ```bash
-   uv run pytest
+   git fetch upstream main
+   COMPARE_BRANCH=upstream/main scripts/check_coverage.sh
    uv run prek run --all-files
    ```
+   See [Coverage](#coverage) for what the coverage script checks.
 
 5. **Sync with upstream before pushing to your fork**:
    ```bash
@@ -130,8 +164,10 @@ You will make your life easier by adhering to conventional commits throughout al
 - Pull request squash commit message has to include **Developer Certificate of Origin**. Under some circumstances GitHub automatically adds author's signature, but in some cases it has to be added manually.
 - Code must pass all pre-commit hooks `uv run prek run --all-files`.
 - Tests must pass.
-   - Code coverage must be over 90% and aimed for 100%.
-   - Test locally by running `uv run pytest`
+   - Coverage of the whole code base must stay at 90% or more, and we aim for 100%.
+   - Coverage of the lines the PR adds or changes must be 99% or more.
+   - Both are checked by CI; check them locally with `scripts/check_coverage.sh`
+     (see [Coverage](#coverage)).
 - Documentation should be updated if needed
 
 ### PR Commit Message Standards
@@ -200,11 +236,11 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   | Good | Not good |
   | --- | --- |
-  | `test_screening_is_skipped_when_the_basecase_did_not_converge` | `test_main` |
+  | `test_get_busbar_bus_breaker_buses_maps_branch_ends_to_their_busbar` | `test_main` |
   | `test_update_static_information_removes_busbar_data_when_disabled` | `test_preprocess_net_step1` |
   | | `test_switching_tables_V2` |
 
-  See `contingency_analysis_pkg/tests/pandapower/cascade/test_basecase_screen.py` and
+  See `contingency_analysis_pkg/tests/powsybl/test_ca_powsybl_helpers.py` and
   `topology_optimizer_pkg/tests/dc/genetic_functions/test_initialization.py` for the style we want.
 - **Assert values.** A test must fail when the behaviour breaks. `assert True`, `assert result is not None` on its own,
   or "it did not raise" are not tests. Compare against expected numbers, shapes, ids or a reference implementation
@@ -221,20 +257,20 @@ These rules apply to humans and coding agents alike. Ruff does not lint `tests/`
 
   ```python
   @pytest.fixture(scope="session")
-  def _case14_data_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-      tmp_path = tmp_path_factory.mktemp("case14")
-      case14_pandapower(tmp_path)
-      return tmp_path
+  def _powsybl_case57_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
+      temp_dir = tmp_path_factory.mktemp("powsybl_case57")
+      case57_data_powsybl(temp_dir)
+      return temp_dir
 
 
   @pytest.fixture
-  def case14_data_folder(_case14_data_folder: Path, tmp_path: Path) -> Path:
-      shutil.copytree(_case14_data_folder, tmp_path, dirs_exist_ok=True)
+  def powsybl_case57_folder(_powsybl_case57_folder: Path, tmp_path: Path) -> Path:
+      shutil.copytree(_powsybl_case57_folder, tmp_path, dirs_exist_ok=True)
       return tmp_path
   ```
 
 - **Smallest grid that shows the behaviour.** Use case14 or a synthetic network before case57, Oberrhein or real UCTE/CGMES data.
-- Fixture names describe content (`case14_data_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
+- Fixture names describe content (`powsybl_case57_folder`, `jax_inputs_oberrhein`), never `test_*`, `data1` or `..._V2`.
 
 ### Cost tiers and the development loop
 
@@ -249,11 +285,46 @@ Know what a test costs before you add it:
 - **Pure unit tests** (plain functions, small arrays, case14) should run in well under a second. Prefer this tier.
 - **JAX tests** pay compilation on first call. Reuse compiled shapes and avoid parametrizing over many shapes.
   Set `JAX_PLATFORMS=cpu` without a GPU.
-- **Service tests** need Docker (Kafka, Ray). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
+- **Service tests** need Docker (Kafka). Group Kafka tests with `@pytest.mark.xdist_group("kafka")`.
 - Give slow tests an explicit `@pytest.mark.timeout(...)`.
 
-Coverage must stay above 90% (`.coveragerc`). Treat it as a signal for untested behaviour, not as a target to hit with
-assertion-free tests.
+### Coverage
+
+CI checks two coverage gates:
+
+| Check | Threshold | Configured in |
+| --- | --- | --- |
+| Coverage of each package and of the whole code base | 90% | `fail_under` in `.coveragerc` |
+| Coverage of the lines the PR adds or changes | 99% | `[tool.diff_cover]` in `pyproject.toml` |
+
+Coverage is measured on `packages/*/src` only. Notebooks and tests are not measured. The CI summary of each run shows
+the coverage of every file and the coverage of the changed lines, with the lines that are not covered. Those lines are
+also marked as errors in the "Files changed" view of the PR.
+
+To get the same numbers locally, fetch the current `main` and run the coverage script:
+
+```bash
+git fetch origin main
+scripts/check_coverage.sh                                     # all packages, like CI
+scripts/check_coverage.sh interfaces_pkg                      # one package, faster while you iterate
+COMPARE_BRANCH=upstream/main scripts/check_coverage.sh        # in a fork, compare with the upstream main
+```
+
+The script runs the tests of each package with coverage of that package only, as CI does, so code that another
+package's tests run does not count. It prints the coverage of each package and of the code base and writes
+`coverage.xml`, then runs [diff-cover](https://github.com/Bachmann1234/diff_cover) on it. diff-cover compares your branch, including
+staged and unstaged changes, with `origin/main` and lists the changed lines no test runs. With one package, both gates
+only see that package. It exits with an error if either gate fails.
+
+If you already have a `coverage.xml`, run only the second gate:
+
+```bash
+uv run diff-cover coverage.xml --config-file pyproject.toml
+uv run diff-cover coverage.xml --config-file pyproject.toml --format html:diff-coverage.html  # annotated source
+```
+
+Treat coverage as a signal for untested behaviour, not as a target to hit with assertion-free tests. Excluding lines
+with `# pragma: no cover` needs a reason in the PR description.
 
 ## Naming & documentation
 
@@ -285,6 +356,8 @@ Good names make most review comments unnecessary. Before you open a PR, read you
 - Where ty cannot infer a type, for example the result of a pandas, JAX or pypowsybl call, annotate the variable where
   it is defined (`limits: pd.DataFrame = ...`) instead of ignoring the diagnostic or weakening the return type.
 - Annotated variables are checked at runtime by beartype in the tests, so the annotation has to be true.
+- Return statements carry no `# ty: ignore` and no `cast`. If the returned value is untyped, annotate a local variable
+  and return that; for dataframes with a schema, return the result of `Schema.validate(...)`.
 - Keep a `# ty: ignore[<rule>]` for library limitations only, scoped to the rule and followed by the reason.
 
 ### Docstrings and comments
@@ -300,40 +373,46 @@ Good names make most review comments unnecessary. Before you open a PR, read you
 
 ## Release Process
 
-Releases are managed through GitHub Actions and only generate Git tags. No commits are created during the release process.
+Releases are managed through GitHub Actions. They create a Git tag and, for stable releases, a GitHub release and the documentation. No commits are created during the release process.
 
 ### Release Types
 
 1. **Stable Releases** (from `main` branch):
    - Follow semantic versioning (e.g., `v1.2.3`)
    - Used for production-ready code
+   - Get a GitHub release and documentation
 
 2. **Development Releases** (from feature branches):
    - Include a development identifier (e.g., `v1.2.3.dev12345`)
    - Used for testing and preview purposes
+   - Only get a Git tag
 
 ### Release Workflow
 
-The release process is automated through `.github/workflows/release.yaml`:
+The release process is automated through `.github/workflows/release.yaml` and `.github/workflows/docs.yaml`:
 
 1. **Manual Trigger**: Releases are triggered manually via GitHub Actions
-2. **Version Calculation**: Commitizen analyzes commit history to determine the next version
-3. **Tag Creation**: A Git tag is created with the new version
-4. **Tag Push**: The tag is pushed to the repository
+2. **Version Calculation**: Commitizen analyzes commit history to determine the next version, or applies the bump type you selected. The version is shown in the run summary and in the name of the job waiting for approval, before anything is released
+3. **Approval**: A reviewer approves the `release` environment, the only approval of a release
+4. **Tag Creation**: A Git tag is created with the new version and pushed to the repository
+5. **Draft Release** (stable releases only): A draft GitHub release is opened for the tag, with release notes generated from the merged pull requests. The summary of the run links to it
+6. **Publishing** (stable releases only): You curate the notes and publish the draft by hand
+7. **Documentation** (stable releases only): Publishing the release starts the `docs` workflow. It builds the documentation of the new release and deploys it to GitHub Pages as `latest`. The changelog page is built from the curated release notes
 
-**Note**: Releases only create Git tags. No packages are published to external registries.
+**Note**: No packages are published to external registries.
 
 ### Creating a Release
 
 1. Ensure your branch has the changes you want to release
 2. Go to the GitHub Actions tab in the repository
 3. Select the "release" workflow
-4. Click "Run workflow" and select the appropriate branch
-5. The workflow will automatically determine the next version and create a tag
+4. Click "Run workflow", select the appropriate branch and, if needed, a bump type (`auto`, `patch`, `minor` or `major`)
+5. Check the version in the run summary or in the name of the waiting job, `Release v…`, then approve it. The workflow creates the tag and, on `main`, opens a draft GitHub release
+6. For a stable release, curate the draft's notes, for example add an introduction or regroup the changes, and publish it. The docs are built without further approval
 
-## Discussing a feature / change
+### Rebuilding the Documentation
 
-The `docs/architecture` folder holds decision-drafts (and soon also decided) ADRs that describe major features or reworks. If you want to add a similar feature or discuss one, create a PR that edits or adds that major feature. We will then discuss the changes in the PR. For smaller changes or bugs, create an issue. 
+To correct the changelog of a release later, edit its GitHub release notes first. Then select the "docs" workflow in the Actions tab, click "Run workflow" on `main` and enter the tag of the release, for example `v1.2.3`. Only that release's documentation is rebuilt. Leave the tag empty to rebuild the documentation of every stable release.
 
 ## Getting Help
 

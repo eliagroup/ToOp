@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
-from beartype.typing import Any, Literal, Optional, Sequence
+from beartype.typing import Callable, Literal, Optional, Sequence, TypeAlias, TypedDict
 from fsspec import AbstractFileSystem
 from jaxtyping import Bool, Float
 from toop_engine_interfaces.loadflow_result_filter import LoadflowResultFilter
@@ -40,6 +40,36 @@ from toop_engine_interfaces.loadflow_results_polars import (
 )
 from toop_engine_interfaces.messages.lf_service.stored_loadflow_reference import StoredLoadflowReference
 from toop_engine_interfaces.nminus1_definition import GridElement, Nminus1Definition
+
+LimitViolationField: TypeAlias = Literal["branch_violations", "node_violations", "va_diff_violations"]
+
+
+class LimitViolationFrames(TypedDict):
+    """The limit violation frames of LoadflowResultsPolars, one key per entry of LIMIT_VIOLATION_FIELDS."""
+
+    branch_violations: Optional[pl.LazyFrame]
+    node_violations: Optional[pl.LazyFrame]
+    va_diff_violations: Optional[pl.LazyFrame]
+
+
+def _limit_violation_frames(get_frame: Callable[[LimitViolationField], Optional[pl.LazyFrame]]) -> LimitViolationFrames:
+    """Collect one frame per limit violation field.
+
+    Parameters
+    ----------
+    get_frame : Callable[[LimitViolationField], Optional[pl.LazyFrame]]
+        Returns the frame for a field name, None if there is none.
+
+    Returns
+    -------
+    LimitViolationFrames
+        The frames keyed by their field name in LoadflowResultsPolars.
+    """
+    return LimitViolationFrames(
+        branch_violations=get_frame("branch_violations"),
+        node_violations=get_frame("node_violations"),
+        va_diff_violations=get_frame("va_diff_violations"),
+    )
 
 
 def _scan_optional_frame(fs: AbstractFileSystem, file_path: str) -> Optional[pl.LazyFrame]:
@@ -170,9 +200,7 @@ def load_loadflow_results_polars(
     switch_results = _scan_optional_frame(fs, file_path + "/switch_results.parquet")
     spps_results = _scan_optional_frame(fs, file_path + "/spps_results.parquet")
     connectivity_result = _scan_optional_frame(fs, file_path + "/connectivity_result.parquet")
-    violations: dict[str, Any] = {
-        name: _scan_optional_frame(fs, file_path + f"/{name}.parquet") for name in LIMIT_VIOLATION_FIELDS
-    }
+    violations = _limit_violation_frames(lambda name: _scan_optional_frame(fs, file_path + f"/{name}.parquet"))
 
     if validate:
         return LoadflowResultsPolars(
@@ -189,10 +217,9 @@ def load_loadflow_results_polars(
             connectivity_result=(
                 ConnectivityResultSchemaPolars.validate(connectivity_result) if connectivity_result is not None else None
             ),
-            **{
-                name: LimitViolationSchemaPolars.validate(frame) if frame is not None else None
-                for name, frame in violations.items()
-            },
+            **_limit_violation_frames(
+                lambda name: LimitViolationSchemaPolars.validate(frame) if (frame := violations[name]) is not None else None
+            ),
             warnings=warnings,
             result_filter=result_filter,
         )
@@ -249,10 +276,13 @@ def concatenate_loadflow_results_polars(
     connectivity_result_list = [
         res.connectivity_result for res in loadflow_results_list if res.connectivity_result is not None
     ]
-    violations: dict[str, Any] = {}
-    for name in LIMIT_VIOLATION_FIELDS:
-        frames = [getattr(res, name) for res in loadflow_results_list if getattr(res, name) is not None]
-        violations[name] = pl.concat(frames, how="diagonal") if frames else None
+
+    def concat_violations(name: LimitViolationField) -> Optional[pl.LazyFrame]:
+        """Concatenate one limit violation frame of all results, None if no result has it."""
+        frames: list[pl.LazyFrame] = [frame for res in loadflow_results_list if (frame := getattr(res, name)) is not None]
+        return pl.concat(frames, how="diagonal") if frames else None
+
+    violations = _limit_violation_frames(concat_violations)
 
     # how="diagonal" aligns by column name, tolerating per-outage column-order differences
     # (e.g. an empty schema-derived frame vs a built one).
@@ -296,7 +326,7 @@ def _filtered(frame: Optional[pl.LazyFrame], condition: pl.Expr) -> Optional[pl.
     return frame.filter(condition) if frame is not None else None
 
 
-def _filter_limit_violations(loadflow_results: LoadflowResultsPolars, condition: pl.Expr) -> dict[str, Any]:
+def _filter_limit_violations(loadflow_results: LoadflowResultsPolars, condition: pl.Expr) -> LimitViolationFrames:
     """Filter every limit violation frame of the results, keeping the absent ones None.
 
     Parameters
@@ -308,10 +338,10 @@ def _filter_limit_violations(loadflow_results: LoadflowResultsPolars, condition:
 
     Returns
     -------
-    dict[str, Any]
+    LimitViolationFrames
         The filtered frames keyed by their field name in LoadflowResultsPolars, None where the results have no frame.
     """
-    return {name: _filtered(getattr(loadflow_results, name), condition) for name in LIMIT_VIOLATION_FIELDS}
+    return _limit_violation_frames(lambda name: _filtered(getattr(loadflow_results, name), condition))
 
 
 def select_timestep_polars(loadflow_results: LoadflowResultsPolars, timestep: int) -> LoadflowResultsPolars:

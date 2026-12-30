@@ -11,8 +11,6 @@ include = [
     "packages/topology_optimizer_pkg/src",
 ]
 exclude = [
-    # The pandapower contingency analysis is not type-checked yet
-    "packages/contingency_analysis_pkg/src/toop_engine_contingency_analysis/pandapower",
     # Notebooks are exploration aids, not library code
     "**/*.ipynb",
 ]
@@ -21,4 +19,4 @@ exclude = [
 dynamic-function-decorator-return = "error"
 missing-type-argument = "error"
 possibly-unresolved-reference = "warn"
-unsound-return-statement = "error"
+unsound-return = "error"

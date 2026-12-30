@@ -1,3 +1,8 @@
+[run]
+# Store paths relative to the repository root, so the reports of the package jobs combine into one and diff-cover can
+# match them with the files of a pull request.
+relative_files = True
+
 [report]
 fail_under = 90
 precision = 0

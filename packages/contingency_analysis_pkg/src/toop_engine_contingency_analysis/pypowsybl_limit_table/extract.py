@@ -12,7 +12,6 @@ materialized as a pandas multi-index. Pre-contingency rows carry an empty contin
 them; renaming that to the base case id is left to the caller.
 """
 
-import pandera.pandas as pa
 import pandera.typing.polars as patpl
 import polars as pl
 from beartype.typing import Optional
@@ -38,18 +37,20 @@ __all__ = [
 ]
 
 #: The columns of the powsybl limit violation table and the dtypes the extraction relies on.
-LIMIT_VIOLATION_SCHEMA = {
-    "contingency_id": pl.String,
-    "subject_id": pl.String,
-    "subject_name": pl.String,
-    "limit_type": pl.String,
-    "limit_name": pl.String,
-    "limit": pl.Float64,
-    "acceptable_duration": pl.Int64,
-    "limit_reduction": pl.Float64,
-    "value": pl.Float64,
-    "side": pl.String,
-}
+LIMIT_VIOLATION_SCHEMA = pl.Schema(
+    {
+        "contingency_id": pl.String,
+        "subject_id": pl.String,
+        "subject_name": pl.String,
+        "limit_type": pl.String,
+        "limit_name": pl.String,
+        "limit": pl.Float64,
+        "acceptable_duration": pl.Int64,
+        "limit_reduction": pl.Float64,
+        "value": pl.Float64,
+        "side": pl.String,
+    }
+)
 
 #: The limit types powsybl reports on branch sides.
 BRANCH_VIOLATIONS = ["CURRENT", "ACTIVE_POWER", "APPARENT_POWER"]
@@ -82,7 +83,6 @@ def normalize_limit_violations(violations: pl.LazyFrame) -> pl.LazyFrame:
     return violations.cast(LIMIT_VIOLATION_SCHEMA).rename({"contingency_id": "contingency", "subject_id": "element"})
 
 
-@pa.check_types
 def split_limit_violations(
     violations: pl.LazyFrame, voltage_levels: pl.LazyFrame, timestep: int
 ) -> tuple[pl.LazyFrame, pl.LazyFrame, pl.LazyFrame]:
@@ -133,10 +133,9 @@ def split_limit_violations(
     )
 
 
-@pa.check_types
 def filter_monitored_violations(
-    branch_violations: patpl.LazyFrame[LimitViolationSchemaPolars],
-    node_violations: patpl.LazyFrame[LimitViolationSchemaPolars],
+    branch_violations: pl.LazyFrame,
+    node_violations: pl.LazyFrame,
     monitored_branch_ids: list[str],
     monitored_voltage_level_ids: list[str],
 ) -> tuple[patpl.LazyFrame[LimitViolationSchemaPolars], patpl.LazyFrame[LimitViolationSchemaPolars]]:
@@ -163,8 +162,8 @@ def filter_monitored_violations(
         The branch and node violations of the monitored elements.
     """
     return (
-        branch_violations.filter(pl.col("element").is_in(monitored_branch_ids)),
-        node_violations.filter(pl.col("element").is_in(monitored_voltage_level_ids)),
+        LimitViolationSchemaPolars.validate(branch_violations.filter(pl.col("element").is_in(monitored_branch_ids))),
+        LimitViolationSchemaPolars.validate(node_violations.filter(pl.col("element").is_in(monitored_voltage_level_ids))),
     )
 
 
@@ -190,9 +189,8 @@ def _convergence_frame(contingencies: list[str], status_names: list[str], timest
     )
 
 
-@pa.check_types
 def get_convergence_results(
-    post_contingency_results: patpl.LazyFrame[PostContingencyResultPolars],
+    post_contingency_results: pl.LazyFrame,
     pre_contingency_status: str,
     outage_ids: list[str],
     timestep: int,
@@ -233,7 +231,7 @@ def get_convergence_results(
     computed = post_contingency_results.select(
         pl.col("contingency_id").alias("contingency"), pl.col("status").alias("computed_status")
     )
-    return (
+    return ConvergedSchemaPolars.validate(
         requested.join(computed, on="contingency", how="left", maintain_order="left")  # m:1 join
         .with_columns(pl.coalesce("computed_status", "status").alias("status"))
         .drop("computed_status")

@@ -11,20 +11,14 @@ This is similar to jax.aggregate_results.py but straight on the results datafram
 """
 
 import pandas as pd
-import pandera.pandas as pa
-import pandera.typing.polars as patpl
 import polars as pl
 import structlog
 from beartype.typing import Collection, Literal, Optional
 from toop_engine_interfaces.loadflow_results import ConvergenceStatus
 from toop_engine_interfaces.loadflow_results_polars import (
-    BranchResultSchemaPolars,
-    ConvergedSchemaPolars,
     LoadflowResultsPolars,
-    NodeResultSchemaPolars,
-    VADiffResultSchemaPolars,
 )
-from toop_engine_interfaces.types import LimitCase, MetricLimitScope, MetricType, OperationalLimit
+from toop_engine_interfaces.types import LimitCase, MetricLimitScope, MetricType, OperationalLimit, is_metric_type
 
 logger = structlog.get_logger(__name__)
 
@@ -34,9 +28,7 @@ METRIC_LIMITS: dict[MetricLimitScope, dict[LimitCase, OperationalLimit]] = {
 }
 
 
-def compute_overload_column(
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars], field: Literal["p", "i"] = "i"
-) -> pl.LazyFrame:
+def compute_overload_column(branch_results: pl.LazyFrame, field: Literal["p", "i"] = "i") -> pl.LazyFrame:
     """Compute the overload column for further aggregation.
 
     This is just a max operation
@@ -60,8 +52,7 @@ def compute_overload_column(
     return branch_results_with_overload
 
 
-@pa.check_types
-def compute_max_load(branch_results: patpl.LazyFrame[BranchResultSchemaPolars]) -> float | None:
+def compute_max_load(branch_results: pl.LazyFrame) -> float | None:
     """Compute the highest loading of the branches in the results.
 
     This is just a max operation
@@ -77,13 +68,11 @@ def compute_max_load(branch_results: patpl.LazyFrame[BranchResultSchemaPolars]) 
         The maximum loading in factor of maximum rated current (percent / 100) of any branch in the results.
         None if the loading column is missing or if there are no valid loading values (e.g., all NaN).
     """
-    return branch_results.select(pl.col("loading").max()).collect().item()
+    max_load: float | None = branch_results.select(pl.col("loading").max()).collect().item()
+    return max_load
 
 
-@pa.check_types
-def compute_overload_energy(
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars], field: Literal["p", "i"] = "i"
-) -> float | None:
+def compute_overload_energy(branch_results: pl.LazyFrame, field: Literal["p", "i"] = "i") -> float | None:
     """Compute the maximum overload current of the branches in the results.
 
     This is just a max operation
@@ -101,7 +90,7 @@ def compute_overload_energy(
         The maximum overload total current or power, or None if there are no valid overload values.
     """
     branch_results_with_overload = compute_overload_column(branch_results, field=field)
-    return (
+    overload_energy: float | None = (
         branch_results_with_overload.select("timestep", "element", "overload")
         .drop_nans("overload")
         .filter(pl.col("overload") > 0)
@@ -112,12 +101,10 @@ def compute_overload_energy(
         .collect()
         .item()
     )
+    return overload_energy
 
 
-@pa.check_types
-def count_critical_branches(
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars], critical_threshold: float = 1.0
-) -> int | None:
+def count_critical_branches(branch_results: pl.LazyFrame, critical_threshold: float = 1.0) -> int | None:
     """Count how many branches are above 100% in any side/contingency
 
     Parameters
@@ -142,7 +129,7 @@ def count_critical_branches(
     )
 
 
-def compute_max_va_diff(va_diff_results: patpl.LazyFrame[VADiffResultSchemaPolars]) -> float | None:
+def compute_max_va_diff(va_diff_results: pl.LazyFrame) -> float | None:
     """Compute the maximum absolute voltage angle difference.
 
     Parameters
@@ -162,7 +149,7 @@ def compute_max_va_diff(va_diff_results: patpl.LazyFrame[VADiffResultSchemaPolar
 
 
 def count_critical_va_diff_cases(
-    va_diff_results: patpl.LazyFrame[VADiffResultSchemaPolars],
+    va_diff_results: pl.LazyFrame,
     critical_threshold: float = 0.0,
 ) -> int | None:
     """Count how many monitored elements have a maximum absolute voltage angle difference above a threshold.
@@ -196,7 +183,7 @@ def count_critical_va_diff_cases(
 
 
 def count_voltage_jumps(
-    node_results: patpl.LazyFrame[NodeResultSchemaPolars],
+    node_results: pl.LazyFrame,
     critical_voltage_jump_threshold: float = 100.0,
 ) -> int | None:
     """Count nodal voltage jumps above the basecase deviation threshold.
@@ -286,11 +273,13 @@ def get_branch_results_for_metrics(loadflow_results: LoadflowResultsPolars) -> p
         The branch results, following BranchResultSchemaPolars.
     """
     branch_results = loadflow_results.branch_results
-    if not loadflow_results.uses_limit_violations:
+    assert branch_results is not None, "Loadflow results without branch results"
+    branch_violations = loadflow_results.branch_violations
+    if branch_violations is None:
         return branch_results
     monitored_contingencies = branch_results.select("timestep", "contingency").unique()
     violation_results = (
-        loadflow_results.branch_violations.filter(pl.col("limit_type") == "CURRENT")
+        branch_violations.filter(pl.col("limit_type") == "CURRENT")
         .join(monitored_contingencies, on=["timestep", "contingency"], how="anti")
         .with_columns(pl.col("side").replace_strict({"ONE": 1, "TWO": 2, "THREE": 3}, return_dtype=pl.Int64))
         .group_by("timestep", "contingency", "element", "side")
@@ -312,8 +301,8 @@ def get_branch_results_for_metrics(loadflow_results: LoadflowResultsPolars) -> p
 
 
 def get_worst_k_contingencies_ac(
-    branch_results: patpl.LazyFrame[BranchResultSchemaPolars],
-    convergence_results: patpl.LazyFrame[ConvergedSchemaPolars],
+    branch_results: pl.LazyFrame,
+    convergence_results: pl.LazyFrame,
     k: int = 10,
     field: Literal["p", "i"] = "i",
     base_case_id: str = "BASECASE",
@@ -393,7 +382,7 @@ def get_worst_k_contingencies_ac(
             overload_top_k = compute_overload_energy(br_results_top_k, field=field)
         else:
             overload_top_k = 0.0
-        overloads.append(float(overload_top_k))
+        overloads.append(float(overload_top_k or 0.0))
 
     return contingencies, overloads
 
@@ -518,6 +507,32 @@ def _displayed_permanent(
     return family_values[family] if family_values is not None else None
 
 
+def _as_metric_types(metrics: dict[str, float | None]) -> dict[MetricType, float | None]:
+    """Check that the metric names built from their parts are known metrics.
+
+    Parameters
+    ----------
+    metrics : dict[str, float | None]
+        The metrics keyed by their name.
+
+    Returns
+    -------
+    dict[MetricType, float | None]
+        The same metrics, keyed by MetricType.
+
+    Raises
+    ------
+    ValueError
+        If a name is not a known metric.
+    """
+    typed_metrics: dict[MetricType, float | None] = {}
+    for metric_name, value in metrics.items():
+        if not is_metric_type(metric_name):
+            raise ValueError(f"Unknown metric {metric_name}")
+        typed_metrics[metric_name] = value
+    return typed_metrics
+
+
 def compute_metrics(
     loadflow_results: LoadflowResultsPolars,
     base_case_id: Optional[str] = None,
@@ -579,15 +594,23 @@ def compute_metrics(
     if violations_only and loadflow_results.branch_limits is None:
         raise ValueError("The branch limits are needed to compute the metrics from the limit violation table.")
     branch_results = get_branch_results_for_metrics(loadflow_results)
+    va_diff_results = loadflow_results.va_diff_results
+    node_results = loadflow_results.node_results
+    assert va_diff_results is not None, "Loadflow results without voltage angle difference results"
+    assert node_results is not None, "Loadflow results without node results"
     n_1_branch_res = (
         branch_results.filter(pl.col("contingency") != base_case_id) if base_case_id is not None else branch_results
     )
     n_1_va_diff_res = (
-        loadflow_results.va_diff_results.filter(pl.col("contingency") != base_case_id)
-        if base_case_id is not None
-        else loadflow_results.va_diff_results
+        va_diff_results.filter(pl.col("contingency") != base_case_id) if base_case_id is not None else va_diff_results
     )
-    metrics = {
+    # The N-0 metrics are computed from the full branch results, not from the violation table
+    n_0_branch_res = (
+        loadflow_results.branch_results.filter(pl.col("contingency") == base_case_id)
+        if base_case_id is not None and loadflow_results.branch_results is not None
+        else None
+    )
+    metrics: dict[str, float | None] = {
         **_compute_branch_limit_metrics(
             n_1_branch_res, loadflow_results.branch_limits, "n_1", violations_only, include_overload_energy
         ),
@@ -596,18 +619,15 @@ def compute_metrics(
             n_1_va_diff_res, critical_threshold=critical_va_diff_threshold
         ),
         "voltage_jump_count_n_1": count_voltage_jumps(
-            loadflow_results.node_results,
+            node_results,
             critical_voltage_jump_threshold=critical_voltage_jump_threshold,
         ),
     }
 
-    if base_case_id is not None:
-        # Base case (N-0) results as Polars LazyFrames
-        n_0_branch_res = loadflow_results.branch_results.filter(pl.col("contingency") == base_case_id)
-
+    if base_case_id is not None and n_0_branch_res is not None:
         # Va diff may not contain the base case; filtering will yield an empty frame if absent.
         # compute_max_va_diff already returns 0.0 if empty/None, so no explicit fallback needed.
-        n_0_va_diff = loadflow_results.va_diff_results.filter(pl.col("contingency") == base_case_id)
+        n_0_va_diff = va_diff_results.filter(pl.col("contingency") == base_case_id)
 
         new_metrics = {
             **_compute_branch_limit_metrics(
@@ -632,7 +652,7 @@ def compute_metrics(
             metrics[f"{family}_displayed_permanent_n_1"] = _displayed_permanent(
                 n_1_branch_res, loadflow_results.branch_limits, displayed_branch_ids, "n_1", family, violations_only
             )
-            if base_case_id is not None:
+            if n_0_branch_res is not None:
                 metrics[f"{family}_displayed_permanent_n_0"] = _displayed_permanent(
                     n_0_branch_res, loadflow_results.branch_limits, displayed_branch_ids, "n_0", family
                 )
@@ -641,4 +661,4 @@ def compute_metrics(
         for metric_name in metrics:
             if is_unavailable_from_limit_violations(metric_name):
                 metrics[metric_name] = None
-    return metrics
+    return _as_metric_types(metrics)

@@ -22,7 +22,7 @@ the ability to consume multiple topics.
 """
 
 import structlog
-from beartype.typing import Optional
+from beartype.typing import Any, Optional
 from confluent_kafka import Consumer, Message, TopicPartition
 
 logger = structlog.get_logger(__name__)
@@ -38,7 +38,7 @@ class LongRunningKafkaConsumer:
         bootstrap_servers: str,
         client_id: str,
         max_poll_interval_ms: int = 1_800_000,
-        kafka_auth_config: dict | None = None,
+        kafka_auth_config: dict[str, Any] | None = None,
     ) -> None:
         """Initialize the LongRunningKafkaConsumer.
 
@@ -55,7 +55,7 @@ class LongRunningKafkaConsumer:
         max_poll_interval_ms : int, optional
             The maximum time in milliseconds between polls before the consumer is considered dead. Defaults to 1_800_000
             (30 minutes). Set this long enough so the process fits in with confidence.
-        kafka_auth_config : dict | None, optional
+        kafka_auth_config : dict[str, Any] | None, optional
             Additional kafka authentication configuration to pass to the consumer. Defaults to None.
         """
         self.topic = topic

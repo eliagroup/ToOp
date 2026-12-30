@@ -43,7 +43,7 @@ class GridFile(BaseModel):
     to couple these timesteps together.
     """
 
-    framework: Framework
+    framework: Framework  # ty: ignore[deprecated] # part of the message format until the enum is removed
     """Which modelling software can read the grid file"""
 
     grid_folder: str

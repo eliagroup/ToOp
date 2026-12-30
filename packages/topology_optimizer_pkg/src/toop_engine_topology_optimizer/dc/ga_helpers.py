@@ -277,4 +277,5 @@ def first_device_copy(tree: T, distributed: bool) -> T:
     """
     if not distributed:
         return tree
-    return jax.tree_util.tree_map(lambda leaf: leaf[0], tree)
+    first_copy: T = jax.tree_util.tree_map(lambda leaf: leaf[0], tree)
+    return first_copy

@@ -15,7 +15,6 @@ import pytest
 from beartype.typing import Iterable
 
 MODULES: list[str] = [
-    "toop_engine_contingency_analysis.pandapower.pandapower_helpers.schemas",
     "toop_engine_contingency_analysis.ac_loadflow_service.lf_worker",
 ]
 

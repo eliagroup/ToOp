@@ -7,7 +7,7 @@
 
 """Preprocess module for the DC solver
 
-Provides high-level routines for converting data from a backend (Pandapower, PowerFactory, ...)
+Provides high-level routines for converting data from the PowsyblBackend
 to the format required by the DC solver. The output is two-fold, a network_data object that contains
 descriptive information and is required in the postprocessing to apply topologies to the original
 network, and a static_information object that only contains the information necessary to run the
@@ -66,6 +66,7 @@ from toop_engine_dc_solver.preprocess.network_data import (
     extract_network_data_from_interface,
     get_network_data_stats,
 )
+from toop_engine_dc_solver.preprocess.powsybl.powsybl_backend import PowsyblBackend
 from toop_engine_dc_solver.preprocess.preprocess_bb_outage import (
     get_busbar_map_adjacent_branches,
     preprocess_bb_outages,
@@ -86,7 +87,6 @@ from toop_engine_interfaces.asset_topology.runtime_topology import (
 from toop_engine_interfaces.asset_topology.simplified_runtime_topology import (
     SimplifiedAssetTopology,
 )
-from toop_engine_interfaces.backend import BackendInterface
 from toop_engine_interfaces.messages.preprocess.preprocess_commands import PreprocessParameters, ReassignmentLimits
 from toop_engine_interfaces.messages.preprocess.preprocess_heartbeat import PreprocessStage
 from toop_engine_interfaces.status_update import StatusUpdateFn, empty_status_update_fn
@@ -1769,7 +1769,7 @@ def compute_separation_set_for_stations(
 
 
 def preprocess(  # noqa: PLR0915
-    interface: BackendInterface,
+    interface: PowsyblBackend,
     logging_fn: Optional[StatusUpdateFn] = None,
     parameters: Optional[PreprocessParameters] = None,
 ) -> NetworkData:
@@ -1777,7 +1777,7 @@ def preprocess(  # noqa: PLR0915
 
     Parameters
     ----------
-    interface : BackendInterface
+    interface : PowsyblBackend
         The interface to pull data from
     logging_fn : StatusUpdateFn, optional
         A function to log the progress of the preprocessing, if not given will just log to stdout.

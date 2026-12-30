@@ -1,0 +1,16 @@
+# Copyright 2026 50Hertz Transmission GmbH and Elia Transmission Belgium SA/NV
+#
+# This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+# If a copy of the MPL was not distributed with this file,
+# you can obtain one at https://mozilla.org/MPL/2.0/.
+# Mozilla Public License, version 2.0
+
+# Changes to these paths can affect CI, releases or the dependencies we ship, so
+# they need a review from someone who may also approve a release. Keep the list
+# in sync with the reviewers of the "release" environment.
+/.github/                @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia
+/scripts/                @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia
+/.pre-commit-config.yaml @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia
+/.pre-commit-hooks/      @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia
+/.fossa.yml              @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia
+uv.lock                  @chris-elia @nicow-elia @BenjPetr @LeonHilf @mihasajko @spetznick-elia

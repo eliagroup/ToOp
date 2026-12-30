@@ -20,7 +20,7 @@ from toop_engine_interfaces.folder_structure import POSTPROCESSING_PATHS
 from toop_engine_interfaces.stored_action_set import ActionSet
 from toop_engine_interfaces.switch_update_schema import SwitchUpdateSchema
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology
-from toop_engine_topology_optimizer.interfaces.messages.commons import Framework, GridFile, OptimizerType
+from toop_engine_topology_optimizer.interfaces.messages.commons import GridFile, OptimizerType
 
 logger = structlog.get_logger(__name__)
 
@@ -171,16 +171,10 @@ def write_summary(
         )
     ).all()
 
-    if grid_file.framework == Framework.PYPOWSYBL:
-        for topology in topologies:
-            export_topology(
-                db_topology=topology,
-                action_set=action_set,
-                processed_gridfile_fs=processed_gridfile_fs,
-                root_folder=grid_file.grid_folder,
-            )
-    else:
-        logger.warning(
-            f"Framework {grid_file.framework} is currently not supported for summary export, "
-            f"skipping summary export for grid file {grid_file.grid_file}"
+    for topology in topologies:
+        export_topology(
+            db_topology=topology,
+            action_set=action_set,
+            processed_gridfile_fs=processed_gridfile_fs,
+            root_folder=grid_file.grid_folder,
         )

@@ -7,14 +7,12 @@
 
 """Creates a Asset Topology from a Network Graph."""
 
-from typing import cast
-
 import networkx as nx
 import numpy as np
 import pandas as pd
 import pandera.typing as pat
 import structlog
-from beartype.typing import Literal, Optional, Union
+from beartype.typing import Any, Iterable, Literal, Optional, Union
 from jaxtyping import Bool
 from toop_engine_grid_helpers.network_graph.data_classes import (
     BranchSchema,
@@ -138,11 +136,10 @@ def get_busbar_df(nodes_df: pat.DataFrame[NodeSchema], substation_id: str) -> pd
     if "bus_branch_bus_id" not in busbar_df.columns:
         busbar_df["bus_branch_bus_id"] = None
 
-    busbar_df = busbar_df[
+    busbar_df: pd.DataFrame = busbar_df[
         ["grid_model_id", "busbar_type", "name", "int_id", "in_service", "bus_breaker_bus_id", "bus_branch_bus_id"]
     ]
 
-    assert isinstance(busbar_df, pd.DataFrame)
     return busbar_df
 
 
@@ -204,42 +201,43 @@ def get_coupler_df(
             f"Some couplers/switches have missing bay_id in substation {substation_id}."
             "This indicates a data quality issue. These couplers will be ignored. Please check Station."
         )
-        coupler_df = coupler_df[coupler_df["bay_id"].notna()]
+        coupler_df: pd.DataFrame = coupler_df[coupler_df["bay_id"].notna()]
 
     if coupler_df.empty:
         logger.warning(f"No couplers found in the substation {substation_id}. Please check Station.")
-        assert isinstance(coupler_df, pd.DataFrame)
         return coupler_df
     busbar_out_of_service = busbar_df[~busbar_df["in_service"]]["grid_model_id"].to_list()
-    for index, row in coupler_df.iterrows():
-        coupler_index = cast(int | str, index)
+    # pandas-stubs types the row labels as Hashable
+    coupler_rows: Iterable[tuple[Any, pd.Series]] = coupler_df.iterrows()
+    for index, row in coupler_rows:
+        coupler_index: int | str = index
         grid_model_id = row["grid_model_id"]
         bay_df = switches_connected_to_busbars[switches_connected_to_busbars["bay_id"] == grid_model_id]
         if _is_pure_disconnector_path_without_coupler(bay_df=bay_df):
             coupler_df.drop(index=[coupler_index], inplace=True)
             continue
-        coupler_df.loc[index, "from_busbar_grid_model_id"] = select_one_busbar_for_coupler_side(
+        coupler_df.loc[coupler_index, "from_busbar_grid_model_id"] = select_one_busbar_for_coupler_side(
             coupler_index=coupler_index,
             bay_df=bay_df,
             side="from",
             out_of_service_busbar_ids=busbar_out_of_service,
         )
-        coupler_df.loc[index, "to_busbar_grid_model_id"] = select_one_busbar_for_coupler_side(
+        coupler_df.loc[coupler_index, "to_busbar_grid_model_id"] = select_one_busbar_for_coupler_side(
             coupler_index=coupler_index,
             bay_df=bay_df,
             side="to",
             out_of_service_busbar_ids=busbar_out_of_service,
-            ignore_busbar_id=coupler_df.loc[index, "from_busbar_grid_model_id"],
+            ignore_busbar_id=coupler_df.loc[coupler_index, "from_busbar_grid_model_id"],
         )
-        coupler_df.loc[index, "coupler_type"] = row["asset_type"]
+        coupler_df.loc[coupler_index, "coupler_type"] = row["asset_type"]
         bay_state = get_state_of_coupler_based_on_bay(
             coupler_index=coupler_index,
             bay_df=bay_df,
         )
-        coupler_df.at[index, "coupler_bay"] = _build_coupler_bay_payload(coupler_index=coupler_index, bay_df=bay_df)
+        coupler_df.at[coupler_index, "coupler_bay"] = _build_coupler_bay_payload(coupler_index=coupler_index, bay_df=bay_df)
         if bay_state:
             # coupler is open, if one side has all switches open
-            coupler_df.loc[index, "open"] = True
+            coupler_df.loc[coupler_index, "open"] = True
             # coupler state is independent of the bay state, if bay sides have a closed switch
             # -> no else block
 
@@ -261,7 +259,7 @@ def get_coupler_df(
         suffixes=("", "_to"),
     )
     coupler_df.rename(columns={"int_id": "busbar_to_id"}, inplace=True)
-    coupler_df = coupler_df[
+    coupler_df: pd.DataFrame = coupler_df[
         [
             "grid_model_id",
             "coupler_type",
@@ -274,7 +272,6 @@ def get_coupler_df(
         ]
     ]
 
-    assert isinstance(coupler_df, pd.DataFrame)
     return coupler_df
 
 
@@ -459,8 +456,7 @@ def get_switchable_asset(
     connected_asset_df.sort_values(by="grid_model_id", inplace=True)
     connected_asset_df.reset_index(drop=True, inplace=True)
     connected_asset_df["in_service"] = connected_asset_df["in_service"].astype(bool)
-    SwitchableAssetSchema.validate(connected_asset_df)
-    return cast(pat.DataFrame[SwitchableAssetSchema], connected_asset_df)
+    return SwitchableAssetSchema.validate(connected_asset_df)
 
 
 def get_asset_bay_df(

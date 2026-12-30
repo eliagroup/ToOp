@@ -22,6 +22,7 @@ from toop_engine_interfaces.nminus1_definition import (
     Contingency,
     GridElement,
     GridElementType,
+    MonitoredElement,
     Nminus1Definition,
     SppsRule,
     load_nminus1_definition_fs,
@@ -195,6 +196,40 @@ def _spps_rule_is_resolvable(rule: SppsRule, contingency_ids: set[str], grid_ele
     return True
 
 
+def _drop_legs_of_monitored_trafo3ws(elements: list[MonitoredElement], trafo3w_ids: set[str]) -> list[MonitoredElement]:
+    """Drop the legs of three-winding transformers that are monitored by their own id, logging a warning for each.
+
+    The legs only exist after the conversion, which replaces the monitored three-winding transformer by its legs.
+    Legs listed next to it would therefore be monitored twice.
+
+    Parameters
+    ----------
+    elements : list[MonitoredElement]
+        The monitored elements of the input N-1 definition.
+    trafo3w_ids : set[str]
+        The ids of the three-winding transformers in the grid, before conversion.
+
+    Returns
+    -------
+    list[MonitoredElement]
+        The monitored elements without the legs of monitored three-winding transformers.
+    """
+    monitored_ids = {element.id for element in elements}
+    legs_by_trafo3w: dict[str, list[str]] = {}
+    for element in elements:
+        trafo3w_id = get_trafo3w_id(element.id)
+        if trafo3w_id is not None and trafo3w_id in trafo3w_ids and trafo3w_id in monitored_ids:
+            legs_by_trafo3w.setdefault(trafo3w_id, []).append(element.id)
+    for trafo3w_id, leg_ids in legs_by_trafo3w.items():
+        logger.warning(
+            "trafo3w_legs_dropped_from_monitored_elements",
+            context="monitored_element",
+            trafo3w_id=trafo3w_id,
+            dropped_leg_ids=leg_ids,
+        )
+    return [element for element in elements if get_trafo3w_id(element.id) not in legs_by_trafo3w]
+
+
 def filter_nminus1_definition_to_network(definition: Nminus1Definition, network: Network) -> Nminus1Definition:
     """Validate an input N-1 definition against the grid, dropping what the grid does not contain.
 
@@ -214,6 +249,8 @@ def filter_nminus1_definition_to_network(definition: Nminus1Definition, network:
         The definition restricted to the grid. Every change is logged as a warning:
 
         - elements whose id is not in the grid are dropped, from contingencies and monitored elements;
+        - legs (``<id>-Leg1``/``2``/``3``) of a three-winding transformer that is itself monitored are dropped from the
+          monitored elements, because the conversion monitors the legs instead;
         - elements whose type or kind differ from the grid are corrected to the grid's values;
         - element names are overwritten by the grid name where the grid has one, see :func:`_get_grid_element_names`;
         - contingencies that the DC solver outages as a single element take the grid name of that element;
@@ -226,6 +263,11 @@ def filter_nminus1_definition_to_network(definition: Nminus1Definition, network:
         get_all_element_names(network).groupby("grid_model_id", sort=False)["element_type"].agg(list).to_dict()
     )
     grid_element_names = _get_grid_element_names(network)
+    trafo3w_ids = {
+        element_id
+        for element_id, element_types in grid_element_types.items()
+        if "THREE_WINDINGS_TRANSFORMER" in element_types
+    }
     branches = network.get_branches(attributes=["connected1", "connected2"])
     dc_branch_ids = set(branches.index[branches["connected1"] & branches["connected2"]])
 
@@ -262,7 +304,9 @@ def filter_nminus1_definition_to_network(definition: Nminus1Definition, network:
         update={
             "contingencies": contingencies,
             "monitored_elements": _align_elements_with_grid(
-                definition.monitored_elements, grid_element_types, grid_element_names
+                _drop_legs_of_monitored_trafo3ws(definition.monitored_elements, trafo3w_ids),
+                grid_element_types,
+                grid_element_names,
             ),
             "spps_rules": spps_rules,
         }

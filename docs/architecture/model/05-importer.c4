@@ -13,7 +13,7 @@ model {
     importer = worker 'Importer' {
       #cpu
       link https://eliagroup.github.io/ToOp/latest/references/reference_importer/#toop_engine_importer.worker.worker 'worker'
-      technology 'Python, PyPowSyBl, pandapower, JAX'
+      technology 'Python, PyPowSyBl, JAX'
       description '
         Normalizes a raw grid into a processed grid folder and derives the
         solver artifacts. Most of it depends only on the initial grid topology,
@@ -21,7 +21,7 @@ model {
       '
 
       importStage = stage 'Importer preprocessing' {
-        technology 'PyPowSyBl / pandapower'
+        technology 'PyPowSyBl'
         description '
           Raw grid file to a normalized, converging backend snapshot with
           artificial limits. The worker calls it as
@@ -116,23 +116,16 @@ model {
           description '
             Extraction. Dispatches on the importer data_type and hands off to
             one of the readers below -- which is the whole reason the rest of
-            the engine never has to know which framework parsed the file.
+            the engine never has to know which file format was parsed.
           '
 
           busBreakerExtract = component 'get_bus_breaker_master_asset_topology' {
-            #powsyblOnly
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_asset_topo.get_bus_breaker_master_asset_topology 'get_bus_breaker_master_asset_topology'
             description 'UCTE. Bus-breaker source, so bays and busbars have to be inferred rather than read.'
           }
           nodeBreakerExtract = component 'get_node_breaker_master_asset_topology' {
-            #powsyblOnly
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_station_to_graph.get_node_breaker_master_asset_topology 'get_node_breaker_master_asset_topology'
             description 'CGMES. Node-breaker source, walked as a station graph -- the richest input, and the one the model is shaped after.'
-          }
-          ppExtract = component 'get_master_asset_topology_from_network' {
-            #pandapowerOnly
-            link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.pandapower.asset_topology.get_master_asset_topology_from_network 'get_master_asset_topology_from_network'
-            description 'pandapower nets, read through the pandapower switch and bus tables.'
           }
         }
         securityAnalysis = component 'import_grid_with_security_analysis' {
@@ -165,7 +158,7 @@ model {
         '
 
         materialize = component 'get_runtime_asset_topology' {
-          link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.backend.BackendInterface.get_runtime_asset_topology 'get_runtime_asset_topology'
+          link https://eliagroup.github.io/ToOp/latest/references/reference_dc_solver/#toop_engine_dc_solver.preprocess.powsybl.powsybl_backend.PowsyblBackend.get_runtime_asset_topology 'get_runtime_asset_topology'
           description '
             Transition 1. Reads the master data back and materializes it against
             the loaded network: structure from the importer artifact, switch and
@@ -185,7 +178,6 @@ model {
           '
 
           pwMaterialize = component 'materialize_runtime_bus_groups_from_network_state' {
-            #powsyblOnly
             link https://eliagroup.github.io/ToOp/latest/references/reference_grid_helpers/#toop_engine_grid_helpers.powsybl.powsybl_asset_topo.materialize_runtime_bus_groups_from_network_state 'materialize_runtime_bus_groups_from_network_state'
             description 'Reads switch positions straight off the node-breaker network, station by station.'
           }
@@ -194,8 +186,7 @@ model {
             description '
               The backend-neutral half: a canonical bus group plus a compact
               RuntimeSwitchingState overlay in, one runtime bus group out. The
-              pandapower path runs through here, and so does the PyPowSyBl
-              fallback for legacy bay-less stations.
+              PyPowSyBl fallback for legacy bay-less stations runs through here.
             '
           }
         }

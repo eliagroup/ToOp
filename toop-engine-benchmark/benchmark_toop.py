@@ -153,7 +153,6 @@ def benchmark_single_grid(
     dc_optimization_cfg: DictConfig,
     ac_validation_cfg: DictConfig,
     preprocessing_parameters: PreprocessParameters,
-    grid_type: str = "powsybl",
 ) -> dict:
     """Run benchmark for a single grid file.
 
@@ -167,8 +166,6 @@ def benchmark_single_grid(
         Dictionary of configuration values consumed by the AC validation stage.
     preprocessing_parameters : PreprocessParameters
         Parameters controlling preprocessing behaviour.
-    grid_type : str, optional
-        Grid type identifier (e.g. 'powsybl', 'pandapower').
 
     Returns
     -------
@@ -176,9 +173,7 @@ def benchmark_single_grid(
         Benchmark entry containing grid path, timings, and DC quality metrics.
     """
     iteration_name = ""
-    pipeline_cfg = PipelineConfig(
-        root_path=grid.parent, iteration_name=iteration_name, file_name=grid.name, grid_type=grid_type
-    )
+    pipeline_cfg = PipelineConfig(root_path=grid.parent, iteration_name=iteration_name, file_name=grid.name)
     _, file_path, data_folder, optimizer_snapshot_dir = get_paths(pipeline_cfg)
     static_information_file = data_folder / pipeline_cfg.static_info_relpath
     timer = PhaseTimer()
@@ -193,7 +188,6 @@ def benchmark_single_grid(
             importer_parameters,
             data_folder,
             preprocessing_parameters,
-            is_pandapower_net=True if pipeline_cfg.grid_type == "pandapower" else False,
         )
 
     dc_cfg = dict(dc_optimization_cfg)
@@ -207,7 +201,6 @@ def benchmark_single_grid(
             data_folder,
             run_dir,
             ac_validation_cfg=ac_validation_cfg,
-            pandapower_runner=(pipeline_cfg.grid_type == "pandapower"),
         )
 
     res_path = run_dir / "res.json"
@@ -239,7 +232,7 @@ def main(cfg: DictConfig) -> None:
     """Hydra entry point benchmarking a single grid.
 
     Configuration groups expected:
-      grid: provides grid_file (+ optional grid_type)
+      grid: provides grid_file
       ga_config: genetic algorithm parameters
       lf_config: lightflow / solver parameters
       area_settings: voltage and area constraints
@@ -295,7 +288,6 @@ def main(cfg: DictConfig) -> None:
         dc_optimization_cfg=dc_optimization_cfg,
         ac_validation_cfg=ac_validation_cfg,
         preprocessing_parameters=preprocess_params,
-        grid_type=cfg.grid.get("grid_type", "powsybl"),
     )
     summary_filepath = Path(hydra_output_dirname) / dc_optimization_cfg["task_name"] / "benchmark_summary.json"
     with open(summary_filepath, "w") as f:

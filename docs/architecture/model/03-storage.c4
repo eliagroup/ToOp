@@ -31,9 +31,6 @@ model {
         why parsing dominates importer runtime.
       '
     }
-    powerFactory = format 'PowerFactory' {
-      description 'Read through pandapower, including its contingency list.'
-    }
     inputNminus1 = artifact 'Input N-1 definition (optional)' {
       #journeyA
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.nminus1_definition.Nminus1Definition 'Nminus1Definition'
@@ -79,8 +76,8 @@ model {
         ~35 boolean and weight masks per asset class: which branches count for
         N-1, which are disconnectable, overload weights, TSO/DSO borders,
         blacklists. DC preprocessing reads them for relevance, switchability
-        and coupler limits; only the PandaPower backend still takes its outages
-        and monitored branches from the masks.
+        and coupler limits. Outages and monitored branches come from the N-1
+        definition instead.
       '
     }
     staticInfo = artifact 'static_information.hdf5' {
@@ -227,7 +224,6 @@ model {
     }
 
     lfBranch = artifact 'branch_results.parquet' {
-      #bothBackends
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.BranchResultSchema 'BranchResultSchema'
       description '
         index: timestep, contingency, element, side
@@ -238,7 +234,6 @@ model {
       '
     }
     lfNode = artifact 'node_results.parquet' {
-      #bothBackends
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.NodeResultSchema 'NodeResultSchema'
       description '
         index: timestep, contingency, element
@@ -246,7 +241,6 @@ model {
       '
     }
     lfConverged = artifact 'converged.parquet' {
-      #bothBackends
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.ConvergedSchema 'ConvergedSchema'
       description '
         index: timestep, contingency
@@ -257,7 +251,6 @@ model {
       '
     }
     lfVaDiff = artifact 'va_diff_results.parquet' {
-      #bothBackends
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.VADiffResultSchema 'VADiffResultSchema'
       description '
         index: timestep, contingency, element
@@ -265,7 +258,6 @@ model {
       '
     }
     lfReg = artifact 'regulating_element_results.parquet' {
-      #bothBackends
       link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.RegulatingElementResultSchema 'RegulatingElementResultSchema'
       description '
         index: timestep, contingency, element
@@ -273,39 +265,5 @@ model {
       '
     }
 
-    lfSwitch = artifact 'switch_results.parquet' {
-      #pandapowerOnly
-      link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.SwitchResultsSchema 'SwitchResultsSchema'
-      description '
-        index: timestep, contingency, element
-        columns: p, q, vm, i, element_name, contingency_name, side
-
-        Optional -- the file is absent unless the table was populated. The one
-        table that keeps rows for non-converging cases and NaNs the values.
-      '
-    }
-    lfSpps = artifact 'spps_results.parquet' {
-      #pandapowerOnly
-      link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.SppsResultsSchema 'SppsResultsSchema'
-      description '
-        index: timestep, contingency
-        columns: iterations, activated_schemes_per_iter, max_iterations_reached, power_flow_failed
-
-        Optional.
-      '
-    }
-    lfCascade = artifact 'cascade_results.parquet' {
-      #pandapowerOnly
-      link https://eliagroup.github.io/ToOp/latest/references/reference_interfaces/#toop_engine_interfaces.loadflow_results.CascadeResultSchema 'CascadeResultSchema'
-      description '
-        index: timestep, contingency, cascade_number, element_mrid
-        columns: element_id, contingency_outage_id, element_outage_group_id,
-        element_name, contingency_name, cascade_reason, loading, r_ohm, x_ohm,
-        distance_protection_severity, activated_schemes_per_iter
-
-        Optional. The only table with a per-event index rather than a
-        per-element one, because a cascade is a sequence.
-      '
-    }
   }
 }

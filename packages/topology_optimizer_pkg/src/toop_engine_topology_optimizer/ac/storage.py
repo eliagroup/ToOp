@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from beartype.typing import Optional
 from sqlalchemy import StaticPool
-from sqlmodel import Field, Relationship, Session, SQLModel, create_engine, delete
+from sqlmodel import Field, Relationship, Session, SQLModel, col, create_engine, delete
 from toop_engine_topology_optimizer.interfaces.messages.commons import OptimizerType
 from toop_engine_topology_optimizer.interfaces.messages.results import Strategy, Topology
 from toop_engine_topology_optimizer.interfaces.models.base_storage import BaseDBTopology, hash_strategy, is_unsplit_strategy
@@ -150,7 +150,13 @@ def create_session() -> Session:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    SQLModel.metadata.create_all(engine, tables=[ACOptimTopology.__table__, FinishedOptimizations.__table__])
+    SQLModel.metadata.create_all(
+        engine,
+        tables=[
+            SQLModel.metadata.tables[ACOptimTopology.__tablename__],
+            SQLModel.metadata.tables[FinishedOptimizations.__tablename__],
+        ],
+    )
     return Session(engine, expire_on_commit=False)
 
 
@@ -169,5 +175,5 @@ def scrub_db(session: Session, max_age_seconds: int = 86400) -> None:
         The maximum age of topologies to keep in the database, in seconds. Topologies older than this will be removed.
     """
     cutoff_time = datetime.now() - timedelta(seconds=max_age_seconds)
-    session.exec(delete(ACOptimTopology).where(ACOptimTopology.created_at < cutoff_time))
+    session.exec(delete(ACOptimTopology).where(col(ACOptimTopology.created_at) < cutoff_time))
     session.commit()

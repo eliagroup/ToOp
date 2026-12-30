@@ -8,8 +8,11 @@
 import json
 import multiprocessing as mp
 from pathlib import Path
+from unittest.mock import Mock
 
+import pypowsybl
 import pytest
+import structlog
 from omegaconf import DictConfig
 from toop_engine_dc_solver.jax.static_information_utils import update_static_information
 from toop_engine_grid_helpers.powsybl.example_grids import basic_node_breaker_network_powsybl
@@ -18,6 +21,8 @@ from toop_engine_interfaces.messages.preprocess.preprocess_commands import (
     PreprocessParameters,
     UcteImporterParameters,
 )
+from toop_engine_interfaces.stored_action_set import ActionSet
+from toop_engine_topology_optimizer.benchmark import benchmark
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
     PipelineConfig,
     get_paths,
@@ -25,7 +30,9 @@ from toop_engine_topology_optimizer.benchmark.benchmark_utils import (
     run_pipeline,
     run_preprocessing,
     run_task_process,
+    save_slds_of_split_stations,
     set_environment_variables,
+    suppress_jax_logs,
 )
 
 
@@ -413,3 +420,29 @@ def test_run_task_process_invalid_file_path_with_connection():
     error_result = parent_conn.recv()
     assert "error" in error_result
     assert "Optimization failed" in error_result["error"]
+
+
+def test_benchmark_main_runs_the_benchmarks_with_the_hydra_configuration() -> None:
+    assert benchmark.main.__wrapped__ is benchmark.run_benchmarks
+
+
+def test_suppress_jax_logs_drops_only_the_logs_of_jax() -> None:
+    previous_config = structlog.get_config()
+    try:
+        suppress_jax_logs()
+        drop_jax_logs = structlog.get_config()["processors"][0]
+    finally:
+        structlog.configure(**previous_config)
+
+    assert drop_jax_logs(None, "info", {"logger": "toop", "count": 1}) == {"logger": "toop", "count": 1}
+    with pytest.raises(structlog.DropEvent):
+        drop_jax_logs(None, "info", {"logger": "jax.core"})
+
+
+def test_save_slds_of_split_stations_raises_when_the_voltage_level_is_missing(tmp_path: Path) -> None:
+    station = Mock(voltage_level_id=None)
+    station.name = "station"
+    action_set = Mock(spec=ActionSet, local_actions=[station])
+
+    with pytest.raises(ValueError, match="Station station has no voltage level to draw"):
+        save_slds_of_split_stations(action_set, [0], tmp_path, pypowsybl.network.create_ieee14())

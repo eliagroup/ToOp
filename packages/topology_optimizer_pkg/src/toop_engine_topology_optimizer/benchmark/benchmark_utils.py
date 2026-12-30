@@ -31,6 +31,7 @@ from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
 from omegaconf import DictConfig
 from structlog import DropEvent
+from structlog.typing import EventDict
 from toop_engine_dc_solver.export.export import get_changing_switches_from_action_set
 from toop_engine_dc_solver.jax.types import StaticInformation
 from toop_engine_dc_solver.postprocess.postprocess_powsybl import AdditionalActionInfo, PowsyblRunner
@@ -85,7 +86,7 @@ def suppress_jax_logs() -> None:
     # The values of a structlog event dict are whatever was passed as a keyword to the log call, so
     # they are not necessarily strings. Annotating them as such makes beartype reject any structured
     # log call that passes e.g. a dict or a bool (exc_info) as a value.
-    def _drop_jax_logs(_logger, _method_name, event_dict: dict[str, Any]) -> dict[str, Any]:  # noqa: ANN001
+    def _drop_jax_logs(_logger, _method_name, event_dict: EventDict) -> EventDict:  # noqa: ANN001
         logger_name = str(event_dict.get("logger", ""))
         if logger_name.startswith(("jax", "jaxlib", "xla", "absl")):
             raise DropEvent
@@ -167,7 +168,7 @@ def set_environment_variables(cfg: DictConfig) -> None:
         logger.debug(f"Set XLA_FLAGS to {os.environ.get('XLA_FLAGS', 'Not Set')}")
 
 
-def run_task_process(cfg: DictConfig, conn: Optional[Connection] = None) -> Optional[dict]:
+def run_task_process(cfg: DictConfig, conn: Optional[Connection] = None) -> Optional[dict[str, Any]]:
     """Execute a task process based on the provided configuration.
 
     This function initializes parameters for a genetic algorithm and a load flow solver
@@ -180,7 +181,7 @@ def run_task_process(cfg: DictConfig, conn: Optional[Connection] = None) -> Opti
 
     Returns
     -------
-    Optional[dict]
+    Optional[dict[str, Any]]
         The result of the optimization process if no connection is provided; otherwise, None.
     """
     logger.info(f"************Experiment name: {cfg['task_name']}****************")
@@ -204,7 +205,7 @@ def run_task_process(cfg: DictConfig, conn: Optional[Connection] = None) -> Opti
         cfg.stats_dir = cfg.stats_dir.replace("{task_name}", cfg.task_name)
 
     # Combine all config data into the CLIArgs Pydantic model
-    cli_args = {
+    cli_arg_values: dict[str, Any] = {
         "ga_config": ga_params,
         "lf_config": lf_params,
         "fixed_files": list(cfg.fixed_files) if cfg.fixed_files is not None else None,
@@ -216,8 +217,7 @@ def run_task_process(cfg: DictConfig, conn: Optional[Connection] = None) -> Opti
     }
 
     # Remove None values
-    cli_args = {key: value for key, value in cli_args.items() if value is not None}
-    cli_args = CLIArgs(**cli_args)
+    cli_args = CLIArgs(**{key: value for key, value in cli_arg_values.items() if value is not None})
 
     try:
         result = opt_main(cli_args, processed_gridfile_fs=LocalFileSystem())
@@ -319,11 +319,9 @@ def prepare_importer_parameters(
             control_area=[""],
             view_area=[""],
             nminus1_area=[""],
-            cross_border_limits_n0=None,
-            cross_border_limits_n1=None,
         )
 
-    importer_parameter_dict = {
+    importer_parameter_dict: dict[str, Any] = {
         "grid_model_file": file_path,
         "data_folder": data_folder,
         "white_list_file": None,
@@ -382,7 +380,7 @@ def run_preprocessing(
     return info, static_information
 
 
-def run_dc_optimization(dc_optim_config: dict | DictConfig) -> dict:
+def run_dc_optimization(dc_optim_config: dict[str, Any] | DictConfig) -> dict[str, Any]:
     """
     Run the DC optimization process with the specified configuration.
 
@@ -393,7 +391,7 @@ def run_dc_optimization(dc_optim_config: dict | DictConfig) -> dict:
 
     Parameters
     ----------
-    dc_optim_config : dict | DictConfig
+    dc_optim_config : dict[str, Any] | DictConfig
         Configuration object containing optimization parameters. Expected keys:
         - "omp_num_threads": int, number of OpenMP threads to use.
         - "num_cuda_devices": int, number of CUDA devices to make visible.
@@ -401,13 +399,15 @@ def run_dc_optimization(dc_optim_config: dict | DictConfig) -> dict:
 
     Returns
     -------
-    dict
+    dict[str, Any]
         The result of the optimization process.
     """
+    config = DictConfig(dc_optim_config)
     #  Set the env variables
-    set_environment_variables(dc_optim_config)
+    set_environment_variables(config)
 
-    res = run_task_process(DictConfig(dc_optim_config))
+    res = run_task_process(config)
+    assert res is not None, "Without a connection the optimization result is returned"
     return res
 
 
@@ -439,8 +439,8 @@ def load_action_set(action_set_path: Path, action_set_diff_path: Path) -> Action
 
 def apply_topology_and_save(
     grid_path: Path,
-    actions: list[Optional[int]],
-    disconnections: list[Optional[int]],
+    actions: list[int],
+    disconnections: list[int],
     action_set: ActionSet,
     save_path: Path,
 ) -> pypowsybl.network.Network:
@@ -451,10 +451,10 @@ def apply_topology_and_save(
     ----------
     grid_path : Path
         Path to the input grid file to be loaded.
-    actions : iterable[Optional[int]]
-        Iterable of actions to be applied to the network topology.
-    disconnections : iterable[Optional[int]]
-        Iterable of disconnections to be applied to the network.
+    actions : list[int]
+        The actions to be applied to the network topology.
+    disconnections : list[int]
+        The disconnections to be applied to the network.
     action_set : ActionSet
         Set of possible actions that can be applied to the network.
     save_path : Path
@@ -512,8 +512,10 @@ def calculate_and_save_loadflow_results(
         disconnections = []
     ac_loadflow_results = runner.run_ac_loadflow(actions, disconnections)
     ac_action_info = runner.get_last_action_info()
+    assert ac_loadflow_results.branch_results is not None, "AC loadflow without branch results"
     ac_loadflow_results.branch_results.collect().write_csv(topology_path / "ac_loadflow_results.csv")
     dc_loadflow_results = runner.run_dc_loadflow(actions, disconnections)
+    assert dc_loadflow_results.branch_results is not None, "DC loadflow without branch results"
     dc_loadflow_results.branch_results.collect().write_csv(topology_path / "dc_loadflow_results.csv")
     return ac_loadflow_results, ac_action_info
 
@@ -525,7 +527,7 @@ def save_ac_metrics_summary(
     actions: list[int],
     disconnections: list[int],
     additional_info: Optional[AdditionalActionInfo],
-    dc_info: dict,
+    dc_info: dict[str, Any],
     output_file_name: str,
     ac_validation_cfg: DictConfig,
 ) -> Metrics:
@@ -624,14 +626,10 @@ def create_loadflow_runner(data_folder: Path, grid_file_path: Path, n_processes:
 
     action_set_path = data_folder / PREPROCESSING_PATHS["action_set_file_path"]
     action_set_diff_path = data_folder / PREPROCESSING_PATHS["action_set_diff_path"]
-    if action_set_path.exists() and action_set_diff_path.exists():
-        logger.info(f"Loading action set from: {action_set_path} and {action_set_diff_path}")
-        action_set = load_action_set(action_set_path, action_set_diff_path)
-
-    if action_set is not None:
-        runner.store_action_set(action_set)
-    else:
+    if not (action_set_path.exists() and action_set_diff_path.exists()):
         raise FileNotFoundError(f"Action set files not found: {action_set_path} and/or {action_set_diff_path}")
+    logger.info(f"Loading action set from: {action_set_path} and {action_set_diff_path}")
+    runner.store_action_set(load_action_set(action_set_path, action_set_diff_path))
 
     return runner
 
@@ -710,6 +708,8 @@ def save_slds_of_split_stations(
     # Run ac loadflow
     pypowsybl.loadflow.run_ac(network)
     for vl_id, station_name in split_stations:
+        if vl_id is None:
+            raise ValueError(f"Station {station_name} has no voltage level to draw")
         # Generate and save SLD for the station
         svg = get_single_line_diagram_custom(network, vl_id)
         sld_path = output_dir / "sld" / f"{station_name}_sld.svg"
@@ -720,7 +720,7 @@ def save_slds_of_split_stations(
         logger.info(f"Saved SLD for station {station_name} to {sld_path}")
 
 
-def _get_serialized_topology_fitness(topology: dict) -> float:
+def _get_serialized_topology_fitness(topology: dict[str, Any]) -> float:
     """Return the DC fitness from a serialized topology."""
     return float(topology["metrics"]["fitness"])
 
@@ -795,6 +795,7 @@ def perform_ac_analysis(data_folder: Path, optimisation_run_path: Path, ac_valid
 
         loadflow_runner = create_loadflow_runner(data_folder, grid_path, n_processes=ac_validation_cfg.get("n_processes", 1))
         action_set = loadflow_runner.action_set
+        assert action_set is not None, "The loadflow runner is created with an action set"
 
         logger.info("Applying topology and saving modified network...")
         modified_net = apply_topology_and_save(grid_path, actions, disconnections, action_set, out_modified)
@@ -847,7 +848,7 @@ def run_unsplit_ac_analysis(
     optimisation_run_path: Path,
     ac_validation_cfg: DictConfig,
     grid_path: Path,
-    res: dict,
+    res: dict[str, Any],
 ) -> Metrics:
     """Run AC loadflow analysis on the unsplit (base) topology and save the metrics summary.
 
@@ -927,7 +928,7 @@ def get_run_dir(optimizer_snapshot_dir: Path) -> Path:
 
 
 def run_dc_optimization_stage(
-    dc_optim_config: dict | DictConfig,
+    dc_optim_config: dict[str, Any] | DictConfig,
     run_dir: Path,
 ) -> Path:
     """

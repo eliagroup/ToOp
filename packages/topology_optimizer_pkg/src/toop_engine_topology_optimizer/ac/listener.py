@@ -16,8 +16,9 @@ One of the requirements is that the AC listener will only want to listen to a si
 not to messages by itself. Hence a filtering mechanic is added.
 """
 
+import structlog
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, delete
+from sqlmodel import Session, col, delete
 from toop_engine_contingency_analysis.ac_loadflow_service.kafka_client import LongRunningKafkaConsumer
 from toop_engine_interfaces.messages.protobuf_message_factory import deserialize_message
 from toop_engine_topology_optimizer.ac.storage import ACOptimTopology, FinishedOptimizations, convert_message_topo_to_db_topo
@@ -28,6 +29,8 @@ from toop_engine_topology_optimizer.interfaces.messages.results import (
     Result,
     TopologyPushResult,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 def finish_optimization(db: Session, optimization_id: str, optimizer_type: OptimizerType) -> None:
@@ -48,7 +51,7 @@ def finish_optimization(db: Session, optimization_id: str, optimizer_type: Optim
     """
     if optimizer_type == OptimizerType.AC:
         # For AC optimizations, we delete all topologies that belong to this optimization, as they are no longer relevant
-        db.exec(delete(ACOptimTopology).where(ACOptimTopology.optimization_id == optimization_id))
+        db.exec(delete(ACOptimTopology).where(col(ACOptimTopology.optimization_id) == optimization_id))
         db.commit()
 
     # For both AC and DC optimizations, we save an entry to the finished optimizations table to prevent picking up old
@@ -92,11 +95,15 @@ def poll_results_topic(
     dict[str, OptimizationStoppedResult]
         Stop results keyed by optimization ID for every optimization that stopped.
     """
-    added_topos = {}
+    added_topos: dict[str, int] = {}
     finished_optimizations: list[Result] = []
     messages = consumer.consume(timeout=30.0 if first_poll else 0.1, num_messages=10000)
     for message in messages:
-        result = Result.model_validate_json(deserialize_message(message.value()))
+        message_value = message.value()
+        if message_value is None:
+            logger.warning("Received result without payload, dropping message")
+            continue
+        result = Result.model_validate_json(deserialize_message(message_value))
 
         strategy = None
         if isinstance(result.result, TopologyPushResult):

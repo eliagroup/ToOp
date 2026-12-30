@@ -20,7 +20,7 @@ from toop_engine_topology_optimizer.dc.ga_helpers import TrackingMixingEmitter
 from toop_engine_topology_optimizer.dc.genetic_functions.crossover import (
     crossover,
 )
-from toop_engine_topology_optimizer.dc.genetic_functions.genotype import empty_repertoire
+from toop_engine_topology_optimizer.dc.genetic_functions.genotype import Genotype, empty_repertoire
 from toop_engine_topology_optimizer.dc.genetic_functions.mutation.config import (
     DisconnectionMutationConfig,
     MutationConfig,
@@ -29,11 +29,13 @@ from toop_engine_topology_optimizer.dc.genetic_functions.mutation.config import 
 )
 from toop_engine_topology_optimizer.dc.genetic_functions.mutation.mutate import mutate
 from toop_engine_topology_optimizer.dc.genetic_functions.scoring_functions import (
+    convert_to_topologies,
     scoring_function,
     summarize,
     translate_topology,
 )
 from toop_engine_topology_optimizer.dc.repertoire.discrete_map_elites import DiscreteMapElites
+from toop_engine_topology_optimizer.dc.repertoire.discrete_me_repertoire import DiscreteMapElitesRepertoire
 from toop_engine_topology_optimizer.interfaces.messages.results import Topology
 
 from packages.topology_optimizer_pkg.tests.dc.test_main import assert_topology
@@ -1114,3 +1116,16 @@ def test_pst_switching_distance_squared_without_pst_optimization(static_informat
     assert "pst_switching_distance_squared" in metrics
     assert jnp.all(metrics["pst_switching_distance_squared"] == 0.0)
     assert jnp.all(jnp.isfinite(fitness))
+
+
+def test_convert_to_topologies_raises_when_a_metric_is_unknown() -> None:
+    repertoire = DiscreteMapElitesRepertoire(
+        genotypes=Genotype(action_index=jnp.array([[0]]), disconnections=jnp.array([[0]]), nodal_injections_optimized=None),
+        fitnesses=jnp.array([-1.0]),
+        descriptors=jnp.array([[0]]),
+        extra_scores={"not_a_metric": jnp.array([1.0])},
+        n_cells_per_dim=(1,),
+    )
+
+    with pytest.raises(ValueError, match="Unknown metric not_a_metric"):
+        convert_to_topologies(repertoire, contingency_ids=["c1"])

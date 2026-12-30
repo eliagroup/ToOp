@@ -217,3 +217,16 @@ def test_poll_results_topic_discards_ac_topology_count_when_optimization_stops_i
     assert processed == {}
     assert stopped_optimizations["test"].reason == "converged"
     assert session.exec(select(ACOptimTopology)).all() == []
+
+
+def test_poll_results_topic_drops_message_when_payload_is_missing(result: Result, session: Session) -> None:
+    empty_message = Mock()
+    empty_message.value.return_value = None
+    message = Mock()
+    message.value.return_value = serialize_message(result.model_dump_json())
+    consumer = Mock(spec=LongRunningKafkaConsumer)
+    consumer.consume.return_value = [empty_message, message]
+
+    processed, _stopped_optimization_ids = poll_results_topic(db=session, consumer=consumer, first_poll=True)
+
+    assert processed == {"test": 2}

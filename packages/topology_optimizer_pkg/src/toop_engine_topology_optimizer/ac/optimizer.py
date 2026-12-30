@@ -103,6 +103,7 @@ def raise_if_base_case_not_converged(loadflow: LoadflowResultsPolars, base_case_
     """
     if base_case_id is None:
         return
+    assert loadflow.converged is not None, "Loadflow results without convergence results"
     base_case_statuses = (
         loadflow.converged.filter(pl.col("contingency") == base_case_id).select("status").collect()["status"].to_list()
     )
@@ -142,6 +143,7 @@ def update_initial_metrics_with_worst_k_contingencies(
     limit_scope : MetricLimitScope, optional
         The limit scope the overloads are ranked against, like the fitness. Only used if the loadflow has branch limits.
     """
+    assert initial_loadflow.converged is not None, "Loadflow results without convergence results"
     # The overloads are ranked by current like the fitness, the violation table has no active power
     case_ids, top_k_overloads_artificial_limit_n_1 = get_worst_k_contingencies_ac(
         get_branch_results_for_metrics(initial_loadflow),

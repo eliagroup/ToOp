@@ -18,6 +18,7 @@ from toop_engine_topology_optimizer.dc.genetic_functions.mutation.utils import (
     get_random_true_idx,
     sample_new_id,
 )
+from toop_engine_topology_optimizer.dc.genetic_functions.random_keys import split_key
 
 
 def change_split_substation(
@@ -51,9 +52,9 @@ def change_split_substation(
     Int[Array, " "]
         The index of the substation that was mutated. If no substation was mutated, this is set to int_max
     """
-    split_key, sub_key = jax.random.split(random_key, 2)
+    split_idx_key, sub_key = split_key(random_key, 2)
     is_split = sub_ids != int_max_value
-    split_idx = get_random_true_idx(split_key, is_split, int_max_value)
+    split_idx = get_random_true_idx(split_idx_key, is_split, int_max_value)
     new_substation_idx = sample_new_id(sub_key, sub_ids, n_rel_subs, split_idx)
     return split_idx, new_substation_idx
 
@@ -122,9 +123,9 @@ def split_additional_sub(
         happen despite no new split. If no substation was split yet and no split happened, this is
         set to int_max
     """
-    split_key, sub_key = jax.random.split(random_key, 2)
+    split_idx_key, sub_key = split_key(random_key, 2)
     non_split = sub_ids == int_max_value
-    split_idx = get_random_true_idx(split_key, non_split, int_max_value)
+    split_idx = get_random_true_idx(split_idx_key, non_split, int_max_value)
     new_substation_idx = sample_new_id(sub_key, sub_ids, n_rel_subs, int_max_value)
     return split_idx, new_substation_idx
 
@@ -175,7 +176,7 @@ def mutate_sub_splits(
         The random key used for the mutation
     """
     int_max_value = int_max()
-    operation_key, sub_key, action_key, random_key = jax.random.split(random_key, 4)
+    operation_key, sub_key, action_key, random_key = split_key(random_key, 4)
 
     # Gather probabilities for the different mutation operations
     add_split_prob = sub_mutate_config.add_split_prob

@@ -8,6 +8,11 @@ include = [
     "packages/importer_pkg/src",
     "packages/dc_solver_pkg/src",
     "packages/contingency_analysis_pkg/src",
+    "packages/topology_optimizer_pkg/src",
+]
+exclude = [
+    # Notebooks are exploration aids, not library code
+    "**/*.ipynb",
 ]
 
 [rules]

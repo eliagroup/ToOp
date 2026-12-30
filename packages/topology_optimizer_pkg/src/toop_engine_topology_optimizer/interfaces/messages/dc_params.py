@@ -13,17 +13,21 @@ the names of the kafka streams) and are included in the command line start param
 
 import math
 
+from beartype.typing import Annotated, TypeAlias
 from pydantic import (
     BaseModel,
+    Field,
     NonNegativeFloat,
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
-    confloat,
 )
 from pydantic.functional_validators import model_validator
 from toop_engine_interfaces.types import MetricType
 from toop_engine_topology_optimizer.interfaces.messages.commons import DescriptorDef
+
+# A probability or ratio between 0 and 1
+Probability: TypeAlias = Annotated[float, Field(ge=0.0, le=1.0)]
 
 
 class BatchedMEParameters(BaseModel):
@@ -86,7 +90,7 @@ class BatchedMEParameters(BaseModel):
     mutation_repetition: PositiveInt = 1
     """More chance to get unique mutations by mutating multiple copies of the repertoire"""
 
-    random_topo_prob: confloat(ge=0.0, le=1.0) = 0.1
+    random_topo_prob: Probability = 0.1
     """The probability to create a random topology instead of mutating the existing one.
     This can help to escape local minima."""
 
@@ -97,21 +101,21 @@ class BatchedMEParameters(BaseModel):
 
     # Probabilities for the different substation mutation types,
     # If the sum is smaller than 1, the rest of the probability is assigned to the "remain unchanged" option
-    add_split_prob: confloat(ge=0.0, le=1.0) = 0.25
+    add_split_prob: Probability = 0.25
     """The probability to add an additional split to a substation,
     applied after the number of substations to mutate is drawn"""
-    change_split_prob: confloat(ge=0.0, le=1.0) = 0.3
+    change_split_prob: Probability = 0.3
     """The probability to change an existing split in a substation"""
-    remove_split_prob: confloat(ge=0.0, le=1.0) = 0.25
+    remove_split_prob: Probability = 0.25
     """The probability to remove a split from a substation"""
 
     # Parameters for the mutation of disconnections
     # If the sum is smaller than 1, the rest of the probability is assigned to the "remain unchanged" option
-    add_disconnection_prob: confloat(ge=0.0, le=1.0) = 0.2
+    add_disconnection_prob: Probability = 0.2
     """The probability to add a disconnection, applied after the number of disconnections to mutate is drawn"""
-    change_disconnection_prob: confloat(ge=0.0, le=1.0) = 0.2
+    change_disconnection_prob: Probability = 0.2
     """The probability to change an existing disconnection"""
-    remove_disconnection_prob: confloat(ge=0.0, le=1.0) = 0.2
+    remove_disconnection_prob: Probability = 0.2
     """The probability to remove an existing disconnection"""
 
     # Parameters for the mutation of nodal injections (currently only PSTs)
@@ -120,21 +124,21 @@ class BatchedMEParameters(BaseModel):
     """The sigma to use for the normal distribution that mutates the PST taps. The mutation is applied by adding a random
     value drawn from this distribution to the current tap position. A value of 0.0 means no PST mutation."""
 
-    pst_mutation_probability: confloat(ge=0.0, le=1.0) = 0.2
+    pst_mutation_probability: Probability = 0.2
     """The probability for an individual PST to be selected for mutation. A value of 0.0 means no PST mutation. A value
     of 1.0 means all PSTs will be mutated."""
 
-    pst_reset_probability: confloat(ge=0.0, le=1.0) = 0.0
+    pst_reset_probability: Probability = 0.0
     """The probability for an individual PST to be reverted to its initial set point. A value of 0.0 means no reset. A
     value of 1.0 means all PSTs will be reset. This only has an effect if the PST mutation is enabled, because the taps
     start at their initial set point and the mutation is the only thing that moves them away from it."""
 
     ### CROSS OVER CONFIGURATION ###
 
-    proportion_crossover: confloat(ge=0, le=1) = 0.1
+    proportion_crossover: Probability = 0.1
     """The proportion of the first topology to take in the crossover"""
 
-    crossover_mutation_ratio: confloat(ge=0, le=1) = 0.5
+    crossover_mutation_ratio: Probability = 0.5
     """The ratio of crossovers to mutations"""
 
     ### SCORING CONFIGURATION ###

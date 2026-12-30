@@ -559,7 +559,8 @@ class _AggregateMetricsOutputFn:
             observed_metrics=self.observed_metrics,
             n_worst_contingencies=self.n_worst_contingencies,
         )
-        return jax.tree_util.tree_map(lambda leaf: leaf[0], metrics)
+        topology_metrics: dict[str, Array] = jax.tree_util.tree_map(lambda leaf: leaf[0], metrics)
+        return topology_metrics
 
     def __hash__(self) -> int:
         """Return a stable hash so JAX can cache the compiled solver loop."""
@@ -587,7 +588,7 @@ def _score_chunk(
     The chunk can span multiple solver mini-batches; ``run_solver_symmetric`` handles
     the internal mini-batching.
     """
-    metrics, _contingency_success = run_solver_symmetric(
+    metrics: dict[str, Array] = run_solver_symmetric(
         topologies=topology_chunk,
         disconnections=disconnection_chunk,
         injections=None,
@@ -599,9 +600,11 @@ def _score_chunk(
             n_worst_contingencies=n_worst_contingencies,
             fixed_hash=hash((solver_config, observed_metrics, n_worst_contingencies)),
         ),
-    )
+    )[0]
 
-    fitness = sum(-metrics[metric_name] * weight for metric_name, weight in target_metrics)
+    fitness = sum(
+        (-metrics[metric_name] * weight for metric_name, weight in target_metrics), start=jnp.zeros(len(topology_chunk))
+    )
     invalid_rows = jnp.arange(len(topology_chunk)) >= evaluated_count
     fitness = jnp.where(invalid_rows, -jnp.inf, fitness)
     for metric_name in observed_metrics:
@@ -687,11 +690,11 @@ def _convert_improved_topologies(
         Result topologies corresponding to the improved candidates.
     """
     topologies = []
+    action_rows = np.asarray(topology_actions)
+    disconnection_rows = np.asarray(disconnection_chunk)
     for row_index in survivor_indices.tolist():
-        action_indices = [int(value) for value in np.asarray(topology_actions[row_index]) if int(value) != int_max()]
-        disconnection_values = [
-            int(value) for value in np.asarray(disconnection_chunk[row_index]) if int(value) != int_max()
-        ]
+        action_indices = [int(value) for value in action_rows[row_index] if int(value) != int_max()]
+        disconnection_values = [int(value) for value in disconnection_rows[row_index] if int(value) != int_max()]
         topologies.append(
             Topology(
                 actions=action_indices,
@@ -725,4 +728,5 @@ def _case_ids_from_metric(case_indices: Int[ArrayLike, " n_cases"], contingency_
     list[str]
         Contingency identifiers referenced by ``case_indices``.
     """
-    return np.asarray(contingency_ids)[np.asarray(case_indices).astype(int)].tolist()
+    case_ids: list[str] = np.asarray(contingency_ids)[np.asarray(case_indices).astype(int)].tolist()
+    return case_ids

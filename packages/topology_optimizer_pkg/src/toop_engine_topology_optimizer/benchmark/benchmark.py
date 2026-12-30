@@ -22,14 +22,14 @@ from copy import deepcopy
 from multiprocessing import Process
 
 import hydra
+from beartype.typing import Callable
 from hydra import compose
 from omegaconf import DictConfig
 from toop_engine_topology_optimizer.benchmark.benchmark_utils import run_task_process, set_environment_variables
 from tqdm import tqdm
 
 
-@hydra.main(config_path="configs", config_name="ms_benchmark.yaml", version_base="1.2")
-def main(cfg: DictConfig) -> None:  # FIXME: Does not work for ToOp engine
+def run_benchmarks(cfg: DictConfig) -> None:  # FIXME: Does not work for ToOp engine
     """Run benchmark tasks based on the provided configuration.
 
     Parameters
@@ -91,6 +91,11 @@ def main(cfg: DictConfig) -> None:  # FIXME: Does not work for ToOp engine
     with open(cfg.output_json, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
 
+
+# hydra reads the configuration from the command line and passes it to run_benchmarks
+main: Callable[[], None] = hydra.main(config_path="configs", config_name="ms_benchmark.yaml", version_base="1.2")(
+    run_benchmarks
+)
 
 if __name__ == "__main__":
     main()
